@@ -6,6 +6,7 @@ import { notificationRouter } from "../modules/notification/notification.routes.
 import { userRouter } from "../modules/user/user.routes.js";
 import { friendBattleRouter } from "../modules/battle-friend/battle-friend.routes.js";
 import { leaderboardRouter } from "../modules/leaderboard/leaderboard.routes.js";
+import adminRouter from "../modules/admin/admin.routes.js";
 
 export const mainRouter = express.Router();
 
@@ -16,3 +17,4 @@ mainRouter.use('/notifications', notificationRouter);
 mainRouter.use('/users', userRouter);
 mainRouter.use('/friend-battles', friendBattleRouter);
 mainRouter.use('/leaderboard', leaderboardRouter);
+mainRouter.use('/admin', adminRouter); // Add this line

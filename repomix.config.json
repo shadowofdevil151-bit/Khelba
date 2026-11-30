@@ -1,0 +1,41 @@
+{
+  "output": {
+    "filePath": "repomix/backend-context.md",
+    "style": "markdown",
+    "removeComments": false,
+    "removeEmptyLines": true,
+    "topFilesLength": 10,
+    "showLineNumbers": false
+  },
+  "include": [
+    "package.json",
+    "app.js",
+    "server.js",
+    "shutdownState.js",
+    "src/**",
+    "redis/seed-battle-bots.sh",
+    "scripts/migrate-chat-indexes.js",
+    "Dockerfile",
+    "docker-compose.yml",
+    "docker/development-entrypoint.cjs"
+  ],
+  "ignore": [
+    "**/node_modules/**",
+    "**/.git/**",
+    "**/package-lock.json",
+    "**/*.lock",
+    "frontend/**",
+    "test/**",
+    "dev/**",
+    "monitoring/**",
+    "repomix/**",
+    "models/battle-bot-intent.json",
+    "src/modules/battle/battle.bot-chat.dialogues.js",
+    "scripts/train-battle-chat-model.js",
+    "**/tempCodeRunnerFile.js",
+    "**/*.test.js",
+    "**/*.spec.js",
+    "data/**",
+    "data/*"
+  ]
+}

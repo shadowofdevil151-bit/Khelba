@@ -39,6 +39,7 @@ function ChatThread({ userId, otherUser, onBack, onSelectUser }) {
     const [text, setText] = useState("");
     const [loading, setLoading] = useState(true);
     const [sending, setSending] = useState(false);
+    const [friendshipActive, setFriendshipActive] = useState(false);
     const [typing, setTyping] = useState(false);
     const [error, setError] = useState("");
     const [maxLength, setMaxLength] = useState(500);
@@ -71,6 +72,7 @@ function ChatThread({ userId, otherUser, onBack, onSelectUser }) {
         const onSnapshot = (payload) => {
             if (String(payload.userId) !== String(userId)) return;
             setMessages(mergeMessages([], payload.messages));
+            setFriendshipActive(true);
             setLoading(false);
             clearChatNotification(userId);
         };
@@ -83,9 +85,22 @@ function ChatThread({ userId, otherUser, onBack, onSelectUser }) {
             clearTimeout(typingTimer.current);
             if (payload.isTyping) typingTimer.current = setTimeout(() => setTyping(false), 2500);
         };
-        const onError = (payload) => { setError(payload?.message || "চ্যাটের অনুরোধটি সম্পন্ন করা যায়নি।"); setSending(false); setLoading(false); };
+        const onFriendshipStatus = (payload) => {
+            if (String(payload?.userId) !== String(userId)) return;
+            setFriendshipActive(payload.isFriend === true);
+            if (payload.isFriend === true) {
+                setError("");
+                chatSocket.emit("chat:open", { userId });
+            }
+        };
+        const onError = (payload) => {
+            if (payload?.statusCode === 403) setFriendshipActive(false);
+            setError(payload?.message || "চ্যাটের অনুরোধটি সম্পন্ন করা যায়নি।");
+            setSending(false);
+            setLoading(false);
+        };
         chatSocket.on("connect", onConnect); chatSocket.on("disconnect", onDisconnect); chatSocket.on("connect_error", onDisconnect);
-        chatSocket.on("chat:config", onConfig); chatSocket.on("chat:snapshot", onSnapshot); chatSocket.on("chat:message", onMessage); chatSocket.on("chat:typing", onTyping); chatSocket.on("chat:error", onError);
+        chatSocket.on("chat:config", onConfig); chatSocket.on("chat:snapshot", onSnapshot); chatSocket.on("chat:message", onMessage); chatSocket.on("chat:typing", onTyping); chatSocket.on("chat:friendship-status", onFriendshipStatus); chatSocket.on("chat:error", onError);
         return () => {
             chatSocket.emit("chat:close", { userId });
             clearTimeout(typingTimer.current);
@@ -116,7 +131,7 @@ function ChatThread({ userId, otherUser, onBack, onSelectUser }) {
     }, [messages]);
     const send = () => {
         const message = text.trim();
-        if (!message || sending || !socket?.connected) return;
+        if (!message || sending || !socket?.connected || !friendshipActive) return;
         setSending(true);
         socket.timeout(10000).emit("chat:send", { recipientId: userId, text: message }, (timeoutError, response) => {
             setSending(false);
@@ -135,7 +150,7 @@ function ChatThread({ userId, otherUser, onBack, onSelectUser }) {
                 {otherUser
                     ? <button type="button" onClick={() => onSelectUser(otherUser)} className="block max-w-[165px] truncate text-left font-semibold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300 md:max-w-none">{otherUser.username || "শিক্ষার্থী"}</button>
                     : <div className="font-semibold text-white">কথোপকথন</div>}
-                <div className="mt-0.5 md:hidden"><span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">বন্ধু</span></div>
+                <div className="mt-0.5 md:hidden"><span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${friendshipActive ? "bg-emerald-500/15 text-emerald-300" : "bg-zinc-500/15 text-zinc-400"}`}>{friendshipActive ? "বন্ধু" : "বন্ধু নন"}</span></div>
                 <div className={`hidden text-xs md:block ${connected ? "text-emerald-300" : "text-zinc-500"}`}>{connected ? "সংযুক্ত" : "পুনরায় সংযোগ হচ্ছে"}</div>
             </div>
             {otherUser && <button type="button" onClick={() => onSelectUser(otherUser)} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/[0.05] text-paper/80 md:hidden" aria-label="প্রোফাইল দেখুন"><User aria-hidden="true" size={18}/></button>}
@@ -145,17 +160,18 @@ function ChatThread({ userId, otherUser, onBack, onSelectUser }) {
             {loading ? <div className="grid h-full place-items-center text-sm text-zinc-500">কথোপকথন লোড হচ্ছে…</div> : messages.length ? groups.map((item, index) => item.type === "divider"
                 ? <div key={`divider-${item.label}`} className="my-3 text-center"><span className="rounded-full border border-white/10 bg-white/[.03] px-3 py-1 text-[11px] font-medium text-zinc-400">{item.label}</span></div>
                 : <div key={messageKey(item.message)} ref={index === groups.length - 1 ? endRef : undefined} className="mb-2.5 md:mb-3"><ChatMessageBubble message={item.message} own={String(item.message.sender) === String(user?._id)}/></div>
-            ) : <div className="flex h-full flex-col items-center justify-center p-8 text-center"><MessageCircle aria-hidden="true" size={44} className="text-sky-300/70"/><div className="mt-4 text-lg font-semibold text-white">Say salam to start 👋</div><div className="mt-2 text-sm text-zinc-400">প্রথম মেসেজ পাঠিয়ে কথা শুরু করুন।</div></div>}
+            ) : !friendshipActive ? <div className="flex h-full flex-col items-center justify-center p-8 text-center"><MessageCircle aria-hidden="true" size={44} className="text-zinc-500"/><div className="mt-4 text-lg font-semibold text-white">কথোপকথন বন্ধ</div><div className="mt-2 text-sm text-zinc-400">আবার বন্ধু হলে পুরোনো কথোপকথন দেখা যাবে।</div></div> : <div className="flex h-full flex-col items-center justify-center p-8 text-center"><MessageCircle aria-hidden="true" size={44} className="text-sky-300/70"/><div className="mt-4 text-lg font-semibold text-white">Say salam to start 👋</div><div className="mt-2 text-sm text-zinc-400">প্রথম মেসেজ পাঠিয়ে কথা শুরু করুন।</div></div>}
             {showScrollFab && <button type="button" onClick={() => scrollToBottom()} className="absolute bottom-4 right-4 grid h-10 w-10 place-items-center rounded-full border border-white/10 bg-[#1f232c] text-white shadow-lg transition hover:bg-[#2a2f3a] motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300" aria-label="Scroll to latest"><ArrowDown aria-hidden="true" size={16}/></button>}
         </div>
         <div className="shrink-0 border-t border-white/[0.08] bg-[#1a1b20] px-3 pt-2 pb-[calc(0.625rem+env(safe-area-inset-bottom))] md:border-white/10 md:bg-transparent md:p-3">
+            {!friendshipActive && <div className="mb-2 rounded-lg bg-zinc-500/10 px-3 py-2 text-xs text-zinc-400">বন্ধুত্ব না থাকায় বার্তা পাঠানো বন্ধ। আবার বন্ধু হলে কথোপকথন চালিয়ে যেতে পারবেন।</div>}
             <div className="mb-2 flex items-center justify-between gap-2 text-[10px] text-zinc-500 md:h-4 md:text-xs">
                 <span className="truncate">{typing ? "বন্ধু লিখছেন…" : `সর্বোচ্চ ${formatBanglaNumber(maxLength)} অক্ষর`}</span>
                 {text.length > 400 && <span className="bangla-digits shrink-0">{formatBanglaNumber(text.length)} / {formatBanglaNumber(maxLength)}</span>}
             </div>
             <div className="flex items-end gap-2 md:rounded-xl md:border md:border-white/10 md:bg-[#191c23] md:p-2 md:focus-within:border-cyan-500/50">
-                <textarea className="min-h-11 max-h-28 flex-1 resize-none rounded-2xl border border-white/10 bg-[#252730] px-3.5 py-2.5 text-base text-white outline-none placeholder:text-paper/40 focus:border-sky-400/50 md:min-h-10 md:max-h-24 md:rounded-none md:border-0 md:bg-transparent md:px-2 md:py-2 md:text-sm md:placeholder:text-zinc-600" maxLength={maxLength} value={text} onChange={(event) => { setText(event.target.value); socket?.emit("chat:typing", { recipientId: userId, isTyping: Boolean(event.target.value) }); }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); send(); } }} placeholder="বার্তা লিখুন…"/>
-                <button type="button" onClick={send} disabled={!text.trim() || sending || !connected} className="social-btn-primary h-11 w-11 shrink-0 px-0 py-0 md:h-9 md:w-9" aria-label="বার্তা পাঠান"><Send aria-hidden="true" size={16}/></button>
+                <textarea disabled={!friendshipActive} className="min-h-11 max-h-28 flex-1 resize-none rounded-2xl border border-white/10 bg-[#252730] px-3.5 py-2.5 text-base text-white outline-none placeholder:text-paper/40 focus:border-sky-400/50 disabled:cursor-not-allowed disabled:opacity-50 md:min-h-10 md:max-h-24 md:rounded-none md:border-0 md:bg-transparent md:px-2 md:py-2 md:text-sm md:placeholder:text-zinc-600" maxLength={maxLength} value={text} onChange={(event) => { setText(event.target.value); socket?.emit("chat:typing", { recipientId: userId, isTyping: Boolean(event.target.value) }); }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); send(); } }} placeholder={friendshipActive ? "বার্তা লিখুন…" : "বার্তা পাঠাতে আবার বন্ধু হতে হবে"}/>
+                <button type="button" onClick={send} disabled={!text.trim() || sending || !connected || !friendshipActive} className="social-btn-primary h-11 w-11 shrink-0 px-0 py-0 md:h-9 md:w-9" aria-label="বার্তা পাঠান"><Send aria-hidden="true" size={16}/></button>
             </div>
         </div>
     </div>;
@@ -164,10 +180,14 @@ function ChatThread({ userId, otherUser, onBack, onSelectUser }) {
 function UserProfileCard({ user, onStartChat, onFriendAction, onBack }) {
     const [error, setError] = useState("");
     const name = user?.username || user?.profile?.username || "শিক্ষার্থী";
-    const friendStatus = user?.friendStatus
-        || (user?.friendshipStatus === "friends" ? "friends"
-            : user?.friendshipStatus === "pending_out" ? "pending_sent"
-                : user?.friendshipStatus === "pending_in" ? "pending_received" : "none");
+    const statuses = [user?.friendStatus, user?.friendshipStatus, user?.status];
+    const friendStatus = statuses.some((status) => status === "friends" || status === "accepted")
+        ? "friends"
+        : user?.friendStatus === "pending_sent" || user?.friendshipStatus === "pending_out"
+            ? "pending_sent"
+            : user?.friendStatus === "pending_received" || user?.friendshipStatus === "pending_in"
+                ? "pending_received"
+                : "none";
     const runFriendAction = async (status) => {
         setError("");
         const successful = await onFriendAction?.(user, status);

@@ -70,4 +70,10 @@ export const AuthValidator = {
       email: z.string().trim().toLowerCase().email("Invalid email address.")
     })
   }),
+  setPasswordSchema: z.object({
+    body: z.object({
+      token: z.string().trim().min(1, "Setup token is required."),
+      password: z.string().trim().min(4, "Password must be at least 4 characters long.").max(100, "Password is too long.")
+    })
+  }),
 };

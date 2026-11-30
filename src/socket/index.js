@@ -74,7 +74,13 @@ export const createSocketServer = async (httpServer) => {
 
         const io = new Server(httpServer, {
             cors: {
-                origin: serverConfig.allowedOrigins,
+                origin: (origin, callback) => {
+                    if (!origin || serverConfig.allowedOrigins.includes(origin)) {
+                        callback(null, true);
+                        return;
+                    }
+                    callback(new Error("Origin is not allowed."));
+                },
                 credentials: true,
                 methods: ["GET", "POST"]
             },
@@ -172,6 +178,7 @@ export const createSocketServer = async (httpServer) => {
             });
 
             const sendError = (acknowledge, error) => {
+                AppLogger.error(error)
                 const response = {
                     success: false,
                     statusCode: error.statusCode || 500,

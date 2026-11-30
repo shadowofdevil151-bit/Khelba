@@ -104,7 +104,12 @@ const userSchema = new mongoose.Schema(
             status: { type: String, enum: ["requested", "accepted", "rejected"], required: true },
             requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
             updatedAt: { type: Date, default: Date.now }
-        }]
+        }],
+        activeBadgeStyle: {
+            type: String,
+            default: null,
+            trim: true,
+        },
     },
     {
         timestamps: true,

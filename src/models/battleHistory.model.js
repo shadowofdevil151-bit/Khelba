@@ -25,4 +25,10 @@ const battleHistorySchema = new mongoose.Schema(
     }
 );
 
+// NEW: Compound index for Butcher Badge (evaluateButcherBadge)
+battleHistorySchema.index({ createdAt: 1, winner: 1 });
+// NEW: Compound index for DeadEye Badge (evaluateDeadEyeBadge)
+battleHistorySchema.index({ players: 1, createdAt: -1 });
+
 export const BattleHistory = mongoose.model("BattleHistory", battleHistorySchema);
+

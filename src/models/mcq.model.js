@@ -37,6 +37,11 @@ const questionSchema = new mongoose.Schema(
             verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
             verifiedAt: { type: Date, default: null },
             note: { type: String, default: null }
+        },
+
+        explanation:{
+            type: String,
+            default:null
         }
     },
     {
@@ -52,31 +57,5 @@ const questionSchema = new mongoose.Schema(
 
 // Primary query read path for battle logic loops
 questionSchema.index({ subject_code: 1, chapter: 1 });
-questionSchema.index({ subject_code: 1, chapter: 1, _id: 1 });
-
-// Sparse filters for optional classification criteria
-questionSchema.index({ board: 1 }, { sparse: true });
-questionSchema.index({ year: 1 }, { sparse: true });
-
-// Admin optimization: Index only active backlog triage requests
-questionSchema.index(
-    { "verification.status": 1 },
-    { partialFilterExpression: { "verification.status": "unverified" } }
-);
-
-// Optimized compound partial check avoiding index inflation on null fields
-questionSchema.index(
-    { subject_code: 1, year: 1, question_number: 1 },
-    { partialFilterExpression: { year: { $exists: true } } }
-);
-
-// Weighted textual search engine profiles
-questionSchema.index(
-    { question: "text", sub_question: "text", context: "text", options: "text" },
-    {
-        weights: { question: 10, sub_question: 5, context: 3, options: 1 },
-        name: "QuestionTextIndex"
-    }
-);
 
 export const Mcq = mongoose.model("Mcq", questionSchema);

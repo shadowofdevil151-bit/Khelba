@@ -29,6 +29,30 @@ const enrichChatPayload = async (payload) => {
 };
 
 export const NotificationService = {
+    async resolveFriendBattleRequest(requestId, requesterId, type, reason) {
+        const notification = await Notification.findOneAndUpdate(
+            {
+                actor: requesterId,
+                type: "friend_battle_request",
+                "payload.requestId": requestId
+            },
+            {
+                $set: {
+                    type,
+                    "payload.terminalReason": reason
+                }
+            },
+            { new: true }
+        ).lean();
+        if (notification) {
+            try {
+                getNotificationNamespace()
+                    .to(String(notification.recipient))
+                    .emit("notification:new", notification);
+            } catch { /* socket delivery is best effort; MongoDB is the source of truth */ }
+        }
+        return notification;
+    },
     async create({ recipient, actor = null, type, payload = {} }) {
         if (type === "friend_chat" && payload.senderId) {
             const existing = await Notification.findOne({
@@ -36,32 +60,32 @@ export const NotificationService = {
                 type,
                 "payload.senderId": String(payload.senderId)
             }).sort({ createdAt: -1 });
-            
+
             if (existing) {
-            if (existing.seen || existing.seenAt) {
-                let senderName = payload.senderName;
-                let senderAvatar = payload.senderAvatar;
-                if (!senderName || senderAvatar === undefined) {
-                    const sender = await User.findById(payload.senderId).select("username avatar").lean();
-                    if (sender) {
-                        senderName = senderName || sender.username || null;
-                        senderAvatar = senderAvatar !== undefined ? senderAvatar : (sender.avatar?.url || null);
+                if (existing.seen || existing.seenAt) {
+                    let senderName = payload.senderName;
+                    let senderAvatar = payload.senderAvatar;
+                    if (!senderName || senderAvatar === undefined) {
+                        const sender = await User.findById(payload.senderId).select("username avatar").lean();
+                        if (sender) {
+                            senderName = senderName || sender.username || null;
+                            senderAvatar = senderAvatar !== undefined ? senderAvatar : (sender.avatar?.url || null);
+                        }
                     }
+                    const enrichedPayload = { ...payload, senderName, senderAvatar };
+                    existing.seen = false;
+                    existing.seenAt = null;
+                    existing.createdAt = new Date();   // bubble to top of list
+                    existing.payload = { ...existing.payload, ...enrichedPayload };
+                    await existing.save();
+                    try {
+                        getNotificationNamespace()
+                            .to(String(recipient))
+                            .emit("notification:new", existing.toObject());
+                    } catch { /* best effort */ }
                 }
-                const enrichedPayload = { ...payload, senderName, senderAvatar };
-                existing.seen = false;
-                existing.seenAt = null;
-                existing.createdAt = new Date();   // bubble to top of list
-                existing.payload = { ...existing.payload, ...enrichedPayload };
-                await existing.save();
-                try {
-                    getNotificationNamespace()
-                        .to(String(recipient))
-                        .emit("notification:new", existing.toObject());
-                } catch { /* best effort */ }
+                return existing;
             }
-            return existing;
-        }
 
             const _id = chatNotificationId(recipient, payload.senderId);
             let result;
@@ -120,9 +144,17 @@ export const NotificationService = {
             const active = await redis.exists(`battle:friend-request:${item.payload.requestId}`);
             if (active) return item;
             await Notification.updateOne({ _id: item._id, type: item.type }, {
-                $set: { type: "friend_battle_abandoned", "payload.abandoned": true }
+                $set: {
+                    type: "friend_battle_abandoned",
+                    "payload.abandoned": true,
+                    "payload.terminalReason": "expired"
+                }
             });
-            return { ...item, type: "friend_battle_abandoned", payload: { ...item.payload, abandoned: true } };
+            return {
+                ...item,
+                type: "friend_battle_abandoned",
+                payload: { ...item.payload, abandoned: true, terminalReason: "expired" }
+            };
         }));
     },
     async markSeen(recipient, ids = null) {
@@ -133,10 +165,18 @@ export const NotificationService = {
         return { marked: true };
     },
     async clearChat(recipient, otherUserId) {
-        await Notification.deleteMany({
+        const notifications = await Notification.find({
             recipient,
             type: "friend_chat",
             "payload.senderId": String(otherUserId)
-        });
+        }).select("_id").lean();
+        if (!notifications.length) return;
+        await Notification.deleteMany({ _id: { $in: notifications.map(({ _id }) => _id) } });
+        try {
+            const namespace = getNotificationNamespace();
+            for (const { _id } of notifications) {
+                namespace.to(String(recipient)).emit("notification:deleted", String(_id));
+            }
+        } catch { /* socket delivery is best effort; MongoDB is the source of truth */ }
     }
 };

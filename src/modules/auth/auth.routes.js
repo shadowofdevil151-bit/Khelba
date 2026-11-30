@@ -5,6 +5,15 @@ import { validate } from "../../middlewares/validate.middleware.js";
 import { handleImageUpload } from "../../middlewares/upload.middleware.js";
 import { authenticateUser } from "../../middlewares/auth.middleware.js";
 import passport from "passport";
+import { AuthMobileController } from "./auth.mobile.controller.js";
+import {
+    buildAppRedirect,
+    isAllowedMobileRedirect,
+    issueMobileGoogleCode,
+    signMobileState,
+    verifyMobileState
+} from "../../utils/mobileGoogleAuth.js";
+import { serverConfig } from "../../config/env.js";
 
 
 export const authRouter = Router();
@@ -34,6 +43,55 @@ authRouter.route("/verify-email/:token").post(validate(AuthValidator.verifyEmail
 
 authRouter.route("/send-verification-email").post(validate(AuthValidator.emailSchema), AuthController.sendEmailVerificationToken);
 
-authRouter.get("/google", passport.authenticate("google", { scope: ["profile", "email"], session: false }));
+authRouter.get("/google", (req, res, next) => {
+    if (req.query.client === "mobile") {
+        const redirect = String(req.query.redirect || "");
+        const state = String(req.query.state || "");
+        if (!isAllowedMobileRedirect(redirect) || !/^[A-Za-z0-9_-]{16,128}$/.test(state)) {
+            return res.status(400).send("Invalid mobile redirect");
+        }
+        const signedState = signMobileState({ redirect, state });
+        return passport.authenticate("google", {
+            scope: ["profile", "email"],
+            session: false,
+            state: signedState
+        })(req, res, next);
+    }
+    return passport.authenticate("google", { scope: ["profile", "email"], session: false })(req, res, next);
+});
 
-authRouter.get("/google/callback", passport.authenticate("google", { failureRedirect: "/login", session: false }), AuthController.googleLoginCallback);
+authRouter.get("/google/callback", (req, res, next) => {
+    const mobile = verifyMobileState(String(req.query.state || ""));
+    if (mobile) {
+        return passport.authenticate("google", { session: false }, async (error, user) => {
+            if (error || !user) {
+                return res.redirect(buildAppRedirect(mobile.redirect, {
+                    error: "access_denied",
+                    state: mobile.state
+                }));
+            }
+            try {
+                const code = await issueMobileGoogleCode({
+                    userId: user._id,
+                    redirect: mobile.redirect
+                });
+                return res.redirect(buildAppRedirect(mobile.redirect, {
+                    code,
+                    state: mobile.state
+                }));
+            } catch (callbackError) {
+                return next(callbackError);
+            }
+        })(req, res, next);
+    }
+    return passport.authenticate("google", { failureRedirect: "/login", session: false }, (error, user) => {
+        if (error || !user) {
+            return res.redirect(`${serverConfig.frontendUrl}/login?error=Unauthorized`);
+        }
+        req.user = user;
+        return AuthController.googleLoginCallback(req, res, next);
+    })(req, res, next);
+});
+
+authRouter.post("/google/exchange", AuthMobileController.googleExchange);
+authRouter.route("/set-password").post(validate(AuthValidator.setPasswordSchema), AuthController.setPassword);

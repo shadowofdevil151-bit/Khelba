@@ -37,6 +37,8 @@ services:
       target: development
     container_name: api-server
     restart: always
+    env_file:
+      - .env
     command: ["node", "/app/docker/development-entrypoint.cjs", "node", "--watch", "--import", "./src/telemetry-preload.js", "server.js"]
     environment:
       PROCESS_TYPE: api_server

@@ -20,13 +20,17 @@ export const createBattleState = ({
         current_index: -1,
         phase: "starting",
         players: ids,
+
+        // UPDATED: Map the badge into the player profiles
         player_profiles: Object.fromEntries(
             players.map((player) => [player._id, {
                 username: player.username,
                 tier: player.tier,
-                avatar_url: player.avatar_url || null
+                avatar_url: player.avatar_url || null,
+                badge: player.badge || null
             }])
         ),
+
         scores: Object.fromEntries(ids.map((userId) => [userId, 0])),
         players_answers: Object.fromEntries(ids.map((userId) => [userId, {}])),
         answered_count: 0,

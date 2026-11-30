@@ -5,6 +5,7 @@
   --font-hindu: var(--font-inter), var(--font-bengali-numbers), sans-serif;
 }
 
+
 :root { color-scheme: dark; }
 * { box-sizing: border-box; }
 body {

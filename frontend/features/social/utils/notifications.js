@@ -6,7 +6,16 @@ const META = {
     friend_request_accepted: { icon: UserCheck, tone: "emerald", title: (p) => `${p.username || "Someone"} accepted your request` },
     friend_request_rejected: { icon: UserCheck, tone: "rose", title: (p) => `${p.username || "Someone"} declined your request` },
     friend_battle_request: { icon: Swords, tone: "amber", title: () => "Battle invitation" },
-    friend_battle_abandoned: { icon: Swords, tone: "zinc", title: () => "Battle invitation expired" },
+    friend_battle_abandoned: {
+        icon: Swords,
+        tone: "zinc",
+        title: (p) => ({
+            cancelled: "Battle invitation cancelled",
+            requester_disconnected: "Battle invitation cancelled",
+            friendship_ended: "Battle invitation unavailable",
+            expired: "Battle invitation expired"
+        }[p.terminalReason] || "Battle invitation unavailable")
+    },
     friend_battle_rejected: { icon: Swords, tone: "zinc", title: () => "সাথী চ্যালেঞ্জ প্রত্যাখ্যান করেছে" },
     friend_battle_accepted: { icon: Trophy, tone: "emerald", title: () => "Battle invitation accepted" },
     battle_result: { icon: Trophy, tone: "amber", title: () => "Battle result" },

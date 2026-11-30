@@ -14,6 +14,8 @@ import { GET_JOB_NAME } from "../../constants/jobs.constants.js";
 import { mainQueue } from "../../queues/main.queue.js";
 import { jwtDecrypt } from "jose";
 import { encryptQueuePayload } from "../../utils/queuePayload.js";
+import { EncryptJWT, SignJWT, jwtVerify } from "jose";
+
 
 const MAX_ALLOWED_SESSIONS = securityConfig.maxSessions;
 
@@ -115,23 +117,21 @@ export const AuthService = {
 
     async login({ email, password, userAgent, ipAddress }) {
         const normalizedEmail = email.toLowerCase().trim();
-
         const user = await User.findOne({ email: normalizedEmail }).select("+password");
-
         if (!user) {
             throw new ApiError(401, "Invalid email or password credentials provided.");
         }
-
         if (user.status !== "ACTIVE") {
             throw new ApiError(403, "This account is not active.");
         }
-
         if (!user.isEmailVerified) {
             throw new ApiError(403, "Your email address is not verified. Please verify your email first.");
         }
 
-        if (user.provider !== GET_USER_PROVIDER.LOCAL) {
-            throw new ApiError(400, `This account is linked via ${user.provider}. Please log in using social authentication.`);
+        // REMOVED: The strict provider === LOCAL check
+        // ADDED: Check if password exists
+        if (!user.password) {
+            throw new ApiError(400, "This account does not have a password set. Please use Google login or set a password first.");
         }
 
         const isPasswordMatch = await user.isPasswordCorrect(password);
@@ -140,13 +140,10 @@ export const AuthService = {
         }
 
         await enforceSessionCap(user._id);
-
         const sessionObjectId = new mongoose.Types.ObjectId();
         const sessionIdString = sessionObjectId.toString();
-
         const accessToken = await user.generateAccessToken(sessionIdString);
         const rawRefreshToken = await user.generateRefreshToken(sessionIdString);
-
         const expiryMs = securityConfig.tokens.refreshTokenExpiry * 1000;
         const expiresAt = new Date(Date.now() + expiryMs);
 
@@ -166,20 +163,96 @@ export const AuthService = {
         };
     },
 
-
     async handleGoogleSession(user, { userAgent, ipAddress }) {
-        if (user.status !== "ACTIVE") {
+        // Fetch user with password field to check if it's set
+        const fullUser = await User.findById(user._id).select("+password");
+        if (!fullUser) {
+            throw new ApiError(404, "User not found.");
+        }
+        if (fullUser.status !== "ACTIVE") {
             throw new ApiError(403, "This account is not active.");
         }
 
-        await enforceSessionCap(user._id);
+        // If no password is set, mandate password setup before granting full session
+        if (!fullUser.password) {
+            const setupToken = await new SignJWT({ email: fullUser.email.toLowerCase().trim() })
+                .setProtectedHeader({ alg: "HS256" })
+                .setExpirationTime("15m") // Token valid for 15 minutes
+                .sign(securityConfig.tokens.accessTokenSecret);
 
+            return {
+                requiresPasswordSetup: true,
+                setupToken,
+                email: fullUser.email
+            };
+        }
+
+        await enforceSessionCap(fullUser._id);
         const sessionObjectId = new mongoose.Types.ObjectId();
         const sessionIdString = sessionObjectId.toString();
+        const accessToken = await fullUser.generateAccessToken(sessionIdString);
+        const rawRefreshToken = await fullUser.generateRefreshToken(sessionIdString);
+        const expiryMs = securityConfig.tokens.refreshTokenExpiry * 1000;
+        const expiresAt = new Date(Date.now() + expiryMs);
 
+        await Session.create({
+            _id: sessionObjectId,
+            user: fullUser._id,
+            hashedRefreshToken: rawRefreshToken,
+            userAgent: userAgent || "unknown",
+            ipAddress: ipAddress || "unknown",
+            expiresAt: expiresAt
+        });
+
+        return {
+            accessToken,
+            rawRefreshToken,
+            userProfile: authUserProfile(fullUser)
+        };
+    },
+
+    // ADD THIS NEW METHOD to handle the actual password setting
+    async setPassword(token, newPassword, userAgent, ipAddress) {
+        if (!token || typeof token !== 'string') {
+            throw new ApiError(400, "Invalid setup token.").asWarn();
+        }
+
+        let payload;
+        try {
+            const { payload: verifiedPayload } = await jwtVerify(
+                token,
+                securityConfig.tokens.accessTokenSecret
+            );
+            payload = verifiedPayload;
+        } catch (error) {
+            throw new ApiError(400, "Setup token is invalid or has expired.").asWarn();
+        }
+
+        if (!payload.email || typeof payload.email !== 'string') {
+            throw new ApiError(400, "Invalid setup token payload.").asWarn();
+        }
+
+        const normalizedEmail = payload.email.toLowerCase().trim();
+        const user = await User.findOne({ email: normalizedEmail }).select("+password");
+
+        if (!user) {
+            throw new ApiError(404, "User account no longer exists.").asError();
+        }
+
+        if (user.password) {
+            throw new ApiError(400, "Password is already set for this account. Please use the change password feature.").asWarn();
+        }
+
+        // Set the new password
+        user.password = newPassword;
+        await user.save();
+
+        // Automatically log the user in after setting the password
+        await enforceSessionCap(user._id);
+        const sessionObjectId = new mongoose.Types.ObjectId();
+        const sessionIdString = sessionObjectId.toString();
         const accessToken = await user.generateAccessToken(sessionIdString);
         const rawRefreshToken = await user.generateRefreshToken(sessionIdString);
-
         const expiryMs = securityConfig.tokens.refreshTokenExpiry * 1000;
         const expiresAt = new Date(Date.now() + expiryMs);
 
@@ -187,7 +260,7 @@ export const AuthService = {
             _id: sessionObjectId,
             user: user._id,
             hashedRefreshToken: rawRefreshToken,
-            userAgent: userAgent || "unknown",
+            userAgent: userAgent || "password-setup",
             ipAddress: ipAddress || "unknown",
             expiresAt: expiresAt
         });
@@ -198,7 +271,6 @@ export const AuthService = {
             userProfile: authUserProfile(user)
         };
     },
-
 
     async rotateTokens(rawRefreshToken) {
         const decodedToken = await isValidRefreshToken(rawRefreshToken);
@@ -219,7 +291,7 @@ export const AuthService = {
                 hashedRefreshToken: hashRefreshToken(rawRefreshToken)
             },
             { $set: { hashedRefreshToken: hashRefreshToken(newRawRefreshToken) } },
-            { new: true }
+            { returnDocument: 'after' }
         );
         if (!rotated) {
             throw new ApiError(409, "Refresh token was already used. Please retry with the latest session token.").asInfo();

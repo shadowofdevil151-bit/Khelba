@@ -9,6 +9,7 @@ import { serverConfig } from "../../config/env.js";
 import { GET_JOB_NAME } from "../../constants/jobs.constants.js";
 import { mainQueue } from "../../queues/main.queue.js";
 import { encryptQueuePayload } from "../../utils/queuePayload.js";
+import { isMobilePlatform } from "../../utils/mobileGoogleAuth.js";
 
 const clearAuthCookies = (res) => {
     res.clearCookie("refreshToken", clearCookieOptions);
@@ -44,27 +45,56 @@ export const AuthController = {
             );
     }),
 
+    // Update googleLoginCallback
     googleLoginCallback: asyncHandler(async (req, res) => {
         const user = req.user;
         if (!user) {
-            // return res.redirect(`${serverConfig.frontendUrl}/login?error=Unauthorized`);
             return res.redirect(`${serverConfig.frontendUrl}/login?error=Unauthorized`);
-            
         }
-
         const sessionDetails = {
             userAgent: req.headers["user-agent"] || "unknown",
             ipAddress: req.ip || req.socket.remoteAddress || "unknown"
         };
 
-        const { accessToken, rawRefreshToken } = await AuthService.handleGoogleSession(user, sessionDetails);
+        const result = await AuthService.handleGoogleSession(user, sessionDetails);
+
+        // NEW: Redirect to set password page if mandatory
+        if (result.requiresPasswordSetup) {
+            return res.redirect(`${serverConfig.frontendUrl}/set-password#token=${encodeURIComponent(result.setupToken)}&email=${encodeURIComponent(result.email)}`); // NOTE : This user may need to be updated
+        }
 
         res.clearCookie("accessToken", clearCookieOptions);
-        res.cookie("refreshToken", rawRefreshToken, cookieOptions);
+        res.cookie("refreshToken", result.rawRefreshToken, cookieOptions);
+        res.redirect(`${serverConfig.frontendUrl}/auth/google/callback#token=${encodeURIComponent(result.accessToken)}`);
+    }),
 
-        // The refresh token remains HTTP-only; the short-lived access token is
-        // handed to the browser only in the fragment, which is not sent to the server.
-        res.redirect(`${serverConfig.frontendUrl}/auth/google/callback#token=${encodeURIComponent(accessToken)}`);
+    // ADD THIS NEW CONTROLLER METHOD
+    // In src/modules/auth/auth.controller.js
+
+    setPassword: asyncHandler(async (req, res) => {
+        const { token, password } = req.body;
+        const userAgent = req.headers["user-agent"] || "unknown";
+        const ipAddress = req.ip || req.socket.remoteAddress || "unknown";
+
+        // 1. Set the password and generate new tokens
+        const data = await AuthService.setPassword(token, password, userAgent, ipAddress);
+
+        // 2. Set ONLY the refresh token in the HTTP-only cookie
+        res.cookie("refreshToken", data.rawRefreshToken, cookieOptions);
+
+        const responseData = {
+            accessToken: data.accessToken,
+            userProfile: data.userProfile
+        };
+
+        // 3. If mobile, also send RT in the JSON body
+        if (isMobilePlatform(req)) {
+            responseData.refreshToken = data.rawRefreshToken;
+        }
+
+        return res.status(200).json(
+            new ApiResponse(200, responseData, "Password set successfully. You are now logged in.")
+        );
     }),
 
     login: asyncHandler(async (req, res) => {
@@ -93,18 +123,23 @@ export const AuthController = {
 
         res.cookie("refreshToken", data.rawRefreshToken, cookieOptions);
 
+        const responseData = {
+            accessToken: data.accessToken,
+            userProfile: data.userProfile
+        };
+        if (isMobilePlatform(req)) {
+            responseData.refreshToken = data.rawRefreshToken;
+        }
+
         return res
             .status(200)
-            .json(new ApiResponse(200, {
-                accessToken: data.accessToken,
-                userProfile: data.userProfile
-            }, "User logged in successfully."));
+            .json(new ApiResponse(200, responseData, "User logged in successfully."));
     }),
 
 
     refreshSession: asyncHandler(async (req, res) => {
         res.clearCookie("accessToken", clearCookieOptions);
-        const incomingRefreshToken = req.cookies?.refreshToken;
+        const incomingRefreshToken = req.cookies?.refreshToken || req.body?.refreshToken;
         if (!incomingRefreshToken) {
             clearAuthCookies(res);
             throw new ApiError(401, "Session renewal failed. Refresh token cookie missing.").asWarn();
@@ -124,17 +159,25 @@ export const AuthController = {
         res.clearCookie("accessToken", clearCookieOptions);
         res.cookie("refreshToken", newRawRefreshToken, cookieOptions);
 
+        const responseData = {
+            user: userProfile,
+            accessToken: newAccessToken
+        };
+        if (isMobilePlatform(req)) {
+            responseData.refreshToken = newRawRefreshToken;
+        }
+
         return res.json(
             new ApiResponse(
                 200,
-                { user: userProfile, accessToken: newAccessToken },
+                responseData,
                 "Session tokens rotated successfully!"
             )
         );
     }),
 
     logout: asyncHandler(async (req, res) => {
-        const incomingRefreshToken = req.cookies?.refreshToken;
+        const incomingRefreshToken = req.cookies?.refreshToken || req.body?.refreshToken;
         const authHeader = req.headers.authorization;
         const bearerMatch = typeof authHeader === "string" && /^Bearer\s+(\S+)$/i.exec(authHeader);
         const currentAccessToken = bearerMatch ? bearerMatch[1] : authHeader?.trim() || req.cookies?.accessToken;

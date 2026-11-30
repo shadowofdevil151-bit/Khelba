@@ -6,6 +6,7 @@ import { redis } from "../../config/redis.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { NotificationService } from "../notification/notification.service.js";
 import { CHAT_CONFIG } from "./chat.constants.js";
+import { AppLogger } from "../../utils/logger.js";
 
 const pair = (a, b) => [String(a), String(b)].sort();
 const chatKey = (a, b) => pair(a, b).join(":");
@@ -45,6 +46,44 @@ export const ChatService = {
     async isFriend(userId, otherId) {
         return UserService.isFriend(userId, otherId);
     },
+    async setFriendshipStatus(userId, otherUserId, isFriend) {
+        if (!isFriend) {
+            const cleanup = await Promise.allSettled([
+                this.clearPresence(userId, otherUserId),
+                this.clearPresence(otherUserId, userId),
+                NotificationService.clearChat(userId, otherUserId),
+                NotificationService.clearChat(otherUserId, userId)
+            ]);
+            for (const result of cleanup) {
+                if (result.status === "rejected") {
+                    AppLogger.error("Chat state cleanup failed after friendship ended", result.reason, {
+                        component: "chat-friendship",
+                        userId: String(userId),
+                        otherUserId: String(otherUserId)
+                    });
+                }
+            }
+        }
+        try {
+            const { getChatNamespace } = await import("../../socket/index.js");
+            const namespace = getChatNamespace();
+            namespace.to(String(userId)).emit("chat:friendship-status", {
+                userId: String(otherUserId),
+                isFriend
+            });
+            namespace.to(String(otherUserId)).emit("chat:friendship-status", {
+                userId: String(userId),
+                isFriend
+            });
+        } catch (error) {
+            AppLogger.warn("Chat friendship status event could not be delivered", {
+                component: "chat-friendship",
+                userId: String(userId),
+                otherUserId: String(otherUserId),
+                error: error.message
+            });
+        }
+    },
     async snapshot(userId, otherId) {
         validateUserId(userId);
         validateUserId(otherId);
@@ -71,7 +110,7 @@ export const ChatService = {
         const chat = await Chat.findOneAndUpdate(
             existingChat ? { _id: existingChat._id } : { chatKey: key },
             { $set: { chatKey: key }, $setOnInsert: { participants }, $push: { messages: { $each: [message], $slice: -CHAT_CONFIG.HISTORY_LIMIT } } },
-            { upsert: true, new: true, setDefaultsOnInsert: true }
+            { upsert: true, returnDocument:'after', setDefaultsOnInsert: true }
         ).lean();
         const actor = await User.findById(senderId).select("username").lean();
         if (!(await this.isViewingConversation(recipientId, senderId))) {
@@ -85,7 +124,4 @@ export const ChatService = {
         return normalizeMessages([chat.messages.at(-1)])[0];
     },
     list(userId, otherId) { return this.snapshot(userId, otherId); },
-    async remove(userId, otherId) {
-        await Chat.deleteOne({ $or: [{ chatKey: chatKey(userId, otherId) }, { participants: pair(userId, otherId) }] });
-    }
 };

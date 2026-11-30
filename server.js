@@ -8,6 +8,7 @@ import { shutdownState } from "./shutdownState.js";
 import { serverConfig } from "./src/config/env.js";
 import { waitForRedisReady } from "./src/utils/waitForRedisReady.js";
 import { shutdownTelemetry } from "./src/observability.js";
+import { initBadgeScheduler } from "./modules/profile/badges/badge.cron.js";
 
 
 let server;
@@ -25,13 +26,15 @@ const startServer = async () => {
         await mainQueue.waitUntilReady();
         AppLogger.info("Background queue connection verified successfully", { component: "api-server-bootstrap" });
 
+        await initBadgeScheduler({ cronExpression: "5 0 * * *" });
+
         const { app } = await import("./app.js");
         server = createServer(app);
         socketRuntime = await createSocketServer(server);
 
         await new Promise((resolve, reject) => {
             server.once("error", reject);
-            server.listen(serverConfig.port, () => {
+            server.listen(serverConfig.port, "0.0.0.0", () => {
                 server.removeListener("error", reject);
                 AppLogger.info("HTTP and Socket.IO servers are listening", {
                     port: serverConfig.port,

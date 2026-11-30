@@ -40,6 +40,7 @@ function FriendActionButton({ user, status, onAction }) {
 
 function Row({ avatar, title, subtitle, right, onClick, active }) {
     return <div role="button" tabIndex={0} aria-current={active ? "true" : undefined} onClick={onClick} onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
         if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             onClick();
@@ -64,6 +65,8 @@ export default function SocialList({
     const { user: currentUser } = useAuth();
     const [filter, setFilter] = useState("all");
     const [now, setNow] = useState(() => Date.now());
+    const [respondingRequestIds, setRespondingRequestIds] = useState(() => new Set());
+    const [requestError, setRequestError] = useState("");
     useEffect(() => {
         const interval = setInterval(() => setNow(Date.now()), 1000);
         return () => clearInterval(interval);
@@ -87,11 +90,22 @@ export default function SocialList({
     }, [notificationItems, filter]);
     const groupedNotifications = useMemo(() => groupByDay(filteredNotifications), [filteredNotifications]);
     const respondRequest = async (userId, accept) => {
+        const requestId = String(userId || "");
+        if (!requestId || respondingRequestIds.has(requestId)) return;
+        setRequestError("");
+        setRespondingRequestIds((current) => new Set(current).add(requestId));
         try {
-            await api(`/users/${userId}/friend-response`, { method: "POST", body: JSON.stringify({ accept }) });
+            await api(`/users/${encodeURIComponent(requestId)}/friend-response`, { method: "POST", body: JSON.stringify({ accept }) });
             window.dispatchEvent(new Event("social:refresh-requests"));
         } catch (error) {
-            console.error("Failed to respond to request:", error);
+            setRequestError(error.message || "অনুরোধটি সম্পন্ন করা যায়নি। তালিকাটি আবার হালনাগাদ করুন।");
+            window.dispatchEvent(new Event("social:refresh-requests"));
+        } finally {
+            setRespondingRequestIds((current) => {
+                const next = new Set(current);
+                next.delete(requestId);
+                return next;
+            });
         }
     };
     const cancelRequest = async (userId) => {
@@ -103,6 +117,7 @@ export default function SocialList({
         }
     };
     return <div className="flex min-h-0 flex-1 flex-col">
+        {requestError && <div role="alert" className="mx-2 mt-1 rounded-lg border border-rose-400/20 bg-rose-400/10 px-3 py-2 text-xs text-rose-200">{requestError}</div>}
         <div className={`grid grid-cols-4 gap-1 p-2 ${searching ? "pointer-events-none opacity-40" : ""}`}>
             {tabs.map(([id, label]) => <button key={id} type="button" onClick={() => onTabChange(id)} className={`social-tab focus-visible:outline-zinc-400 ${tab === id ? tabAccent[id] : "text-zinc-400 hover:bg-white/[.04] hover:text-white"}`}>
                 {label}
@@ -127,7 +142,8 @@ export default function SocialList({
                         {incomingRequests.map((item) => {
                             const target = item;
                             const selected = String(selectedUser?._id) === String(target?._id);
-                            return <Row key={target._id} active={selected} avatar={<UserAvatar user={target?.profile || target} size="sm"/>} title={target.username} subtitle={<span className="bangla-digits text-xs text-zinc-500">{formatTimeAgo(target.updatedAt)}</span>} right={<span className="flex shrink-0 items-center gap-2"><button type="button" className="social-btn-success px-3 py-1.5 text-xs" onClick={(event) => { event.stopPropagation(); respondRequest(target._id, true); }}>Accept</button><button type="button" className="social-btn-danger px-3 py-1.5 text-xs" onClick={(event) => { event.stopPropagation(); respondRequest(target._id, false); }}>Decline</button></span>} onClick={() => onSelectUser({ ...target, friendshipStatus: "pending_in", requestSentAt: target.updatedAt })}/>;
+                            const pending = respondingRequestIds.has(String(target._id));
+                            return <Row key={target._id} active={selected} avatar={<UserAvatar user={target?.profile || target} size="sm"/>} title={target.username} subtitle={<span className="bangla-digits text-xs text-zinc-500">{formatTimeAgo(target.updatedAt)}</span>} right={<span className="flex shrink-0 items-center gap-2"><button type="button" disabled={pending} className="social-btn-success px-3 py-1.5 text-xs disabled:cursor-wait disabled:opacity-50" onClick={(event) => { event.stopPropagation(); respondRequest(target._id, true); }}>{pending ? "…" : "Accept"}</button><button type="button" disabled={pending} className="social-btn-danger px-3 py-1.5 text-xs disabled:cursor-wait disabled:opacity-50" onClick={(event) => { event.stopPropagation(); respondRequest(target._id, false); }}>{pending ? "…" : "Decline"}</button></span>} onClick={() => onSelectUser({ ...target, friendshipStatus: "pending_in", requestSentAt: target.updatedAt })}/>;
                         })}
                     </section>}
                     {outgoingRequests?.length > 0 && <section>
@@ -165,16 +181,22 @@ export default function SocialList({
                             const isUnread = !item.seen;
                             const body = item.payload?.body || item.payload?.message || "";
                             const isFriendBattleInvite = item.type === "friend_battle_request";
+                            const isFriendRequest = item.type === "friend_request";
+                            const friendRequesterId = String(item.actor || item.payload?.senderId || "");
+                            const friendRequestPending = respondingRequestIds.has(friendRequesterId);
                             const isExpired = notificationStatus(item, now) === "expired";
+                            const isTerminalBattle = item.type === "friend_battle_abandoned";
+                            const isInactive = isExpired || isTerminalBattle;
                             return <div key={String(item._id)} role="button" tabIndex={0} onClick={() => { if (!isFriendBattleInvite) onNotificationClick(item); }} onKeyDown={(event) => {
+                                if (event.target !== event.currentTarget) return;
                                 if (event.key === "Enter" || event.key === " ") {
                                     event.preventDefault();
                                     if (!isFriendBattleInvite) onNotificationClick(item);
                                 }
-                            }} className={`social-row w-full text-left ${isUnread && !isExpired ? "bg-white/[.02]" : ""} ${isExpired ? "opacity-55" : ""}`}>
-                                <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full border ${isExpired ? "border-zinc-700 bg-zinc-800/50 text-zinc-500" : meta.toneClass}`}><NotificationIcon type={item.type} unseen={isUnread && !isExpired}/></span>
-                                <div className="min-w-0 flex-1"><div className={`truncate text-sm ${isExpired ? "text-zinc-500" : isUnread ? "font-semibold text-white" : "text-zinc-300"}`}>{meta.title}</div>{body && <div className="mt-0.5 line-clamp-1 text-xs text-zinc-500">{body}</div>}</div>
-                                <div className="flex shrink-0 flex-col items-end gap-1"><span className="bangla-digits text-[11px] text-zinc-500">{formatTimeAgo(item.createdAt)}</span>{isExpired ? <span className="text-[10px] font-semibold text-zinc-500">মেয়াদ শেষ</span> : isFriendBattleInvite ? <span className="flex gap-1"><button type="button" onClick={(event) => { event.stopPropagation(); onFriendBattleRespond(item, true); }} className="rounded-lg bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-300">গ্রহণ</button><button type="button" onClick={(event) => { event.stopPropagation(); onFriendBattleRespond(item, false); }} className="rounded-lg bg-rose-500/15 px-2 py-1 text-[10px] font-semibold text-rose-300">প্রত্যাখ্যান</button></span> : isUnread && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-sky-400"/>}</div>
+                            }} className={`social-row w-full text-left ${isUnread && !isInactive ? "bg-white/[.02]" : ""} ${isInactive ? "opacity-55" : ""}`}>
+                                <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full border ${isInactive ? "border-zinc-700 bg-zinc-800/50 text-zinc-500" : meta.toneClass}`}><NotificationIcon type={item.type} unseen={isUnread && !isInactive}/></span>
+                                <div className="min-w-0 flex-1"><div className={`truncate text-sm ${isInactive ? "text-zinc-500" : isUnread ? "font-semibold text-white" : "text-zinc-300"}`}>{meta.title}</div>{body && <div className="mt-0.5 line-clamp-1 text-xs text-zinc-500">{body}</div>}</div>
+                                <div className="flex shrink-0 flex-col items-end gap-1"><span className="bangla-digits text-[11px] text-zinc-500">{formatTimeAgo(item.createdAt)}</span>{isInactive ? <span className="text-[10px] font-semibold text-zinc-500">{isTerminalBattle && item.payload?.terminalReason !== "expired" ? "বাতিল" : "মেয়াদ শেষ"}</span> : isFriendRequest && friendRequesterId ? <span className="flex gap-1"><button type="button" disabled={friendRequestPending} onClick={(event) => { event.stopPropagation(); respondRequest(friendRequesterId, true); }} className="rounded-lg bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-300 disabled:cursor-wait disabled:opacity-50">{friendRequestPending ? "…" : "Accept"}</button><button type="button" disabled={friendRequestPending} onClick={(event) => { event.stopPropagation(); respondRequest(friendRequesterId, false); }} className="rounded-lg bg-rose-500/15 px-2 py-1 text-[10px] font-semibold text-rose-300 disabled:cursor-wait disabled:opacity-50">{friendRequestPending ? "…" : "Decline"}</button></span> : isFriendBattleInvite ? <span className="flex gap-1"><button type="button" onClick={(event) => { event.stopPropagation(); onFriendBattleRespond(item, true); }} className="rounded-lg bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-300">গ্রহণ</button><button type="button" onClick={(event) => { event.stopPropagation(); onFriendBattleRespond(item, false); }} className="rounded-lg bg-rose-500/15 px-2 py-1 text-[10px] font-semibold text-rose-300">প্রত্যাখ্যান</button></span> : isUnread && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-sky-400"/>}</div>
                             </div>;
                         })}
                     </div>)}

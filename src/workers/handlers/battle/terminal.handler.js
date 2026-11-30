@@ -22,6 +22,7 @@ import { calculateBattleResult } from "../../../modules/battle/battle.scoring.js
 import { scheduleBattleFinalization } from "../../../modules/battle/battle.jobs.js";
 import { emitBattlePlayers } from "./socketEmitter.js";
 import { calculateStreak } from "../../../utils/streak.js";
+import {pruneOldBattlesForPlayers} from "../../../modules/battle/battle.retention.js";
 
 const updateReport = async ({ userId, result, date, isBot }, session) => {
     let report = await BattleReport.findOne({ user_id: userId }).session(session);
@@ -130,6 +131,13 @@ const persistBattle = async (state) => {
                 }, session);
             }
             inserted = true;
+            try {
+                pruneOldBattlesForPlayers(state.players);
+            } catch (error) {
+                AppLogger.error("Failed to prune old Battle Histories", error)
+            }
+
+
         });
     } catch (error) {
         if (error?.code !== 11000) throw error;

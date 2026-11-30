@@ -69,6 +69,7 @@ const validatedEnv = cleanEnv(process.env, {
     MAX_ALLOWED_SESSIONS: positiveInteger({ default: 1 }),
 
     ALLOWED_ORIGINS: originArray(),
+    MOBILE_APP_REDIRECTS: str({ default: "khelba://auth/google" }),
     FRONTEND_URL: url(),
 
     GOOGLE_CLIENT_ID: str(),
@@ -97,6 +98,7 @@ export const serverConfig = Object.freeze({
     logLevel: validatedEnv.LOG_LEVEL,
     frontendUrl: validatedEnv.FRONTEND_URL,
     allowedOrigins: validatedEnv.ALLOWED_ORIGINS,
+    mobileAppRedirects: validatedEnv.MOBILE_APP_REDIRECTS.split(",").map((origin) => origin.trim()).filter(Boolean),
     worker: {
         concurrency: validatedEnv.WORKER_CONCURRENCY,
         lockDurationMS: validatedEnv.WORKER_LOCK_DURATION_MS,

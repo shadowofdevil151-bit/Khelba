@@ -98,6 +98,9 @@ createdAt. MongoDB is the source of truth; live socket delivery is best effort.
 
 One sorted participant-pair document with embedded messages. `$slice` keeps
 the newest 100. Unfriend deletes the pair document permanently.
+Production databases that predate `chatKey` must run `npm run migrate:chat-indexes`
+once to replace a legacy unique `participants` index; this migration preserves
+chat documents and creates the unique `chatKey` index used for pair identity.
 
 ## Redis and queue semantics
 

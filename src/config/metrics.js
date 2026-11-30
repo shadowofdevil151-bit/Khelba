@@ -12,3 +12,6 @@ metrics
 export const setBattleSocketConnections = (count) => {
     connectedBattleSockets = count;
 };
+
+// NEW: Getter for Admin Health Dashboard
+export const getBattleSocketConnections = () => connectedBattleSockets;

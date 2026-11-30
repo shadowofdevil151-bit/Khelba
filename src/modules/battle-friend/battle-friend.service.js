@@ -19,64 +19,218 @@ import { getBattleNamespace } from "../../socket/index.js";
 
 const key = (id) => `battle:friend-request:${id}`;
 const acceptedKey = (id) => `battle:friend-request-result:${id}`;
+const processingKey = (id) => `battle:friend-request-processing:${id}`;
+const requesterIndexKey = (userId) => `battle:friend-request-sender:${userId}`;
 const ttl = 120;
+const requesterIndexTtl = ttl + 30;
+
+const claimInviteScript = `
+local invite = redis.call('GET', KEYS[1])
+if not invite then return nil end
+redis.call('DEL', KEYS[1])
+redis.call('SET', KEYS[2], invite, 'EX', ARGV[1])
+return invite
+`;
 
 export const FriendBattleService = {
     async create(userId, targetId, subjectCode, chapter) {
         if (!(await UserService.isFriend(userId, targetId))) throw new ApiError(403, "You can challenge only friends.");
         if (await redis.exists(BATTLE_KEYS.inBattle(userId)) || await redis.exists(BATTLE_KEYS.inBattle(targetId))) throw new ApiError(409, "A player is already in a battle.");
+        const senderSocketId = await redis.get(BATTLE_KEYS.socket(userId));
+        if (!senderSocketId) throw new ApiError(409, "Connect to the battle before sending an invitation.");
         const requestId = randomUUID();
         const sender = await User.findById(userId).select("_id username avatar").lean();
         if (!sender) throw new ApiError(404, "Battle requester not found.");
         const online = Boolean(await redis.get(BATTLE_KEYS.socket(targetId)));
         const expiresAt = new Date(Date.now() + ttl * 1000).toISOString();
-        await redis.set(key(requestId), JSON.stringify({ requestId, from: String(userId), to: String(targetId), subjectCode, chapter }), "EX", ttl, "NX");
-        await NotificationService.create({
-            recipient: targetId,
-            actor: userId,
-            type: "friend_battle_request",
-            payload: {
-                requestId,
-                matchId: requestId,
-                senderId: String(sender._id),
-                senderUsername: sender.username,
-                senderAvatar: sender.avatar?.url || null,
-                subjectCode,
-                chapter,
-                online,
-                expiresIn: ttl,
-                expiresAt
+        const request = { requestId, from: String(userId), to: String(targetId), subjectCode, chapter };
+        const created = await redis.eval(
+            `if redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2], 'NX') then
+                redis.call('SADD', KEYS[2], ARGV[3])
+                redis.call('EXPIRE', KEYS[2], ARGV[4])
+                return 1
+             end
+             return 0`,
+            2,
+            key(requestId),
+            requesterIndexKey(userId),
+            JSON.stringify(request),
+            String(ttl),
+            requestId,
+            String(requesterIndexTtl)
+        );
+        if (!created) throw new ApiError(409, "Battle invitation could not be created.");
+        try {
+            await NotificationService.create({
+                recipient: targetId,
+                actor: userId,
+                type: "friend_battle_request",
+                payload: {
+                    requestId,
+                    matchId: requestId,
+                    senderId: String(sender._id),
+                    senderUsername: sender.username,
+                    senderAvatar: sender.avatar?.url || null,
+                    subjectCode,
+                    chapter,
+                    online,
+                    expiresIn: ttl,
+                    expiresAt
+                }
+            });
+            const [currentSocketId, inviteActive, alreadyAccepted] = await Promise.all([
+                redis.get(BATTLE_KEYS.socket(userId)),
+                redis.exists(key(requestId)),
+                redis.exists(acceptedKey(requestId))
+            ]);
+            if (currentSocketId !== senderSocketId && !alreadyAccepted) {
+                await this.cancelPendingForUser(userId);
+                await redis.srem(requesterIndexKey(userId), requestId);
+                await NotificationService.resolveFriendBattleRequest(
+                    requestId,
+                    userId,
+                    "friend_battle_abandoned",
+                    "requester_disconnected"
+                );
+                throw new ApiError(409, "Your battle connection closed; the invitation was cancelled.");
             }
-        });
+            if (!inviteActive && !alreadyAccepted) {
+                await redis.srem(requesterIndexKey(userId), requestId);
+                await NotificationService.resolveFriendBattleRequest(
+                    requestId,
+                    userId,
+                    "friend_battle_abandoned",
+                    "expired"
+                );
+                throw new ApiError(410, "Battle invitation expired before it could be delivered.");
+            }
+        } catch (error) {
+            const active = await redis.get(key(requestId));
+            if (active) {
+                await redis.del(key(requestId));
+                await redis.srem(requesterIndexKey(userId), requestId);
+            }
+            throw error;
+        }
         return { requestId, matchId: requestId, online, expiresIn: ttl, expiresAt };
     },
     async cancel(userId, requestId) {
-        const raw = await redis.get(key(requestId));
-        if (!raw) return { requestId, status: "expired" };
+        const raw = await redis.eval(
+            claimInviteScript,
+            2,
+            key(requestId),
+            processingKey(requestId),
+            "300"
+        );
+        if (!raw) {
+            if (await redis.exists(processingKey(requestId))) {
+                throw new ApiError(409, "Battle invitation is already being processed.");
+            }
+            return { requestId, status: "expired" };
+        }
         const request = JSON.parse(raw);
         if (request.from !== String(userId)) {
+            await redis.set(key(requestId), raw, "EX", ttl, "NX");
+            await redis.del(processingKey(requestId));
             throw new ApiError(403, "Only the requester can cancel this request.");
         }
-        await redis.del(key(requestId));
-        await NotificationService.create({ recipient: request.to, actor: userId, type: "friend_battle_abandoned", payload: { requestId } });
+        try {
+            await redis.srem(requesterIndexKey(userId), requestId);
+            await NotificationService.resolveFriendBattleRequest(requestId, userId, "friend_battle_abandoned", "cancelled");
+        } finally {
+            await redis.del(processingKey(requestId));
+        }
         return { requestId, status: "cancelled" };
+    },
+    async cancelPendingForUser(userId) {
+        const requestIds = await redis.smembers(requesterIndexKey(userId));
+        let cancelled = 0;
+        for (const requestId of requestIds) {
+            if (await redis.exists(processingKey(requestId))) continue;
+            const raw = await redis.getdel(key(requestId));
+            if (!raw) {
+                if (await redis.exists(acceptedKey(requestId))) {
+                    await redis.srem(requesterIndexKey(userId), requestId);
+                    continue;
+                }
+                if (await redis.exists(processingKey(requestId))) continue;
+                await redis.srem(requesterIndexKey(userId), requestId);
+                await NotificationService.resolveFriendBattleRequest(
+                    requestId,
+                    userId,
+                    "friend_battle_abandoned",
+                    "expired"
+                );
+                continue;
+            }
+            const request = JSON.parse(raw);
+            if (request.from !== String(userId)) continue;
+            await redis.srem(requesterIndexKey(userId), requestId);
+            await NotificationService.resolveFriendBattleRequest(
+                requestId,
+                userId,
+                "friend_battle_abandoned",
+                "requester_disconnected"
+            );
+            cancelled += 1;
+        }
+        return { cancelled };
     },
     async accept(userId, requestId) {
         const acceptedRaw = await redis.get(acceptedKey(requestId));
         if (acceptedRaw) return JSON.parse(acceptedRaw);
-        const raw = await redis.getdel(key(requestId));
+        const raw = await redis.eval(
+            claimInviteScript,
+            2,
+            key(requestId),
+            processingKey(requestId),
+            "300"
+        );
         if (!raw) {
             const completedRaw = await redis.get(acceptedKey(requestId));
             if (completedRaw) return JSON.parse(completedRaw);
+            if (await redis.exists(processingKey(requestId))) {
+                throw new ApiError(409, "Battle invitation is already being processed.");
+            }
             throw new ApiError(410, "Battle request expired.");
         }
         const request = JSON.parse(raw);
         if (request.to !== String(userId)) {
             await redis.set(key(requestId), raw, "EX", ttl, "NX");
+            await redis.del(processingKey(requestId));
             throw new ApiError(403, "This battle request is not for you.");
         }
-        if (!(await UserService.isFriend(userId, request.from))) {
-            await redis.set(key(requestId), raw, "EX", ttl, "NX");
+        let isFriend;
+        try {
+            isFriend = await UserService.isFriend(userId, request.from);
+        } catch (error) {
+            try {
+                const requesterSocketId = await redis.get(BATTLE_KEYS.socket(request.from));
+                if (requesterSocketId) {
+                    await redis.set(key(requestId), raw, "EX", ttl, "NX");
+                } else {
+                    await redis.srem(requesterIndexKey(request.from), requestId);
+                    await NotificationService.resolveFriendBattleRequest(
+                        requestId,
+                        request.from,
+                        "friend_battle_abandoned",
+                        "requester_disconnected"
+                    );
+                }
+            } finally {
+                await redis.del(processingKey(requestId));
+            }
+            throw error;
+        }
+        if (!isFriend) {
+            await redis.srem(requesterIndexKey(request.from), requestId);
+            await redis.del(processingKey(requestId));
+            await NotificationService.resolveFriendBattleRequest(
+                requestId,
+                request.from,
+                "friend_battle_abandoned",
+                "friendship_ended"
+            );
             throw new ApiError(409, "Friendship is no longer active.");
         }
         let result;
@@ -88,7 +242,19 @@ export const FriendBattleService = {
                 chapter: request.chapter
             });
         } catch (error) {
-            await redis.set(key(requestId), raw, "EX", ttl, "NX");
+            const requesterSocketId = await redis.get(BATTLE_KEYS.socket(request.from));
+            if (requesterSocketId) {
+                await redis.set(key(requestId), raw, "EX", ttl, "NX");
+            } else {
+                await redis.srem(requesterIndexKey(request.from), requestId);
+                await NotificationService.resolveFriendBattleRequest(
+                    requestId,
+                    request.from,
+                    "friend_battle_abandoned",
+                    "requester_disconnected"
+                );
+            }
+            await redis.del(processingKey(requestId));
             throw error;
         }
         const response = {
@@ -100,6 +266,14 @@ export const FriendBattleService = {
             expiresAt: null
         };
         await redis.set(acceptedKey(requestId), JSON.stringify(response), "EX", 300);
+        await redis.srem(requesterIndexKey(request.from), requestId);
+        await redis.del(processingKey(requestId));
+        await NotificationService.resolveFriendBattleRequest(
+            requestId,
+            request.from,
+            "friend_battle_accepted",
+            "accepted"
+        );
         await NotificationService.create({
             recipient: request.from,
             actor: userId,
@@ -109,20 +283,43 @@ export const FriendBattleService = {
         return response;
     },
     async reject(userId, requestId) {
-        const raw = await redis.getdel(key(requestId));
-        if (!raw) throw new ApiError(410, "Battle request expired.");
+        const raw = await redis.eval(
+            claimInviteScript,
+            2,
+            key(requestId),
+            processingKey(requestId),
+            "300"
+        );
+        if (!raw) {
+            if (await redis.exists(processingKey(requestId))) {
+                throw new ApiError(409, "Battle invitation is already being processed.");
+            }
+            throw new ApiError(410, "Battle request expired.");
+        }
         const request = JSON.parse(raw);
         if (request.to !== String(userId)) {
             await redis.set(key(requestId), raw, "EX", ttl, "NX");
+            await redis.del(processingKey(requestId));
             throw new ApiError(403, "This battle request is not for you.");
         }
-        getBattleNamespace()?.to(request.from).emit("FRIEND_BATTLE_REJECTED", { requestId });
-        await NotificationService.create({
-            recipient: request.from,
-            actor: userId,
-            type: "friend_battle_rejected",
-            payload: { requestId, reason: "rejected" }
-        });
+        try {
+            await redis.srem(requesterIndexKey(request.from), requestId);
+            await NotificationService.resolveFriendBattleRequest(
+                requestId,
+                request.from,
+                "friend_battle_rejected",
+                "rejected"
+            );
+            getBattleNamespace()?.to(request.from).emit("FRIEND_BATTLE_REJECTED", { requestId });
+            await NotificationService.create({
+                recipient: request.from,
+                actor: userId,
+                type: "friend_battle_rejected",
+                payload: { requestId, reason: "rejected" }
+            });
+        } finally {
+            await redis.del(processingKey(requestId));
+        }
         return { rejected: true, requestId };
     }
 };

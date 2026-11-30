@@ -17,6 +17,11 @@ export default function SocialPage() {
     const searchParams = useSearchParams();
     const { user } = useAuth();
     const { items: notifications, unseenCount, markSeen, clearChatNotification } = useNotifications();
+    const friendRequestNotificationIds = notifications
+        .filter((item) => item.type === "friend_request")
+        .map((item) => String(item._id))
+        .sort()
+        .join(",");
     const [tab, setTab] = useState("chat");
     const [searchQuery, setSearchQuery] = useState("");
     const [searchResults, setSearchResults] = useState([]);
@@ -35,6 +40,7 @@ export default function SocialPage() {
     const friendsControllerRef = useRef(null);
     const actionControllerRef = useRef(null);
     const openedChatFromQueryRef = useRef(null);
+    const previousFriendRequestNotificationIdsRef = useRef(null);
 
     const loadFriends = async (signal) => {
         setFriendsLoading(true);
@@ -55,6 +61,17 @@ export default function SocialPage() {
         loadFriends(controller.signal);
         return () => controller.abort();
     }, []);
+
+    useEffect(() => {
+        const previousIds = previousFriendRequestNotificationIdsRef.current;
+        previousFriendRequestNotificationIdsRef.current = friendRequestNotificationIds;
+        if (previousIds === null || previousIds === friendRequestNotificationIds) return undefined;
+        const controller = new AbortController();
+        friendsControllerRef.current?.abort();
+        friendsControllerRef.current = controller;
+        loadFriends(controller.signal);
+        return () => controller.abort();
+    }, [friendRequestNotificationIds]);
 
     useEffect(() => {
         const query = searchQuery.trim();
@@ -216,6 +233,7 @@ export default function SocialPage() {
             setMobileView("detail");
         } else if (action.kind === "switch_tab") {
             setTab(action.tab);
+            if (action.tab === "requests") window.dispatchEvent(new Event("social:refresh-requests"));
         } else if (action.kind === "route") {
             router.push(action.href);
         }

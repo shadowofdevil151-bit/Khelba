@@ -29,6 +29,8 @@ import {
     getBotReplyChancePercent
 } from "./battle.bot-chat.dialogues.js";
 import { scheduleBotChatReply } from "./battle.jobs.js";
+import { getUserBadges } from "../../modules/profile/badges/badge.redis.js";
+
 
 const RELEASE_GUARD_SCRIPT = `
 if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
@@ -62,6 +64,7 @@ const removeDelayedJob = async (jobId) => {
 export const claimBattleSocket = async (socket, namespace) => {
     const userId = socket.data.user._id;
     const guardKey = BATTLE_KEYS.socketGuard(userId);
+
     const acquiredGuard = await redis.set(
         guardKey,
         socket.id,
@@ -69,11 +72,13 @@ export const claimBattleSocket = async (socket, namespace) => {
         10,
         "NX"
     );
+
     if (!acquiredGuard) throw throwSocketInUse();
 
     try {
         const lockKey = BATTLE_KEYS.socketLock(userId);
         const currentOwner = await redis.get(lockKey);
+
         if (currentOwner && currentOwner !== socket.id) {
             if (socket.handshake.auth?.reconnect !== true) {
                 throw throwSocketInUse();
@@ -82,12 +87,22 @@ export const claimBattleSocket = async (socket, namespace) => {
             if (existingSockets.length) throw throwSocketInUse();
         }
 
+        // NEW: Fetch the user's badges from Redis
+        const userBadges = await getUserBadges(userId);
+        const badgePayload = (userBadges.badges?.length > 0) ? {
+            equippedStyle: userBadges.equippedStyle,
+            badges: userBadges.badges
+        } : null;
+
+        // UPDATED: Inject the badge payload into the profile JSON
         const profile = JSON.stringify({
             _id: userId,
             username: socket.data.user.username,
             tier: socket.data.user.tier,
-            avatar_url: socket.data.user.avatar_url
+            avatar_url: socket.data.user.avatar_url,
+            badge: badgePayload
         });
+
         const claimed = await redisCall(
             CLAIM_SOCKET_SCRIPT,
             [lockKey, BATTLE_KEYS.socket(userId), BATTLE_KEYS.profile(userId)],
@@ -99,7 +114,9 @@ export const claimBattleSocket = async (socket, namespace) => {
                 String(BATTLE_TTL_SECONDS.USER_SOCKET_ID)
             ]
         );
+
         if (!claimed) throw throwSocketInUse();
+
         socket.data.battleOwnershipClaimed = true;
         return currentOwner;
     } finally {
@@ -453,7 +470,7 @@ export const registerBattleSocketHandlers = (battleNamespace) => {
             }
         });
 
-        
+
 
         socket.on("disconnect", () => {
             if (connectedBattleSocketIds.delete(socket.id)) {
@@ -509,6 +526,17 @@ export const registerBattleSocketHandlers = (battleNamespace) => {
                         }
                     }
                     return;
+                }
+
+                try {
+                    const { FriendBattleService } = await import("../battle-friend/battle-friend.service.js");
+                    await FriendBattleService.cancelPendingForUser(userId);
+                } catch (error) {
+                    AppLogger.error("Could not cancel pending friend battles after disconnect", error, {
+                        component: "friend-battle-disconnect",
+                        userId,
+                        socketId: socket.id
+                    });
                 }
 
                 const [marker, jobId] = await Promise.all([

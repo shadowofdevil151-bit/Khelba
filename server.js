@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { redis, closeRedis } from "./src/config/redis.js";
-import { connectDB, closeDB } from "./src/config/db.js";
+// UPDATED: Import the specific connection functions for the Triple DB architecture
+import { connectMainDB, connectMcqDB, connectCqDB, closeDB } from "./src/config/db.js";
 import { AppLogger } from "./src/utils/logger.js";
 import { mainQueue, closeMainQueue } from "./src/queues/main.queue.js";
 import { createSocketServer } from "./src/socket/index.js";
@@ -8,16 +9,19 @@ import { shutdownState } from "./shutdownState.js";
 import { serverConfig } from "./src/config/env.js";
 import { waitForRedisReady } from "./src/utils/waitForRedisReady.js";
 import { shutdownTelemetry } from "./src/observability.js";
-import { initBadgeScheduler } from "./modules/profile/badges/badge.cron.js";
-
+import { initBadgeScheduler } from "./src/modules/profile/badges/badge.cron.js";
 
 let server;
 let socketRuntime;
 
 const startServer = async () => {
     try {
-        await connectDB();
-        AppLogger.info("Database cluster driver verified successfully", { component: "api-server-bootstrap" });
+        const mainDatabaseConnected = await connectMainDB();
+        if (!mainDatabaseConnected || shutdownState.isShuttingDown) return;
+        await Promise.all([connectMcqDB(), connectCqDB()]);
+        if (shutdownState.isShuttingDown) return;
+
+        AppLogger.info("Database connection supervision initialized", { component: "api-server-bootstrap" });
 
         await waitForRedisReady(redis);
         const pong = await redis.ping();
@@ -71,19 +75,24 @@ const shutdownServer = async (signal) => {
             server.close((error) => error ? reject(error) : resolve());
         });
 
+        // src/server.js (Inside shutdownServer function)
         const shutdownTasks = [
-            socketRuntime ? socketRuntime.close() : closeHttpServer(),
+            closeHttpServer(), // <--- ALWAYS close the HTTP server first
+            socketRuntime ? socketRuntime.close() : Promise.resolve(),
             closeMainQueue(),
             closeDB(),
             closeRedis()
         ];
+
         const shutdownResults = await Promise.allSettled(shutdownTasks);
         const shutdownErrors = shutdownResults
             .filter((result) => result.status === "rejected")
             .map((result) => result.reason);
+
         if (shutdownErrors.length) {
             throw new AggregateError(shutdownErrors, "One or more services failed to close cleanly.");
         }
+
         clearTimeout(forceKillTimeout);
         AppLogger.info("HTTP, Socket.IO, database, cache, and queue connections closed cleanly.", { component: "api-server-bootstrap" });
         await shutdownTelemetry();

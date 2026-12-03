@@ -38,7 +38,7 @@ export const authenticateAccessToken = async (accessToken) => {
     }
 
     const [user, session] = await Promise.all([
-        User.findById(userId).select("_id username avatar role tier tokenVersion status"),
+        User.findById(userId).select("_id username avatar role tier tokenVersion status profile.education_level profile.education_year profile.education_stream"),
         Session.findOne({
             _id: sessionId,
             user: userId,
@@ -59,7 +59,12 @@ export const authenticateAccessToken = async (accessToken) => {
             avatar_url: user.avatar?.url || null,
             role: user.role,
             tier: user.tier,
-            tokenVersion: user.tokenVersion
+            tokenVersion: user.tokenVersion,
+            profile: {
+                education_level: user.profile?.education_level || "HSC",
+                education_year: user.profile?.education_year || 1,
+                education_stream: user.profile?.education_stream || "SCIENCE"
+            }
         }
     };
 };

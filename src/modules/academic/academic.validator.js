@@ -36,6 +36,35 @@ const chapterPageQuery = chapterQuery.extend({
     cursor: questionId.optional()
 });
 
+const topicId = z.string().trim().min(1).max(64);
+
+const cqChapterSummaryQuery = z.object({
+    subject_code: subjectCode,
+    chapter
+});
+
+const cqChapterBody = z.object({
+    subject_code: subjectCode,
+    chapter
+});
+
+const cqQuestionsQuery = z.object({
+    subject_code: subjectCode,
+    chapter,
+    topic_id: topicId.optional(),
+    unique: z.enum(["true", "false"]).transform((value) => value === "true").default("false"),
+    limit: z.coerce.number().int().positive().max(ACADEMIC_LIMITS.MAX_CHAPTER_READ_PAGE_SIZE)
+        .default(ACADEMIC_LIMITS.CHAPTER_READ_PAGE_SIZE),
+    cursor: questionId.optional()
+});
+
+const cqMarkDoneBody = z.object({
+    subject_code: subjectCode,
+    chapter,
+    question_ids: z.array(questionId).min(1).max(ACADEMIC_LIMITS.MAX_BATCH_SIZE)
+        .refine(uniqueQuestionIds, { message: "Question IDs must be unique." })
+});
+
 export const AcademicValidator = {
     summary: z.object({
         body: z.object({}),
@@ -98,6 +127,30 @@ export const AcademicValidator = {
             chapters: z.array(chapter).min(1).max(ACADEMIC_LIMITS.MAX_BATCH_SIZE)
                 .refine(uniqueQuestionIds, { message: "Chapter numbers must be unique." })
         }),
+        query: z.object({}),
+        params: z.object({})
+    }),
+
+    // ==========================================
+    //           CQ VALIDATORS
+    // ==========================================
+    cqChapterSummary: z.object({
+        body: z.object({}),
+        query: cqChapterSummaryQuery,
+        params: z.object({})
+    }),
+    cqQuestions: z.object({
+        body: z.object({}),
+        query: cqQuestionsQuery,
+        params: z.object({})
+    }),
+    cqMarkDone: z.object({
+        body: cqMarkDoneBody,
+        query: z.object({}),
+        params: z.object({})
+    }),
+    cqResetProgress: z.object({
+        body: cqChapterBody,
         query: z.object({}),
         params: z.object({})
     })

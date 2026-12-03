@@ -1,0 +1,66 @@
+{
+  "name": "রসায়ন",
+  "shortCode": "CHM",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "SSC-137",
+      "streams": [
+        "SCIENCE"
+      ],
+      "notesFolder": "/ssc-notes/chm",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "রসায়নের ধারণা"
+        },
+        {
+          "number": 2,
+          "title": "পদার্থের অবস্থা"
+        },
+        {
+          "number": 3,
+          "title": "পদার্থের গঠন"
+        },
+        {
+          "number": 4,
+          "title": "পর্যায় সারণি"
+        },
+        {
+          "number": 5,
+          "title": "রাসায়নিক বন্ধন"
+        },
+        {
+          "number": 6,
+          "title": "মোলের ধারণা ও রাসায়নিক গণনা"
+        },
+        {
+          "number": 7,
+          "title": "রাসায়নিক বিক্রিয়া"
+        },
+        {
+          "number": 8,
+          "title": "রসায়ন ও শক্তি"
+        },
+        {
+          "number": 9,
+          "title": "এসিড-ক্ষারক সমতা"
+        },
+        {
+          "number": 10,
+          "title": "খনিজ সম্পদ: ধাতু-অধাতু"
+        },
+        {
+          "number": 11,
+          "title": "খনিজ সম্পদ: জীবাশ্ম"
+        },
+        {
+          "number": 12,
+          "title": "আমাদের জীবনে রসায়ন"
+        }
+      ]
+    }
+  ]
+}

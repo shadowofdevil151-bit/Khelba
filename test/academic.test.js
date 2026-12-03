@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AcademicValidator } from "../src/modules/academic/academic.validator.js";
-import { academicSummaryStats, chapterStats } from "../src/modules/academic/academic.service.js";
+import { academicCqSummary, academicSummaryStats, chapterStats } from "../src/modules/academic/academic.service.js";
 import { ACADEMIC_LIMITS } from "../src/modules/academic/academic.constants.js";
 
 const qid = "65a123456789abcdef012345";
@@ -84,6 +84,36 @@ test("academic summary reports cross-subject completion and accuracy", () => {
 
     assert.equal(academicSummaryStats({}).completion_percentage, 0);
     assert.equal(academicSummaryStats({}).accuracy, 0);
+});
+
+test("academic CQ summary aggregates unique progress and preserves subjects without CQ data", () => {
+    const summary = academicCqSummary({
+        subjectCodes: ["HSC-253", "HSC-254", "HSC-255"],
+        catalog: [
+            { _id: { subject_code: "HSC-253", chapter: 1 }, total_unique_questions: 2 },
+            { _id: { subject_code: "HSC-253", chapter: 2 }, total_unique_questions: 1 },
+            { _id: { subject_code: "HSC-254", chapter: 4 }, total_unique_questions: 3 }
+        ],
+        progress: [
+            { _id: { subject_code: "HSC-253", chapter: 1 }, completed_unique_questions: 2 },
+            { _id: { subject_code: "HSC-253", chapter: 2 }, completed_unique_questions: 0 },
+            { _id: { subject_code: "HSC-254", chapter: 4 }, completed_unique_questions: 4 }
+        ]
+    });
+
+    assert.equal(summary.total_unique_questions, 6);
+    assert.equal(summary.completed_unique_questions, 5);
+    assert.equal(summary.completed_chapters_count, 2);
+    assert.equal(summary.total_chapters_count, 3);
+    assert.deepEqual(summary.subjects[0].chapters.map(({ completed }) => completed), [true, false]);
+    assert.deepEqual(summary.subjects[2], {
+        subject_code: "HSC-255",
+        total_unique_questions: 0,
+        completed_unique_questions: 0,
+        completed_chapters_count: 0,
+        total_chapters_count: 0,
+        chapters: []
+    });
 });
 
 test("academic summary accepts a bounded subject-code list for stream-scoped completion", () => {
@@ -192,4 +222,37 @@ test("chapter reader accepts bounded stable pagination", () => {
         query: { subject_code: "BIO" },
         params: {}
     }).success, false);
+});
+
+test("CQ topic requests keep the unique-only filter disabled", () => {
+    const topicQuery = AcademicValidator.cqQuestions.safeParse({
+        body: {},
+        query: {
+            subject_code: "BIO",
+            chapter: "1",
+            topic_id: "topic-1",
+            unique: "false"
+        },
+        params: {}
+    });
+
+    assert.equal(topicQuery.success, true);
+    assert.equal(topicQuery.data.query.unique, false);
+});
+
+test("CQ chapter progress reset requires a valid subject and chapter", () => {
+    const valid = AcademicValidator.cqResetProgress.safeParse({
+        body: { subject_code: "BIO", chapter: "3" },
+        query: {},
+        params: {}
+    });
+    const invalid = AcademicValidator.cqResetProgress.safeParse({
+        body: { subject_code: "BIO", chapter: "0" },
+        query: {},
+        params: {}
+    });
+
+    assert.equal(valid.success, true);
+    assert.equal(valid.data.body.chapter, 3);
+    assert.equal(invalid.success, false);
 });

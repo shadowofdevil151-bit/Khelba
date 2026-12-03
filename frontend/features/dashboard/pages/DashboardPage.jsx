@@ -6,28 +6,46 @@ import DashboardReport from "@/features/dashboard/components/DashboardReport";
 import DashboardLeaderboard from "@/features/dashboard/components/DashboardLeaderboard";
 import DashboardStreakCard from "@/features/dashboard/components/DashboardStreakCard";
 import { api } from "@/lib/api";
+import { useAuth } from "@/hooks/useAuth";
 
 export default function DashboardPage() {
-    const [snapshot, setSnapshot] = useState({ entries: [], rank: null, loading: true, error: false });
+    const { user } = useAuth();
+    const userId = String(user?._id || "");
+    const [snapshot, setSnapshot] = useState({ entries: [], rank: null, profileStats: null, loading: true, error: false });
     const [retryKey, setRetryKey] = useState(0);
 
     useEffect(() => {
         let current = true;
         setSnapshot((previous) => ({ ...previous, loading: true, error: false }));
-        Promise.allSettled([api("/leaderboard"), api("/leaderboard/me")]).then(([leaders, rank]) => {
+        const loadDashboardData = async () => {
+            const [leaders, rank] = await Promise.allSettled([api("/leaderboard"), api("/leaderboard/me")]);
+            const rankData = rank.status === "fulfilled" ? rank.value.data : null;
+            let profileResult = null;
+            if (userId && !rankData?.battleStats) {
+                [profileResult] = await Promise.allSettled([
+                    api(`/users/${encodeURIComponent(userId)}/profile`)
+                ]);
+            }
             if (!current) return;
             const entries = leaders.status === "fulfilled" && Array.isArray(leaders.value.data)
                 ? leaders.value.data.slice(0, 5)
                 : [];
+            const profileStats = profileResult?.status === "fulfilled"
+                ? profileResult.value.data?.stats || { total_battles: 0, wins: 0, losses: 0, accuracy: 0 }
+                : null;
             setSnapshot({
                 entries,
-                rank: rank.status === "fulfilled" ? rank.value.data : null,
+                rank: rankData,
+                profileStats,
                 loading: false,
-                error: leaders.status === "rejected" || rank.status === "rejected"
+                error: leaders.status === "rejected" ||
+                    rank.status === "rejected" ||
+                    profileResult?.status === "rejected"
             });
-        });
+        };
+        loadDashboardData();
         return () => { current = false; };
-    }, [retryKey]);
+    }, [retryKey, userId]);
 
     const retry = () => setRetryKey((key) => key + 1);
 
@@ -43,10 +61,16 @@ export default function DashboardPage() {
                 <DashboardActions/>
             </div>
             <div className="lg:col-start-1 lg:row-start-2 lg:flex lg:min-h-0 lg:min-w-0 lg:flex-col">
-                <DashboardReport leaderboard={snapshot.entries.slice(0, 3)} mine={snapshot.rank} comparisonLoading={snapshot.loading} comparisonError={snapshot.error} retryComparison={retry}/>
+                <DashboardReport leaderboard={snapshot.entries.slice(0, 3)} mine={snapshot.rank} profileStats={snapshot.profileStats} comparisonLoading={snapshot.loading} comparisonError={snapshot.error} retryComparison={retry}/>
             </div>
             <div className="lg:col-start-2 lg:row-start-2 lg:flex lg:min-h-0 lg:min-w-0 lg:flex-col">
-                <DashboardLeaderboard entries={snapshot.entries} loading={snapshot.loading} error={snapshot.error} onRetry={retry}/>
+                <DashboardLeaderboard
+                    entries={snapshot.entries.slice(0, 5)}
+                    mine={snapshot.rank}
+                    loading={snapshot.loading}
+                    error={snapshot.error}
+                    onRetry={retry}
+                />
             </div>
         </div>
     </div>;

@@ -1,0 +1,72 @@
+networks:
+  app-net:
+    driver: bridge
+
+volumes:
+  redis-data:
+
+services:
+  # 1. Redis (Strictly capped at 150MB)
+  redis:
+    image: redis:7.2-alpine
+    container_name: prod-redis
+    restart: always
+    # Limits Redis to 100MB RAM. If it fills up, it evicts old keys instead of crashing.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "100mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "127.0.0.1:6379:6379" # Bind to localhost only for security
+    volumes:
+      - redis-data:/data
+    networks:
+      - app-net
+    deploy:
+      resources:
+        limits:
+          memory: 150M
+
+  # 2. API Server (Capped at 450MB)
+  api-server:
+    build:
+      context: .
+      target: production
+    container_name: prod-api-server
+    restart: always
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - PROCESS_TYPE=api_server
+      - OTEL_SDK_DISABLED=true
+    ports:
+      - "3000:3000" # Expose directly (Use Nginx/Caddy for HTTPS in real production)
+    networks:
+      - app-net
+    depends_on:
+      - redis
+    deploy:
+      resources:
+        limits:
+          memory: 450M
+
+  # 3. Background Worker (Capped at 250MB)
+  worker:
+    build:
+      context: .
+      target: production
+    container_name: prod-worker
+    restart: always
+    stop_grace_period: 30s
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - PROCESS_TYPE=job_worker
+      - OTEL_SDK_DISABLED=true
+    networks:
+      - app-net
+    depends_on:
+      - redis
+    deploy:
+      resources:
+        limits:
+          memory: 250M

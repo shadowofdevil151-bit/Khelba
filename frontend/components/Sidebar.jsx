@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-    Bell, BookOpen, ChevronLeft, ChevronRight, LayoutDashboard,
+    Bell, BookOpen, ChevronLeft, ChevronRight, Database, LayoutDashboard,
     NotebookPen, Swords, UserRound, Users
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
@@ -21,6 +21,9 @@ export default function Sidebar({ expanded, onExpandedChange }) {
     const path = usePathname();
     const { user } = useAuth();
     const { unseenCount } = useNotifications();
+    const navItems = user?.role === "ADMIN"
+        ? [...items, ["/admin/system", "সিস্টেম", Database]]
+        : items;
 
     return <>
         {expanded && <button className="fixed inset-0 z-30 bg-black/45 backdrop-blur-[2px] md:hidden" onClick={() => onExpandedChange(false)} aria-label="নেভিগেশন বন্ধ করুন"/>}
@@ -45,7 +48,7 @@ export default function Sidebar({ expanded, onExpandedChange }) {
             </div>
 
             <nav aria-label="প্রধান নেভিগেশন" className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden">
-                {items.map(([href, label, Icon]) => {
+                {navItems.map(([href, label, Icon]) => {
                     const active = path === href || (href !== "/dashboard" && path.startsWith(`${href}/`));
                     const notifications = href === "/social" && unseenCount > 0;
                     return <Link
@@ -59,15 +62,7 @@ export default function Sidebar({ expanded, onExpandedChange }) {
                         <span className={`overflow-hidden whitespace-nowrap text-[18px] transition-[width,opacity,transform] duration-[350ms] ease-out ${expanded ? "w-36 translate-x-0 opacity-100 delay-75" : "pointer-events-none w-0 -translate-x-1 opacity-0"}`}>{label}</span>
                     </Link>;
                 })}
-                <Link
-                    href="/social?tab=notifications"
-                    title={expanded ? undefined : "বিজ্ঞপ্তি"}
-                    aria-label="বিজ্ঞপ্তি দেখুন"
-                    className={`relative flex h-14 shrink-0 items-center gap-3 overflow-hidden rounded-xl px-2.5 transition-[background-color,color] duration-200 ${path === "/social" ? "text-indigo-100" : "text-white hover:bg-white/[.055] hover:text-paper"}`}
-                >
-                    <span className="relative shrink-0"><Bell className={expanded ? "translate-x-0" : "translate-x-[7px]"} size={18} strokeWidth={3}/>{unseenCount > 0 && <span aria-label="নতুন বিজ্ঞপ্তি" className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-rose-400 ring-2 ring-[#2f2f2f]"/>}</span>
-                    <span className={`overflow-hidden whitespace-nowrap text-[18px] transition-[width,opacity,transform] duration-[350ms] ease-out ${expanded ? "w-36 translate-x-0 opacity-100 delay-75" : "pointer-events-none w-0 -translate-x-1 opacity-0"}`}>বিজ্ঞপ্তি</span>
-                </Link>
+
             </nav>
 
             <div className="mt-3 shrink-0 border-t border-slate-500/20 pt-3">

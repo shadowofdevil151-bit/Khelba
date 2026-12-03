@@ -1,0 +1,44 @@
+{
+  "name": "তথ্য ও যোগাযোগ প্রযুক্তি",
+  "shortCode": "ICT",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "SSC-154",
+      "streams": [
+        "SCIENCE",
+        "ARTS",
+        "COMMERCE"
+      ],
+      "notesFolder": "/ssc-notes/ict",
+      "hasMCQ": true,
+      "hasCQ": false,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "তথ্য ও যোগাযোগ প্রযুক্তি এবং আমাদের বাংলাদেশ"
+        },
+        {
+          "number": 2,
+          "title": "কম্পিউটার ও কম্পিউটার ব্যবহারকারীর নিরাপত্তা"
+        },
+        {
+          "number": 3,
+          "title": "আমার শিক্ষায় ইন্টারনেট"
+        },
+        {
+          "number": 4,
+          "title": "আমার লেখালেখি ও হিসাব"
+        },
+        {
+          "number": 5,
+          "title": "মাল্টিমিডিয়া ও গ্রাফিক্স"
+        },
+        {
+          "number": 6,
+          "title": "ডেটাবেজ ও এর ব্যবহার"
+        }
+      ]
+    }
+  ]
+}

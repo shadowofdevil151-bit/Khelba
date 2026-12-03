@@ -5,6 +5,7 @@ import Sidebar from "./Sidebar";
 import MobileNav from "./MobileNav";
 import Protected from "./Protected";
 import { NotificationProvider } from "@/contexts/NotificationProvider";
+import RouteProgressBar from "./RouteProgressBar";
 
 export default function AppShell({ children }) {
     const [sidebarExpanded, setSidebarExpanded] = useState(false);
@@ -26,6 +27,7 @@ export default function AppShell({ children }) {
 
     return <Protected>
         <NotificationProvider>
+            <RouteProgressBar />
             <MobileNav />
             <Sidebar expanded={sidebarExpanded} onExpandedChange={setSidebarExpanded}/>
             <main className={`app-main min-h-screen transition-[padding] duration-300 ${sidebarExpanded ? "md:pl-[320px]" : "md:pl-[135px]"}`}>

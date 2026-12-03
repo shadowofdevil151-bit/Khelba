@@ -18,9 +18,12 @@ FROM node:22-alpine AS production
 WORKDIR /app
 USER node
 
-# FIX: Copy project files first, then overlay the sanitized node_modules
+# Copy project files and sanitized node_modules
 COPY --chown=node:node package*.json ./
 COPY --chown=node:node . .
 COPY --chown=node:node --from=build /app/node_modules ./node_modules
 
-CMD ["node", "--import", "./src/telemetry-preload.js", "server.js"]
+# Smart entrypoint: Starts the worker if PROCESS_TYPE=job_worker, otherwise starts the API server.
+# We also removed the --import telemetry-preload.js flag to save startup time and memory. 
+# Telemetry is strictly controlled by OTEL_SDK_DISABLED=true in your .env.
+CMD ["sh", "-c", "if [ \"$PROCESS_TYPE\" = \"job_worker\" ]; then node src/workers/start.js; else node server.js; fi"]

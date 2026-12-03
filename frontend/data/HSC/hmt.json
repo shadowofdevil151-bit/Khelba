@@ -1,0 +1,106 @@
+{
+  "name": "উচ্চতর গণিত",
+  "shortCode": "HMT",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-265",
+      "streams": [
+        "SCIENCE"
+      ],
+      "notesFolder": "/hsc-notes/HMT-1st",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "ম্যাট্রিক্স ও নির্ণায়ক"
+        },
+        {
+          "number": 2,
+          "title": "ভেক্টর"
+        },
+        {
+          "number": 3,
+          "title": "সরলরেখা"
+        },
+        {
+          "number": 4,
+          "title": "বৃত্ত"
+        },
+        {
+          "number": 5,
+          "title": "বিন্যাস ও সমাবেশ"
+        },
+        {
+          "number": 6,
+          "title": "ত্রিকোণমিতিক অনুপাত ও সমীকরণ"
+        },
+        {
+          "number": 7,
+          "title": "ফাংশন ও ফাংশনের লেখচিত্র"
+        },
+        {
+          "number": 8,
+          "title": "অন্তরীকরণ"
+        },
+        {
+          "number": 9,
+          "title": "যোগজীকরণ"
+        }
+      ]
+    },
+    {
+      "paper": 2,
+      "code": "HSC-266",
+      "streams": [
+        "SCIENCE"
+      ],
+      "notesFolder": "/hsc-notes/HMT-2nd",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "বাস্তব সংখ্যা ও অসমতা"
+        },
+        {
+          "number": 2,
+          "title": "যোগাশ্রয়ী প্রোগ্রাম"
+        },
+        {
+          "number": 3,
+          "title": "জটিল সংখ্যা"
+        },
+        {
+          "number": 4,
+          "title": "বহুপদী ও বহুপদী সমীকরণ"
+        },
+        {
+          "number": 5,
+          "title": "দ্বিপদী বিস্তৃতি"
+        },
+        {
+          "number": 6,
+          "title": "কণিক"
+        },
+        {
+          "number": 7,
+          "title": "বিপরীত ত্রিকোণমিতিক ফাংশন ও ত্রিকোণমিতিক সমীকরণ"
+        },
+        {
+          "number": 8,
+          "title": "স্থিতিবিদ্যা"
+        },
+        {
+          "number": 9,
+          "title": "সমতলে বস্তুকণার গতি"
+        },
+        {
+          "number": 10,
+          "title": "বিস্তার পরিমাপ ও সম্ভাবনা"
+        }
+      ]
+    }
+  ]
+}

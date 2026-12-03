@@ -1,0 +1,32 @@
+{
+  "name": "হিন্দুধর্ম শিক্ষা (কাস্টম)",
+  "shortCode": "HIN",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-HIN-CUSTOM-1",
+      "streams": [
+        "SCIENCE",
+        "ARTS",
+        "COMMERCE"
+      ],
+      "notesFolder": "/hsc-notes/HIN-1st",
+      "hasMCQ": false,
+      "hasCQ": false,
+      "chapters": []
+    },
+    {
+      "paper": 2,
+      "code": "HSC-HIN-CUSTOM-2",
+      "streams": [
+        "SCIENCE",
+        "ARTS",
+        "COMMERCE"
+      ],
+      "notesFolder": "/hsc-notes/HIN-2nd",
+      "hasMCQ": false,
+      "hasCQ": false,
+      "chapters": []
+    }
+  ]
+}

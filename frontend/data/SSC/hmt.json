@@ -1,0 +1,82 @@
+{
+  "name": "উচ্চতর গণিত",
+  "shortCode": "HMT",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "SSC-126",
+      "streams": [
+        "SCIENCE"
+      ],
+      "notesFolder": "/ssc-notes/hmt",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "সেট ও ফাংশন"
+        },
+        {
+          "number": 2,
+          "title": "বীজগাণিতিক রাশি"
+        },
+        {
+          "number": 3,
+          "title": "জ্যামিতি"
+        },
+        {
+          "number": 4,
+          "title": "জ্যামিতিক অঙ্কন"
+        },
+        {
+          "number": 5,
+          "title": "সমীকরণ"
+        },
+        {
+          "number": 6,
+          "title": "অসমতা"
+        },
+        {
+          "number": 7,
+          "title": "অসীম ধারা"
+        },
+        {
+          "number": 8,
+          "title": "ত্রিকোণমিতি"
+        },
+        {
+          "number": 9,
+          "title": "সূচকীয় ও লগারিদমীয় ফাংশন"
+        },
+        {
+          "number": 10,
+          "title": "দ্বিপদী বিস্তৃতি"
+        },
+        {
+          "number": 11,
+          "title": "স্থানাঙ্ক জ্যামিতি"
+        },
+        {
+          "number": 12,
+          "title": "সমতলীয় ভেক্টর"
+        },
+        {
+          "number": 13,
+          "title": "ঘন জ্যামিতি"
+        },
+        {
+          "number": 14,
+          "title": "সম্ভাবনা"
+        },
+        {
+          "number": 16,
+          "title": "স্মরণীয় কয়েকজন গণিতবিদ"
+        },
+        {
+          "number": 17,
+          "title": "পরিশিষ্ট"
+        }
+      ]
+    }
+  ]
+}

@@ -7,51 +7,86 @@ import { attachBadgesToUsers } from "../../utils/enrichBadges.js";
 import { getUsersBadgeMap } from "../profile/badges/badge.redis.js";
 
 const TOP_LIMIT = 10;
+const countValue = (value) => Math.max(0, Number(value) || 0);
+
+export const buildLeaderboardBattleStats = (report) => {
+    const answeredQuestions = countValue(report?.performance?.answered_questions);
+    const correctAnswers = countValue(report?.performance?.correct_answers);
+
+    return {
+        totalBattles: countValue(report?.battle_count?.total),
+        wins: countValue(report?.battle_count?.win),
+        losses: countValue(report?.battle_count?.losses),
+        draws: countValue(report?.battle_count?.draw),
+        answeredQuestions,
+        correctAnswers,
+        wrongAnswers: countValue(report?.performance?.wrong_answers),
+        accuracy: answeredQuestions
+            ? Math.round((correctAnswers / answeredQuestions) * 10000) / 100
+            : 0
+    };
+};
 
 export const LeaderboardService = {
+    // NEW CODE:
     async top(limit = TOP_LIMIT) {
         const safeLimit = Math.max(1, Math.min(TOP_LIMIT, Number(limit) || TOP_LIMIT));
-        
-        const [leaderboard] = await BattleReport.aggregate([
+
+        // 1. Fetch top leaders efficiently (Filter active users DURING the join)
+        const leadersRaw = await BattleReport.aggregate([
             { $match: { battle_points: { $gt: 0 } } },
+            { $sort: { battle_points: -1, user_id: 1 } },
+            { $limit: safeLimit * 3 }, // Fetch extra to account for banned users
             {
                 $lookup: {
                     from: User.collection.name,
-                    localField: "user_id",
-                    foreignField: "_id",
+                    let: { userId: "$user_id" },
+                    pipeline: [
+                        { $match: { $expr: { $eq: ["$_id", "$$userId"] }, status: "ACTIVE" } },
+                        { $project: { username: 1, avatar: 1 } }
+                    ],
                     as: "user"
                 }
             },
-            { $unwind: "$user" },
-            { $match: { "user.status": "ACTIVE" } },
+            { $unwind: "$user" }, // Filters out inactive users
+            { $limit: safeLimit },
             {
-                $facet: {
-                    leaders: [
-                        { $sort: { battle_points: -1, user_id: 1 } },
-                        { $limit: safeLimit },
-                        {
-                            $project: {
-                                _id: 0,
-                                userId: "$user._id",
-                                username: "$user.username",
-                                avatarUrl: { $ifNull: ["$user.avatar.url", null] },
-                                battleScore: "$battle_points"
-                            }
-                        }
-                    ],
-                    count: [{ $count: "total" }]
+                $project: {
+                    _id: 0,
+                    userId: "$user._id",
+                    username: "$user.username",
+                    avatarUrl: { $ifNull: ["$user.avatar.url", null] },
+                    battleScore: "$battle_points"
                 }
             }
         ]);
 
-        const leaders = (leaderboard?.leaders || []).map((entry, index) => ({
+        // 2. Fetch total count separately (Much faster than $facet)
+        const countResult = await BattleReport.aggregate([
+            { $match: { battle_points: { $gt: 0 } } },
+            {
+                $lookup: {
+                    from: User.collection.name,
+                    let: { userId: "$user_id" },
+                    pipeline: [
+                        { $match: { $expr: { $eq: ["$_id", "$$userId"] }, status: "ACTIVE" } },
+                        { $project: { _id: 1 } }
+                    ],
+                    as: "user"
+                }
+            },
+            { $unwind: "$user" },
+            { $count: "total" }
+        ]);
+        const positiveCount = countResult[0]?.total || 0;
+
+        const leaders = leadersRaw.map((entry, index) => ({
             ...entry,
             userId: String(entry.userId),
             position: index + 1,
             battleScore: Number(entry.battleScore) || 0
         }));
 
-        const positiveCount = leaderboard?.count?.[0]?.total || 0;
         const zeroUsers = leaders.length < safeLimit
             ? await User.find({
                 status: "ACTIVE",
@@ -73,17 +108,26 @@ export const LeaderboardService = {
                 battleScore: 0
             }))
         ];
-
         return attachBadgesToUsers(finalLeaderboard);
     },
 
     async me(userId) {
         const user = await User.findOne({ _id: userId, status: "ACTIVE" }).select("_id").lean();
-        if (!user) return { position: null, battleScore: 0, totalPlayers: 0, badge: null };
+        if (!user) {
+            return {
+                position: null,
+                battleScore: 0,
+                totalPlayers: 0,
+                battleStats: buildLeaderboardBattleStats(null),
+                badge: null
+            };
+        }
 
         const [totalPlayers, report] = await Promise.all([
             User.countDocuments({ status: "ACTIVE" }),
-            BattleReport.findOne({ user_id: userId }).select("battle_points streak").lean()
+            BattleReport.findOne({ user_id: userId })
+                .select("battle_points battle_count performance streak")
+                .lean()
         ]);
 
         const score = Number(report?.battle_points || 0);
@@ -125,6 +169,7 @@ export const LeaderboardService = {
             longestStreak: Number(report?.streak?.longest_streak || 0),
             lastMatchDate: lastMatchDate || null,
             timezone,
+            battleStats: buildLeaderboardBattleStats(report),
             badge: badgePayload
         };
     },

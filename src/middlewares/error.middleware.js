@@ -5,6 +5,20 @@ import { AppLogger } from "../utils/logger.js";
 
 import { serverConfig } from "../config/env.js";
 
+export const isMongoUnavailable = (error) =>
+  [
+    "MongooseServerSelectionError",
+    "MongoServerSelectionError",
+    "MongoNetworkError",
+    "MongoNetworkTimeoutError",
+    "MongoNotConnectedError",
+    "MongoTopologyClosedError"
+  ].includes(error?.name) ||
+  (error?.name === "MongooseError" &&
+    /buffering timed out|bufferCommands\s*=\s*false|before initial connection is complete/i.test(
+      error?.message || ""
+    ));
+
 export const globalErrorHandler = async (error, req, res, next) => {
   if (res.headersSent) {
     return next(error);
@@ -17,6 +31,7 @@ export const globalErrorHandler = async (error, req, res, next) => {
   const errorName = error?.name;
   const errorCode = error?.code;
   const errorMessage = error?.message;
+  const mongoUnavailable = isMongoUnavailable(error);
   const isRedisUnavailable =
     errorCode === "ECONNREFUSED" ||
     errorCode === "ETIMEDOUT" ||
@@ -25,7 +40,12 @@ export const globalErrorHandler = async (error, req, res, next) => {
       errorMessage || ""
     );
 
-  if (isRedisUnavailable) {
+  if (mongoUnavailable) {
+    statusCode = 503;
+    message = "Database service is temporarily unavailable. Please try again.";
+  }
+
+  else if (isRedisUnavailable) {
     statusCode = 503;
     message = "A required service is temporarily unavailable. Please try again.";
   }

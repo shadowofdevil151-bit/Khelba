@@ -1,0 +1,40 @@
+{
+  "name": "ইসলাম ও নৈতিক শিক্ষা",
+  "shortCode": "ISL",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "SSC-111",
+      "streams": [
+        "SCIENCE",
+        "ARTS",
+        "COMMERCE"
+      ],
+      "notesFolder": "/ssc-notes/isl",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "আকাইদ"
+        },
+        {
+          "number": 2,
+          "title": "ইসলামি শরিয়তের উৎস"
+        },
+        {
+          "number": 3,
+          "title": "ইবাদত"
+        },
+        {
+          "number": 4,
+          "title": "আখলাক"
+        },
+        {
+          "number": 5,
+          "title": "আদর্শ জীবনচরিত"
+        }
+      ]
+    }
+  ]
+}

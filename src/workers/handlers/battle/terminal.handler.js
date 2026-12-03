@@ -22,7 +22,7 @@ import { calculateBattleResult } from "../../../modules/battle/battle.scoring.js
 import { scheduleBattleFinalization } from "../../../modules/battle/battle.jobs.js";
 import { emitBattlePlayers } from "./socketEmitter.js";
 import { calculateStreak } from "../../../utils/streak.js";
-import {pruneOldBattlesForPlayers} from "../../../modules/battle/battle.retention.js";
+import { pruneOldBattlesForPlayers } from "../../../modules/battle/battle.retention.js";
 
 const updateReport = async ({ userId, result, date, isBot }, session) => {
     let report = await BattleReport.findOne({ user_id: userId }).session(session);
@@ -86,15 +86,18 @@ const persistBattle = async (state) => {
         ? state.players.find((userId) => userId !== state.forfeitedUserId)
         : null;
     const result = calculateBattleResult(state, forcedWinner);
+
     if (state.isFriendBattle && result.winner !== "DRAW") {
         const hasZeroScore = state.players.some((userId) => Number(state.scores[userId]) === 0);
         if (hasZeroScore && result.playerResults[result.winner]) {
             result.playerResults[result.winner].matchPoints = Math.round(result.playerResults[result.winner].matchPoints / 2);
         }
     }
+
     if (state.isForfeit && result.playerResults[state.forfeitedUserId]) {
         result.playerResults[state.forfeitedUserId].forfeitPenalty = BATTLE_FORFEIT.POINT_PENALTY;
     }
+
     const document = {
         battleId: state.battleId,
         subject_code: state.subject_code,
@@ -112,9 +115,12 @@ const persistBattle = async (state) => {
         forfeitedUserId: state.forfeitedUserId,
         finalizedAt
     };
+
     const session = await mongoose.startSession();
     let inserted = false;
+
     try {
+        // 1. CRITICAL PATH: Keep the transaction short and fast
         await session.withTransaction(async () => {
             const existing = await BattleHistory.findOne({ battleId: state.battleId })
                 .session(session)
@@ -122,6 +128,7 @@ const persistBattle = async (state) => {
             if (existing) return;
 
             await BattleHistory.create([document], { session });
+
             for (const userId of state.players) {
                 await updateReport({
                     userId,
@@ -131,14 +138,16 @@ const persistBattle = async (state) => {
                 }, session);
             }
             inserted = true;
-            try {
-                pruneOldBattlesForPlayers(state.players);
-            } catch (error) {
-                AppLogger.error("Failed to prune old Battle Histories", error)
-            }
-
-
         });
+
+        // 2. FIX: Move pruning OUTSIDE the transaction to prevent timeouts and lock escalation
+        if (inserted) {
+            try {
+                await pruneOldBattlesForPlayers(state.players);
+            } catch (error) {
+                AppLogger.error("Failed to prune old Battle Histories", error);
+            }
+        }
     } catch (error) {
         if (error?.code !== 11000) throw error;
         const existing = await BattleHistory.findOne({ battleId: state.battleId }).select("_id");

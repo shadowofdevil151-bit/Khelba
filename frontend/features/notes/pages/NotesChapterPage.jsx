@@ -1,18 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
-import { ArrowLeft, ArrowRight, BookOpen, RotateCw } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import { ArrowLeft, ArrowRight, BookOpen, Brain, RotateCw, Target } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
-import { findNotesChapter, findNotesSubject, noteStreams } from "@/lib/notesCatalog";
+import { findNotesChapter, findNotesSubject, noteStreams } from "@/lib/notesData"; // ✅ Updated import
 import LoadingState from "@/components/LoadingState";
 
+// 🚀 DYNAMIC IMPORT: Prevents ~300KB+ of JS from loading on the Notes list pages
+const NotesMarkdown = dynamic(() => import("@/features/notes/components/NotesMarkdown"), {
+    ssr: false,
+    loading: () => <div className="min-h-64 flex items-center justify-center"><span className="animate-pulse text-zinc-500">রেন্ডার হচ্ছে…</span></div>
+});
+
 // Display-only: strip leading "অধ্যায় ১:" / "Chapter 1:" prefixes.
-const CHAPTER_PREFIX = /^\s*(?:অধ্যায়|Chapter)\s*[০-৯0-9]+\s*[::：.\-–—)]\s*/i;
+const CHAPTER_PREFIX = /^\s*(?:অধ্যায়|অধ্যায়|Chapter)\s*[০-৯0-9]+\s*[::：.\-–—)]\s*/i;
 
 function formatChapterTitle(title) {
     if (!title) return "";
@@ -111,40 +114,57 @@ const mobileReaderStyles = `
 }
 `;
 
-export default function NotesChapterPage({ subjectCode, chapterSlug }) {
+export default function NotesChapterPage({ subjectCode, chapterSlug, paperNumber }) {
     const { user } = useAuth();
-    const subject = findNotesSubject(subjectCode);
-    const chapter = findNotesChapter(subject, chapterSlug);
+    const level = user?.profile?.education_level || "HSC";
+    const profileStream = user?.profile?.education_stream || "SCIENCE";
+    
+    const subject = useMemo(
+        () => findNotesSubject(subjectCode, level, profileStream),
+        [subjectCode, level, profileStream]
+    );
+    const chapter = useMemo(
+        () => findNotesChapter(subject, chapterSlug, paperNumber, level),
+        [subject, chapterSlug, paperNumber, level]
+    );
+    
     const [content, setContent] = useState("");
     const [loading, setLoading] = useState(true);
     const [failed, setFailed] = useState(false);
     const [retryKey, setRetryKey] = useState(0);
-    const [stream, setStream] = useState(user?.profile?.education_stream || "SCIENCE");
-    const level = user?.profile?.education_level || "HSC";
-    const chapterIndex = subject?.chapters.findIndex((item) => item.slug === chapterSlug) ?? -1;
+    const [stream, setStream] = useState(profileStream);
 
     useEffect(() => {
         const queryStream = new URLSearchParams(window.location.search).get("stream")?.toUpperCase();
-        const selected = subject?.streams.find((item) => item === queryStream || item === user?.profile?.education_stream);
-        setStream(selected || subject?.streams[0] || "SCIENCE");
-    }, [subject, user?.profile?.education_stream]);
+        const availableStreams = subject?.papers.flatMap(p => p.streams || []) || [];
+        const selected = availableStreams.find((item) => item === queryStream || item === profileStream);
+        setStream(selected || profileStream);
+    }, [subject, profileStream]);
 
     useEffect(() => {
-        if (!chapter || level !== "HSC") {
+        if (!chapter || !["SSC", "HSC"].includes(level)) {
             setLoading(false);
             return undefined;
         }
         const controller = new AbortController();
         setLoading(true);
         setFailed(false);
-        const fileUrl = `/hsc-notes/${chapter.file.split("/").map(encodeURIComponent).join("/")}`;
-        fetch(fileUrl, { signal: controller.signal })
-            .then((response) => {
-                if (!response.ok) throw new Error("Note file was not found.");
-                return response.text();
-            })
-            .then((markdown) => setContent(markdown))
-            .catch((error) => {
+        
+        setContent("");
+        const loadNote = async () => {
+            for (const file of chapter.fileCandidates) {
+                const fileUrl = `/${file.split("/").map(encodeURIComponent).join("/")}`;
+                const response = await fetch(fileUrl, { signal: controller.signal });
+                if (response.ok) {
+                    setContent(await response.text());
+                    return;
+                }
+                if (response.status !== 404) throw new Error("Note file could not be loaded.");
+            }
+            throw new Error("Note file was not found.");
+        };
+
+        loadNote().catch((error) => {
                 if (error.name !== "AbortError") setFailed(true);
             })
             .finally(() => {
@@ -153,15 +173,23 @@ export default function NotesChapterPage({ subjectCode, chapterSlug }) {
         return () => controller.abort();
     }, [chapter, level, retryKey]);
 
-    if (level !== "HSC") return <EmptyState title="এই স্তরের নোট এখনো প্রস্তুত নয়" detail="বর্তমানে শুধু HSC নোটস পাওয়া যাচ্ছে।"/>;
+    if (!["SSC", "HSC"].includes(level)) return <EmptyState title="এই স্তরের নোট এখনো প্রস্তুত নয়" detail="শুধু SSC ও HSC নোটস পাওয়া যায়।"/>;
     if (!subject || !chapter) return <EmptyState title="অধ্যায়টি পাওয়া যায়নি" detail="এই অধ্যায়ের নোট ক্যাটালগে নেই বা লিংকটি ঠিক নয়।"/>;
 
-    const streamName = noteStreams.find((item) => item.id === stream)?.name || "HSC";
-    const chapterHref = `/notes/${subject.shortCode}?stream=${stream.toLowerCase()}&paper=${subject.paper}`;
-    const previous = subject.chapters[chapterIndex - 1];
-    const next = subject.chapters[chapterIndex + 1];
+    const streamName = noteStreams.find((item) => item.id === stream)?.name;
+    
+    // ✅ CLEAN: Get the current paper to find previous/next chapters
+    const currentPaper = subject.papers.find(p => p.paper === chapter.paper) || subject.papers[0];
+    const chapterIndex = currentPaper.chapters.findIndex((item) => String(item.number) === String(chapter.number)) ?? -1;
+    const previous = currentPaper.chapters[chapterIndex - 1];
+    const next = currentPaper.chapters[chapterIndex + 1];
+    
     const displayTitle = formatChapterTitle(chapter.title);
     const markdownBody = content.replace(/^#{1,2}\s+[^\r\n]*(?:\r?\n)+/, "");
+    
+    const practiceQuery = `type=mcq&paper=${currentPaper.paper}${level === "HSC" ? `&stream=${stream.toLowerCase()}` : ""}`;
+    const cqPracticeQuery = `type=cq&paper=${currentPaper.paper}${level === "HSC" ? `&stream=${stream.toLowerCase()}` : ""}`;
+    const chapterHref = `/notes/${subject.shortCode}?${level === "HSC" ? `stream=${stream.toLowerCase()}&` : ""}paper=${currentPaper.paper}`;
 
     return <>
         <style>{mobileReaderStyles}</style>
@@ -179,10 +207,19 @@ export default function NotesChapterPage({ subjectCode, chapterSlug }) {
 
         {/* Desktop header */}
         <header className="panel mb-5 hidden p-5 sm:block sm:p-7">
-            <div className="eyebrow">{subject.name} · {streamName}</div>
+            <div className="eyebrow">{subject.name}{streamName ? ` · ${streamName}` : ""}</div>
             <h1 className="mt-2 text-2xl font-semibold leading-snug text-white sm:text-3xl">{displayTitle}</h1>
-            <p className="mt-2 text-sm text-white/55">HSC Notes · {subject.paper === 1 ? "১ম পত্র" : "২য় পত্র"}</p>
+            <p className="mt-2 text-sm text-white/55">{level} Notes · {currentPaper.paper === 1 ? "১ম পত্র" : "২য় পত্র"}</p>
         </header>
+
+        <nav aria-label="Academy-তে অনুশীলন" className="mb-4 grid grid-cols-2 gap-2 sm:mb-5">
+            <Link href={`/academy/${subject.shortCode}?${practiceQuery}`} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-sky-400/25 bg-sky-400/[.08] px-3 py-2 text-sm font-semibold text-sky-100 transition hover:bg-sky-400/[.14]">
+                <Target size={16}/> MCQ অনুশীলন
+            </Link>
+            <Link href={`/academy/${subject.shortCode}?${cqPracticeQuery}`} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-violet-400/25 bg-violet-400/[.08] px-3 py-2 text-sm font-semibold text-violet-100 transition hover:bg-violet-400/[.14]">
+                <Brain size={16}/> CQ অনুশীলন
+            </Link>
+        </nav>
 
         <article className="notes-reader panel min-w-0 overflow-hidden sm:p-7 lg:p-10">
             {loading ? <LoadingState compact title="নোট প্রস্তুত হচ্ছে" detail="অধ্যায়ের পাঠ খুলছি…" className="min-h-64"/>
@@ -192,26 +229,13 @@ export default function NotesChapterPage({ subjectCode, chapterSlug }) {
                     <p className="mt-2 text-sm text-white/60">ফাইলটি সাময়িকভাবে পাওয়া যাচ্ছে না। আবার চেষ্টা করো।</p>
                     <button type="button" onClick={() => setRetryKey((key) => key + 1)} className="primary mt-5 inline-flex items-center gap-2"><RotateCw size={15}/> আবার লোড করো</button>
                 </div> : <div className="notes-markdown">
-                    <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={{
-                        img: ({ src, alt }) => <figure>
-                            <img
-                                src={src}
-                                alt={alt || ""}
-                                loading="lazy"
-                                decoding="async"
-                                className="w-full max-w-[440px] max-h-[300px] object-contain rounded-xl border border-white/10 bg-[#18181c] p-2 mx-auto"
-                            />
-                            {alt && <figcaption className="mt-1.5 text-center text-[11.5px] text-paper/55">{alt}</figcaption>}
-                        </figure>,
-                        a: ({ href, children }) => <a href={href} target={href?.startsWith("http") ? "_blank" : undefined} rel={href?.startsWith("http") ? "noreferrer" : undefined}>{children}</a>,
-                        table: ({ children }) => <div className="notes-table-wrap"><table>{children}</table></div>
-                    }}>{markdownBody}</ReactMarkdown>
+                    <NotesMarkdown content={markdownBody} />
                 </div>}
         </article>
 
         <nav aria-label="অধ্যায় নেভিগেশন" className="mt-4 flex items-stretch justify-between gap-3">
-            {previous ? <Link href={`/notes/${subject.code}/${previous.slug}?stream=${stream.toLowerCase()}`} className="ghost flex min-w-0 items-center gap-2"><ArrowLeft size={16}/><span className="truncate">{formatChapterTitle(previous.title)}</span></Link> : <span/>}
-            {next && <Link href={`/notes/${subject.code}/${next.slug}?stream=${stream.toLowerCase()}`} className="ghost flex min-w-0 items-center gap-2 text-right"><span className="truncate">{formatChapterTitle(next.title)}</span><ArrowRight size={16}/></Link>}
+            {previous ? <Link href={`/notes/${subject.shortCode}/${previous.number}?paper=${currentPaper.paper}${level === "HSC" ? `&stream=${stream.toLowerCase()}` : ""}`} className="ghost flex min-w-0 items-center gap-2"><ArrowLeft size={16}/><span className="truncate">{formatChapterTitle(previous.title)}</span></Link> : <span/>}
+            {next && <Link href={`/notes/${subject.shortCode}/${next.number}?paper=${currentPaper.paper}${level === "HSC" ? `&stream=${stream.toLowerCase()}` : ""}`} className="ghost flex min-w-0 items-center gap-2 text-right"><span className="truncate">{formatChapterTitle(next.title)}</span><ArrowRight size={16}/></Link>}
         </nav>
     </>;
 }

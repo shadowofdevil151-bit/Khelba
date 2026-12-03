@@ -1,0 +1,28 @@
+{
+  "name": "ইতিহাস",
+  "shortCode": "HIS",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-304",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/HIS-1st",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": []
+    },
+    {
+      "paper": 2,
+      "code": "HSC-305",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/HIS-2nd",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": []
+    }
+  ]
+}

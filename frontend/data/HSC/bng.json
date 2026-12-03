@@ -1,0 +1,236 @@
+{
+  "name": "বাংলা",
+  "shortCode": "BNG",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-101",
+      "streams": [
+        "SCIENCE",
+        "ARTS",
+        "COMMERCE"
+      ],
+      "notesFolder": "/hsc-notes/BNG-1st",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "বাংলার নব লেখকদিগের প্রতি নিবেদন",
+          "section": "prose"
+        },
+        {
+          "number": 2,
+          "title": "অপরিচিতা",
+          "section": "prose"
+        },
+        {
+          "number": 3,
+          "title": "সাহিত্যে খেলা",
+          "section": "prose"
+        },
+        {
+          "number": 4,
+          "title": "বিলাসী",
+          "section": "prose"
+        },
+        {
+          "number": 5,
+          "title": "অর্ধাঙ্গী",
+          "section": "prose"
+        },
+        {
+          "number": 6,
+          "title": "যৌবনের গান",
+          "section": "prose"
+        },
+        {
+          "number": 7,
+          "title": "জীবন ও বৃক্ষ",
+          "section": "prose"
+        },
+        {
+          "number": 8,
+          "title": "গন্তব্য কাবুল",
+          "section": "prose"
+        },
+        {
+          "number": 9,
+          "title": "মাসি-পিসি",
+          "section": "prose"
+        },
+        {
+          "number": 10,
+          "title": "কপিলদাস মুমুর শেষ কাজ",
+          "section": "prose"
+        },
+        {
+          "number": 11,
+          "title": "নেকলেস",
+          "section": "prose"
+        },
+        {
+          "number": 12,
+          "title": "রেইনকোট",
+          "section": "prose"
+        },
+        {
+          "number": 13,
+          "title": "ঋতু বর্ণন",
+          "section": "poem"
+        },
+        {
+          "number": 14,
+          "title": "বিভীষণের প্রতি মেঘনাদ",
+          "section": "poem"
+        },
+        {
+          "number": 15,
+          "title": "সোনার তরী",
+          "section": "poem"
+        },
+        {
+          "number": 16,
+          "title": "বিদ্রোহী",
+          "section": "poem"
+        },
+        {
+          "number": 17,
+          "title": "সুচেতনা",
+          "section": "poem"
+        },
+        {
+          "number": 18,
+          "title": "প্রতিদান",
+          "section": "poem"
+        },
+        {
+          "number": 19,
+          "title": "তাহারেই পড়ে মনে",
+          "section": "poem"
+        },
+        {
+          "number": 20,
+          "title": "পদ্মা",
+          "section": "poem"
+        },
+        {
+          "number": 21,
+          "title": "আঠারো বছর বয়স",
+          "section": "poem"
+        },
+        {
+          "number": 22,
+          "title": "ফেব্রুয়ারি ১৯৬৯",
+          "section": "poem"
+        },
+        {
+          "number": 23,
+          "title": "আমি কিংবদন্তির কথা বলছি",
+          "section": "poem"
+        },
+        {
+          "number": 24,
+          "title": "প্রত্যাবর্তনের লজ্জা",
+          "section": "poem"
+        },
+        {
+          "number": 25,
+          "title": "লালসালু (উপন্যাস)",
+          "section": "extra"
+        },
+        {
+          "number": 26,
+          "title": "সিরাজ-উদ্-দৌলা (নাটক)",
+          "section": "extra"
+        }
+      ]
+    },
+    {
+      "paper": 2,
+      "code": "HSC-102",
+      "streams": [
+        "SCIENCE",
+        "ARTS",
+        "COMMERCE"
+      ],
+      "notesFolder": "/hsc-notes/BNG-2nd",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "বাংলা উচ্চারণের নিয়ম"
+        },
+        {
+          "number": 2,
+          "title": "বাংলা বানানের নিয়ম"
+        },
+        {
+          "number": 3,
+          "title": "বাংলা ভাষার ব্যাকরণিক শব্দশ্রেণি"
+        },
+        {
+          "number": 4,
+          "title": "উপসর্গ"
+        },
+        {
+          "number": 5,
+          "title": "প্রত্যয়"
+        },
+        {
+          "number": 6,
+          "title": "সমাস"
+        },
+        {
+          "number": 7,
+          "title": "বাক্যতত্ত্ব"
+        },
+        {
+          "number": 8,
+          "title": "বাংলা ভাষার অপপ্রয়োগ ও শুদ্ধ প্রয়োগ"
+        },
+        {
+          "number": 9,
+          "title": "পারিভাষিক শব্দ"
+        },
+        {
+          "number": 10,
+          "title": "ইংরেজি থেকে বাংলা অনুবাদ"
+        },
+        {
+          "number": 11,
+          "title": "দিনলিপি ও অভিজ্ঞতা বর্ণনা"
+        },
+        {
+          "number": 12,
+          "title": "প্রতিবেদন রচনা"
+        },
+        {
+          "number": 13,
+          "title": "বৈদ্যুতিন চিঠি ও ক্ষুদেবার্তা"
+        },
+        {
+          "number": 14,
+          "title": "সারাংশ ও সারমর্ম"
+        },
+        {
+          "number": 15,
+          "title": "ভাব-সম্প্রসারণ"
+        },
+        {
+          "number": 16,
+          "title": "সংলাপ রচনা"
+        },
+        {
+          "number": 17,
+          "title": "খুদে গল্প রচনা"
+        },
+        {
+          "number": 18,
+          "title": "প্রবন্ধ রচনা"
+        }
+      ]
+    }
+  ]
+}

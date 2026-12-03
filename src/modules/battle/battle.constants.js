@@ -58,21 +58,32 @@ export const BATTLE_CHAT = Object.freeze({
 });
 
 export const BATTLE_BOT_CHAT = Object.freeze({
-    TALKATIVE_CHANCE_PERCENT: 15,
+    // REDUCED: Only 10% of bots will even have the "talkative" personality trait
+    TALKATIVE_CHANCE_PERCENT: 10, 
+    
     MAX_REPLY_LENGTH: 80,
     MIN_REPLY_WORDS: 1,
     MAX_REPLY_WORDS: 4,
-    REACTIVE_REPLY_CHANCES_PERCENT: Object.freeze([90, 84, 78, 72, 67, 62, 57, 52, 48, 44, 40, 36]),
-    REACTIVE_REPLY_FLOOR_PERCENT: 35,
+    
+    // SLASHED: If user spams, bot shuts up completely.
+    // Turn 1: 40%, Turn 2: 20%, Turn 3: 10%, Turn 4+: 0%
+    REACTIVE_REPLY_CHANCES_PERCENT: Object.freeze([30, 20, 10, 5, 1, 1, 1, 1, 0, 0, 0, 0]),
+    
+    // REDUCED: Absolute floor is 0. If they message 12+ times, bot will NEVER reply.
+    REACTIVE_REPLY_FLOOR_PERCENT: 0, 
+    
     REACTIVE_DELAY_MIN_INCREASE_PER_TURN_MS: 250,
     REACTIVE_DELAY_MAX_INCREASE_PER_TURN_MS: 700,
     REACTIVE_DELAY_MAX_ADDITIONAL_MS: 7000,
+    
+    // SLASHED: Reduced proactive chat chances (bot talking on its own)
     PROACTIVE_CHANCES_PERCENT: Object.freeze({
-        opening: 8,
-        "mid-game": 5,
-        "final-question": 8,
-        "round-result": 35
+        opening: 5,         // Was 8
+        "mid-game": 2,      // Was 5
+        "final-question": 5, // Was 8
+        "round-result": 15  // Was 35 -> slashed to 15
     }),
+    
     READ_DELAY_MIN_MS: 1500,
     READ_DELAY_MAX_MS: 3000,
     READ_DELAY_PER_CHARACTER_MS: 10,

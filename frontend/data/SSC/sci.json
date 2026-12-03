@@ -1,0 +1,63 @@
+{
+  "name": "সাধারণ বিজ্ঞান",
+  "shortCode": "SCI",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "SSC-127",
+      "streams": [
+        "ARTS",
+        "COMMERCE"
+      ],
+      "notesFolder": "/ssc-notes/sci",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "উন্নততর জীবনধারা"
+        },
+        {
+          "number": 2,
+          "title": "জীবনের জন্য পানি"
+        },
+        {
+          "number": 3,
+          "title": "হৃদ্যন্ত্রের যত কথা এবং অন্যান্য"
+        },
+        {
+          "number": 4,
+          "title": "নবজীবনের সূচনা"
+        },
+        {
+          "number": 5,
+          "title": "দেখতে হলে আলো চাই"
+        },
+        {
+          "number": 6,
+          "title": "পলিমার"
+        },
+        {
+          "number": 7,
+          "title": "অম্ল, ক্ষারক ও লবণের ব্যবহার"
+        },
+        {
+          "number": 8,
+          "title": "আমাদের সম্পদ"
+        },
+        {
+          "number": 9,
+          "title": "দুর্যোগের সাথে বসবাস"
+        },
+        {
+          "number": 10,
+          "title": "এসো বলকে জানি"
+        },
+        {
+          "number": 11,
+          "title": "প্রাত্যহিক জীবনে তড়িৎ"
+        }
+      ]
+    }
+  ]
+}

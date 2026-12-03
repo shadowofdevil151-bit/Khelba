@@ -4,10 +4,19 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Eye, EyeOff, Lock, Mail, User } from "lucide-react";
 import { api } from "@/lib/api";
+import { classOptionsForLevel, educationStreams, educationYearForClass, educationLevels } from "@/lib/education";
+import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
 
 export default function RegisterPage() {
     const router = useRouter();
-    const [form, setForm] = useState({ username: "", email: "", password: "" });
+    const [form, setForm] = useState({
+        username: "",
+        email: "",
+        password: "",
+        education_level: "",
+        education_stream: "",
+        class_level: ""
+    });
     const [avatar, setAvatar] = useState(null);
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
@@ -15,16 +24,24 @@ export default function RegisterPage() {
 
     const submit = async e => {
         e.preventDefault();
+        const education_year = educationYearForClass(form.education_level, form.class_level);
+        if (!education_year) {
+            setError("শিক্ষার স্তর ও শ্রেণি নির্বাচন করুন।");
+            return;
+        }
         setLoading(true);
         setError("");
         try {
             const data = new FormData();
-            Object.entries(form).forEach(([k, v]) => data.append(k, v));
+            Object.entries(form)
+                .filter(([key]) => key !== "class_level")
+                .forEach(([key, value]) => data.append(key, value));
+            data.set("education_year", String(education_year));
             if (avatar) data.append("avatar", avatar);
             await api("/auth/register", { method: "POST", body: data });
             const next = new URLSearchParams(window.location.search).get("next");
             if (next && next.startsWith("/") && !next.startsWith("//")) sessionStorage.setItem("auth:next", next);
-            router.replace("/login?registered=1");
+            router.replace("/verify-email");
         } catch (err) {
             setError(err.message);
         } finally {
@@ -96,6 +113,29 @@ export default function RegisterPage() {
                             {showPassword ? <EyeOff size={18}/> : <Eye size={18}/>}
                         </button>
                     </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                        <label className="block text-sm text-paper/60">
+                            শিক্ষার স্তর
+                            <select className="field mt-2 w-full" required value={form.education_level} onChange={(event) => setForm((current) => ({ ...current, education_level: event.target.value, class_level: "" }))}>
+                                <option value="">স্তর নির্বাচন করুন</option>
+                                {educationLevels.map((level) => <option key={level.value} value={level.value}>{level.label}</option>)}
+                            </select>
+                        </label>
+                        <label className="block text-sm text-paper/60">
+                            শ্রেণি
+                            <select className="field mt-2 w-full" required disabled={!form.education_level} value={form.class_level} onChange={(event) => setForm((current) => ({ ...current, class_level: event.target.value }))}>
+                                <option value="">শ্রেণি নির্বাচন করুন</option>
+                                {classOptionsForLevel(form.education_level).map((classOption) => <option key={classOption.value} value={classOption.value}>{formatBanglaNumber(Number(classOption.value))}</option>)}
+                            </select>
+                        </label>
+                    </div>
+                    <label className="block text-sm text-paper/60">
+                        শিক্ষা বিভাগ
+                        <select className="field mt-2 w-full" required value={form.education_stream} onChange={(event) => setForm((current) => ({ ...current, education_stream: event.target.value }))}>
+                            <option value="">বিভাগ নির্বাচন করুন</option>
+                            {educationStreams.map((stream) => <option key={stream.value} value={stream.value}>{stream.label}</option>)}
+                        </select>
+                    </label>
                     <label className="block text-sm text-paper/60">
                         প্রোফাইল ছবি
                         <input className="field mt-2 w-full text-sm" type="file" accept="image/*" required onChange={e => setAvatar(e.target.files?.[0])} />

@@ -1,0 +1,28 @@
+{
+  "name": "সমাজবিজ্ঞান",
+  "shortCode": "SOC",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-117",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/SOC-1st",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": []
+    },
+    {
+      "paper": 2,
+      "code": "HSC-118",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/SOC-2nd",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": []
+    }
+  ]
+}

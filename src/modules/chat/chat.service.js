@@ -104,22 +104,35 @@ export const ChatService = {
         const participants = pair(senderId, recipientId);
         const key = chatKey(senderId, recipientId);
         const message = { sender: senderId, text: text.trim() };
-        const existingChat = await Chat.findOne({
-            $or: [{ chatKey: key }, { participants }]
-        }).select("_id").lean();
-        const chat = await Chat.findOneAndUpdate(
-            existingChat ? { _id: existingChat._id } : { chatKey: key },
-            { $set: { chatKey: key }, $setOnInsert: { participants }, $push: { messages: { $each: [message], $slice: -CHAT_CONFIG.HISTORY_LIMIT } } },
-            { upsert: true, returnDocument:'after', setDefaultsOnInsert: true }
-        ).lean();
-        const actor = await User.findById(senderId).select("username").lean();
-        if (!(await this.isViewingConversation(recipientId, senderId))) {
-            await NotificationService.create({
-                recipient: recipientId,
-                actor: senderId,
-                type: "friend_chat",
-                payload: { senderId: String(senderId), username: actor?.username || "" }
-            });
+        // src/modules/chat/chat.service.js (Inside the send method)
+        let chat;
+        const updatePayload = {
+            $set: { chatKey: key },
+            $setOnInsert: { participants },
+            $push: { messages: { $each: [message], $slice: -CHAT_CONFIG.HISTORY_LIMIT } }
+        };
+
+        try {
+            chat = await Chat.findOneAndUpdate(
+                { chatKey: key },
+                updatePayload,
+                { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
+            ).lean();
+        } catch (error) {
+            if (error?.code === 11000) {
+                // Race condition caught: The other request created it first. 
+                // Fallback to finding the newly created chat and pushing the message.
+                const fallbackChat = await Chat.findOne({ $or: [{ chatKey: key }, { participants }] }).select("_id").lean();
+                if (fallbackChat) {
+                    chat = await Chat.findByIdAndUpdate(
+                        fallbackChat._id,
+                        { $push: { messages: { $each: [message], $slice: -CHAT_CONFIG.HISTORY_LIMIT } } },
+                        { returnDocument: 'after' }
+                    ).lean();
+                }
+            } else {
+                throw error;
+            }
         }
         return normalizeMessages([chat.messages.at(-1)])[0];
     },

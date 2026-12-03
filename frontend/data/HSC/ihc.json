@@ -1,0 +1,82 @@
+{
+  "name": "ইসলামের ইতিহাস ও সংস্কৃতি",
+  "shortCode": "IHC",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-267",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/IHC-1st",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "প্রাক-ইসলামি আরব"
+        },
+        {
+          "number": 2,
+          "title": "হযরত মুহাম্মদ (স.)"
+        },
+        {
+          "number": 3,
+          "title": "খুলাফায়ে রাশেদিন"
+        },
+        {
+          "number": 4,
+          "title": "উমাইয়া খিলাফত"
+        },
+        {
+          "number": 5,
+          "title": "আব্বাসি খিলাফত"
+        },
+        {
+          "number": 6,
+          "title": "স্পেনে উমাইয়া শাসন"
+        },
+        {
+          "number": 7,
+          "title": "উত্তর আফ্রিকায় ফাতেমি খিলাফত"
+        }
+      ]
+    },
+    {
+      "paper": 2,
+      "code": "HSC-268",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/IHC-2nd",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "ভারতে মুসলিম শাসন প্রতিষ্ঠা"
+        },
+        {
+          "number": 2,
+          "title": "দিল্লি সালতানাত যুগ"
+        },
+        {
+          "number": 3,
+          "title": "ভারতীয় উপমহাদেশে মুঘল শাসন"
+        },
+        {
+          "number": 4,
+          "title": "বাংলায় কোম্পানি ও ঔপনিবেশিক শাসন"
+        },
+        {
+          "number": 5,
+          "title": "পাকিস্তান আমলে বাংলার ইতিহাস"
+        },
+        {
+          "number": 6,
+          "title": "স্বাধীন ও সার্বভৌম বাংলাদেশের অভ্যুদয়"
+        }
+      ]
+    }
+  ]
+}

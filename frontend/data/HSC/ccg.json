@@ -1,0 +1,69 @@
+{
+  "name": "পৌরনীতি ও সুশাসন",
+  "shortCode": "CCG",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-269",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/CCG-1st",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "পৌরনীতি ও সুশাসন পরিচিতি"
+        },
+        {
+          "number": 2,
+          "title": "সুশাসন"
+        },
+        {
+          "number": 3,
+          "title": "মূল্যবোধ, আইন, স্বাধীনতা ও সাম্য"
+        },
+        {
+          "number": 4,
+          "title": "ই-গভর্নেন্স ও সুশাসন"
+        },
+        {
+          "number": 5,
+          "title": "নাগরিক অধিকার, কর্তব্য ও মানবাধিকার"
+        },
+        {
+          "number": 6,
+          "title": "রাজনৈতিক দল, নেতৃত্ব ও সুশাসন"
+        },
+        {
+          "number": 7,
+          "title": "সরকার কাঠামো ও সরকারের অঙ্গসমূহ"
+        },
+        {
+          "number": 8,
+          "title": "জনমত ও রাজনৈতিক সংস্কৃতি"
+        },
+        {
+          "number": 9,
+          "title": "জনসেবা ও আমলাতন্ত্র"
+        },
+        {
+          "number": 10,
+          "title": "দেশপ্রেম ও জাতীয়তা"
+        }
+      ]
+    },
+    {
+      "paper": 2,
+      "code": "HSC-270",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/CCG-2nd",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": []
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "name": "কৃষিশিক্ষা",
+  "shortCode": "AGR",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-239",
+      "streams": ["SCIENCE", "ARTS"],
+      "notesFolder": "/hsc-notes/agr-1st",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "বাংলাদেশের কৃষি"
+        },
+        {
+          "number": 2,
+          "title": "ভূমি সম্পৃক্ত কৃষি প্রযুক্তি"
+        },
+        {
+          "number": 3,
+          "title": "বিশেষ উৎপাদন সম্পৃক্ত কৃষি প্রযুক্তি"
+        },
+        {
+          "number": 4,
+          "title": "কৃষি ও জলবায়ু"
+        },
+        {
+          "number": 5,
+          "title": "মাঠ ও উদ্যান ফসল উৎপাদন"
+        },
+        {
+          "number": 6,
+          "title": "ফল ও শাকসবজি প্রক্রিয়াজাতকরণ ও সংরক্ষণ"
+        }
+      ]
+    },
+    {
+      "paper": 2,
+      "code": "HSC-240",
+      "streams": ["SCIENCE", "ARTS"],
+      "notesFolder": "/hsc-notes/agr-2nd",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "মৎস্য চাষ"
+        },
+        {
+          "number": 2,
+          "title": "পোল্ট্রি পালন"
+        },
+        {
+          "number": 3,
+          "title": "পশু পালন"
+        },
+        {
+          "number": 4,
+          "title": "বনায়ন"
+        },
+        {
+          "number": 5,
+          "title": "কৃষি অর্থনীতি ও সমবায়"
+        }
+      ]
+    }
+  ]
+}

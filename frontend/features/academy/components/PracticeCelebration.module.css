@@ -1,0 +1,406 @@
+.backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    display: grid;
+    place-items: center;
+    overflow-y: auto;
+    padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+    background:
+        radial-gradient(ellipse at 50% 0%, rgba(76, 29, 149, 0.22), transparent 55%),
+        rgba(5, 7, 12, 0.88);
+    backdrop-filter: blur(12px);
+    isolation: isolate;
+    animation: backdropEnter 250ms ease-out both;
+}
+
+.confettiCanvas {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+.panel {
+    --accent-rgb: 56, 189, 248;
+    --button-color: #0369a1;
+    position: relative;
+    z-index: 2;
+    width: min(100%, 520px);
+    max-height: min(94dvh, 780px);
+    overflow-y: auto;
+    border: 1px solid rgba(var(--accent-rgb), 0.28);
+    border-radius: 28px;
+    background:
+        radial-gradient(ellipse at 80% 8%, rgba(var(--accent-rgb), 0.16), transparent 48%),
+        linear-gradient(145deg, #171922 0%, #101218 53%, #15131b 100%);
+    box-shadow:
+        0 28px 100px rgba(0, 0, 0, 0.65),
+        0 0 70px rgba(var(--accent-rgb), 0.09);
+    animation: panelEnter 450ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(var(--accent-rgb), 0.35) transparent;
+}
+
+.badPanel {
+    --accent-rgb: 251, 113, 133;
+    --button-color: #be123c;
+}
+
+.normalPanel {
+    --accent-rgb: 251, 191, 36;
+    --button-color: #a16207;
+}
+
+.goodPanel {
+    --accent-rgb: 52, 211, 153;
+    --button-color: #047857;
+}
+
+.ambient {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.ambient::before,
+.ambient::after {
+    position: absolute;
+    width: 190px;
+    height: 190px;
+    border-radius: 50%;
+    background: rgba(var(--accent-rgb), 0.13);
+    content: "";
+    filter: blur(65px);
+}
+
+.ambient::before {
+    top: 20%;
+    right: -100px;
+}
+
+.ambient::after {
+    bottom: -130px;
+    left: -90px;
+    opacity: 0.65;
+}
+
+.content {
+    position: relative;
+    z-index: 1;
+    padding: 22px;
+}
+
+.header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 38px;
+}
+
+.eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: rgb(var(--accent-rgb));
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.13em;
+}
+
+.eyebrowDot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: rgb(var(--accent-rgb));
+    box-shadow: 0 0 14px rgba(var(--accent-rgb), 0.8);
+}
+
+.closeButton {
+    display: grid;
+    width: 38px;
+    height: 38px;
+    flex: 0 0 auto;
+    place-items: center;
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.045);
+    color: #a1a1aa;
+    transition: background 150ms ease, color 150ms ease;
+}
+
+.closeButton:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: white;
+}
+
+.titleRow {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    margin-top: 16px;
+}
+
+.iconBox {
+    display: grid;
+    width: 42px;
+    height: 42px;
+    flex: 0 0 auto;
+    place-items: center;
+    border: 1px solid rgba(var(--accent-rgb), 0.3);
+    border-radius: 14px;
+    background: rgba(var(--accent-rgb), 0.12);
+    color: rgb(var(--accent-rgb));
+}
+
+.title {
+    color: #fafafa;
+    font-size: clamp(19px, 5vw, 25px);
+    font-weight: 800;
+    line-height: 1.25;
+}
+
+.message {
+    margin-top: 5px;
+    color: #a1a1aa;
+    font-size: 13px;
+    line-height: 1.55;
+}
+
+.scoreRow {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 20px;
+}
+
+.score {
+    color: rgb(var(--accent-rgb));
+    font-size: clamp(54px, 16vw, 74px);
+    font-weight: 900;
+    letter-spacing: -0.07em;
+    line-height: 0.95;
+    text-shadow: 0 0 38px rgba(var(--accent-rgb), 0.25);
+}
+
+.score span {
+    margin-left: 3px;
+    font-size: 0.43em;
+    letter-spacing: -0.03em;
+}
+
+.scoreCaption {
+    display: grid;
+    gap: 5px;
+    color: #a1a1aa;
+    font-size: 11px;
+    text-align: right;
+}
+
+.scoreCaption strong {
+    color: #e4e4e7;
+    font-size: 13px;
+}
+
+.progressTrack {
+    height: 8px;
+    margin-top: 15px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.09);
+}
+
+.progressFill {
+    width: 100%;
+    height: 100%;
+    transform: scaleX(var(--score));
+    transform-origin: left;
+    border-radius: inherit;
+    background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.65), rgb(var(--accent-rgb)));
+    box-shadow: 0 0 18px rgba(var(--accent-rgb), 0.45);
+    animation: progressEnter 800ms 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.reactionStage {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(170px, 0.9fr);
+    align-items: stretch;
+    min-height: 270px;
+    margin-top: 20px;
+    overflow: hidden;
+    border: 1px solid rgba(var(--accent-rgb), 0.22);
+    border-radius: 20px;
+    background:
+        radial-gradient(ellipse at 85% 85%, rgba(var(--accent-rgb), 0.18), transparent 55%),
+        linear-gradient(135deg, rgba(var(--accent-rgb), 0.07), rgba(15, 17, 24, 0.88) 65%);
+}
+
+.dialogueBox {
+    position: relative;
+    z-index: 2;
+    align-self: center;
+    margin: 14px 0 14px 14px;
+    padding: 17px;
+    border: 1px solid rgba(var(--accent-rgb), 0.48);
+    border-radius: 17px 17px 17px 5px;
+    background: linear-gradient(145deg, #fffefb, #f3f4f6);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
+    color: #18181b;
+}
+
+.dialogueOnly {
+    grid-column: 1 / -1;
+    margin-right: 14px;
+}
+
+.dialogueBox p {
+    overflow-wrap: anywhere;
+    color: #18181b;
+    font-size: clamp(16px, 4.3vw, 18px);
+    font-weight: 750;
+    line-height: 1.6;
+}
+
+.characterFrame {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    min-width: 0;
+    min-height: 260px;
+    align-items: flex-end;
+    justify-content: center;
+    align-self: end;
+}
+
+.character {
+    display: block;
+    width: 100%;
+    max-width: 250px;
+    height: 260px;
+    object-fit: contain;
+    object-position: center bottom;
+    filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.48));
+}
+
+.stageShine {
+    position: absolute;
+    top: -55px;
+    right: 12%;
+    width: 150px;
+    height: 150px;
+    border-radius: 50%;
+    background: rgba(var(--accent-rgb), 0.12);
+    filter: blur(42px);
+    pointer-events: none;
+}
+
+.resultNote {
+    margin-top: 13px;
+    color: rgb(var(--accent-rgb));
+    font-size: 12px;
+    font-weight: 650;
+    text-align: center;
+}
+
+.continueButton {
+    display: flex;
+    width: 100%;
+    min-height: 48px;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 15px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 14px;
+    background: var(--button-color);
+    color: white;
+    font-size: 14px;
+    font-weight: 750;
+    box-shadow: 0 8px 26px rgba(var(--accent-rgb), 0.18);
+    transition: filter 150ms ease, transform 150ms ease;
+}
+
+.continueButton:hover {
+    filter: brightness(1.13);
+}
+
+.continueButton:active {
+    transform: scale(0.985);
+}
+
+@keyframes backdropEnter {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes panelEnter {
+    from { opacity: 0; transform: translateY(18px) scale(0.97); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes progressEnter {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(var(--score)); }
+}
+
+@media (max-width: 480px) {
+    .content {
+        padding: 17px;
+    }
+
+    .reactionStage {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto 260px;
+        min-height: 0;
+    }
+
+    .dialogueBox {
+        margin: 12px 12px 0;
+        padding: 16px;
+    }
+
+    .characterFrame {
+        min-height: 260px;
+    }
+
+    .character {
+        width: 100%;
+        max-width: 270px;
+        min-height: 260px;
+        height: 260px;
+    }
+}
+
+@media (max-width: 350px) {
+    .content {
+        padding: 14px;
+    }
+
+    .reactionStage {
+        grid-template-rows: auto 235px;
+    }
+
+    .dialogueBox {
+        padding: 14px;
+    }
+
+    .characterFrame,
+    .character {
+        min-height: 235px;
+        height: 235px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .backdrop,
+    .panel,
+    .progressFill {
+        animation: none !important;
+    }
+}

@@ -13,6 +13,6 @@ const notificationSchema = new mongoose.Schema({
 
 notificationSchema.index({ recipient: 1, createdAt: -1 });
 notificationSchema.index({ recipient: 1, seen: 1, createdAt: -1 });
-notificationSchema.index({ seenAt: 1 }, { expireAfterSeconds: 3600, partialFilterExpression: { seenAt: { $type: "date" } } });
+notificationSchema.index({ recipient: 1, type: 1, createdAt: -1 });
 
 export const Notification = mongoose.model("Notification", notificationSchema);

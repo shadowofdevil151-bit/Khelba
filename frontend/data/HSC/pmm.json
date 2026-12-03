@@ -1,0 +1,46 @@
+{
+  "name": "উৎপাদন ব্যবস্থাপনা ও বিপণন",
+  "shortCode": "PMM",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-286",
+      "streams": ["COMMERCE"],
+      "notesFolder": "/hsc-notes/pmm-1st",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        { "number": 1, "title": "উৎপাদন" },
+        { "number": 2, "title": "উৎপাদনের উপকরণ" },
+        { "number": 3, "title": "উৎপাদনের মাত্রা" },
+        { "number": 4, "title": "সামষ্টিক পর্যায়ে উৎপাদন" },
+        { "number": 5, "title": "উৎপাদন ব্যবস্থাপনা" },
+        { "number": 6, "title": "পণ্য ডিজাইন" },
+        { "number": 7, "title": "মান ব্যবস্থাপনা" },
+        { "number": 8, "title": "উৎপাদন ক্ষমতা" },
+        { "number": 9, "title": "ব্যবসায়ের অবস্থান" },
+        { "number": 10, "title": "লে-আউট বা বিন্যাস" }
+      ]
+    },
+    {
+      "paper": 2,
+      "code": "HSC-287",
+      "streams": ["COMMERCE"],
+      "notesFolder": "/hsc-notes/pmm-2nd",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        { "number": 1, "title": "বিপণন পরিচিতি" },
+        { "number": 2, "title": "বিপণন পরিবেশ" },
+        { "number": 3, "title": "বিপণন কার্যাবলি" },
+        { "number": 4, "title": "বাজার বিভক্তিকরণ ও বিপণন মিশ্রণ" },
+        { "number": 5, "title": "পণ্য ও পণ্যের মূল্য নির্ধারণ" },
+        { "number": 6, "title": "পণ্য বণ্টন প্রণালী" },
+        { "number": 7, "title": "পাইকারি ও খুচরা ব্যবসায়" },
+        { "number": 8, "title": "বিক্রয় প্রসার ও বিজ্ঞাপন" },
+        { "number": 9, "title": "ব্যক্তিক বিক্রয় ও বিক্রয়িকতা" },
+        { "number": 10, "title": "বিপণনে সমসাময়িক বিষয়াবলি" }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { AuthController } from "./auth.controller.js";
-import { AuthValidator } from "../../validators/auth.validator.js";
+import { AuthValidator } from "./auth.validator.js";
 import { validate } from "../../middlewares/validate.middleware.js";
 import { handleImageUpload } from "../../middlewares/upload.middleware.js";
 import { authenticateUser } from "../../middlewares/auth.middleware.js";

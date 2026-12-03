@@ -31,23 +31,24 @@ app.set('trust proxy', 1);
 app.use(helmet());
 
 // 2. IDENTIFICATION LAYER & LOGGING
-app.use(
-    pinoHttp({
-        logger,
-        genReqId: (req) => req.headers["x-request-id"] || crypto.randomUUID(),
-        customLogLevel: (req, res, err) => {
-            if (res.statusCode >= 500 || err) return "error";
-            if (res.statusCode >= 400) return "warn";
-            return "info";
-        },
-        customSuccessMessage: (req, res, responseTime) => `HTTP ${req.method} ${safeRequestUrl(req.url)} completed with status ${res.statusCode} in ${responseTime}ms`,
-        customErrorMessage: (req, res, err) => `HTTP ${req.method} ${safeRequestUrl(req.url)} failed with status code ${res.statusCode}`,
-        serializers: {
-            req: (req) => ({ id: req.id, method: req.method, url: safeRequestUrl(req.url) }),
-            res: (res) => ({ statusCode: res.statusCode })
-        }
-    })
-);
+// app.use(
+//     pinoHttp({
+//         logger,
+//         genReqId: (req) => req.headers["x-request-id"] || crypto.randomUUID(),
+//         customLogLevel: (req, res, err) => {
+//             if (res.statusCode >= 500 || err) return "error";
+//             if (res.statusCode >= 400) return "warn";
+//             return "info";
+//         },
+//         customSuccessMessage: (req, res, responseTime) => `HTTP ${req.method} ${safeRequestUrl(req.url)} completed with status ${res.statusCode} in ${responseTime}ms`,
+//         customErrorMessage: (req, res, err) => `HTTP ${req.method} ${safeRequestUrl(req.url)} failed with status code ${res.statusCode}`,
+//         serializers: {
+//             req: (req) => ({ id: req.id, method: req.method, url: safeRequestUrl(req.url) }),
+//             res: (res) => ({ statusCode: res.statusCode })
+//         }
+//     })
+// );
+
 app.use(contextMiddleware);
 
 // 3. GLOBAL NETWORK & SHUTDOWN SENTINELS

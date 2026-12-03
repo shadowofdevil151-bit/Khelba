@@ -1,16 +1,82 @@
 "use client";
 
-import { Activity, Target, Trophy } from "lucide-react";
-import { useDashboardReports } from "@/features/dashboard/hooks/useDashboardReports";
-import { useAuth } from "@/hooks/useAuth";
+import { Activity, Swords, Target, Trophy } from "lucide-react";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
+import { useAuth } from "@/hooks/useAuth";
 
-export default function DashboardReport({ leaderboard = [], mine = null, comparisonLoading = false, comparisonError = false, retryComparison }) {
+function BattleMetric({ icon: Icon, label, value, detail, accent, progress = null, loading }) {
+    const accents = {
+        blue: {
+            card: "border-sky-300/15 bg-gradient-to-br from-sky-500/[.1] to-white/[.015]",
+            icon: "border-sky-300/20 bg-sky-300/10 text-sky-200",
+            value: "text-sky-100",
+            bar: "from-sky-400 to-cyan-300"
+        },
+        emerald: {
+            card: "border-emerald-300/15 bg-gradient-to-br from-emerald-500/[.1] to-white/[.015]",
+            icon: "border-emerald-300/20 bg-emerald-300/10 text-emerald-200",
+            value: "text-emerald-100",
+            bar: "from-emerald-400 to-teal-300"
+        },
+        violet: {
+            card: "border-violet-300/15 bg-gradient-to-br from-violet-500/[.1] to-white/[.015]",
+            icon: "border-violet-300/20 bg-violet-300/10 text-violet-200",
+            value: "text-violet-100",
+            bar: "from-violet-400 to-fuchsia-300"
+        }
+    };
+    const tone = accents[accent] || accents.blue;
+
+    return <article className={`dashboard-report-stat min-w-0 rounded-2xl border p-3 sm:p-4 ${tone.card}`}>
+        <div className="flex min-w-0 items-center gap-1.5">
+            <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg border ${tone.icon}`}><Icon size={14}/></span>
+            <span className="truncate text-[10px] font-medium text-white/65 sm:text-sm">{label}</span>
+        </div>
+        <div className={`bangla-digits mt-2 truncate text-xl font-extrabold leading-none tabular-nums sm:mt-3 sm:text-3xl ${tone.value}`}>
+            {loading ? "…" : value}
+        </div>
+        <p className="mt-1.5 min-h-8 text-[9px] leading-relaxed text-white/50 sm:min-h-10 sm:text-xs">
+            {loading ? "পরিসংখ্যান লোড হচ্ছে…" : detail}
+        </p>
+        {progress !== null && <div
+            className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/[.08]"
+            role="progressbar"
+            aria-label={label}
+            aria-valuenow={progress}
+            aria-valuemin={0}
+            aria-valuemax={100}
+        >
+            <div className={`h-full rounded-full bg-gradient-to-r ${tone.bar} transition-[width] duration-700`} style={{ width: `${progress}%` }}/>
+        </div>}
+    </article>;
+}
+
+export default function DashboardReport({ leaderboard = [], mine = null, profileStats = null, comparisonLoading = false, comparisonError = false, retryComparison }) {
     const { user } = useAuth();
-    const { totals, loading, error, retry } = useDashboardReports();
+    const usingProfileStats = !mine?.battleStats && Boolean(profileStats);
+    const battleStats = mine?.battleStats || (profileStats ? {
+        totalBattles: profileStats.total_battles,
+        wins: profileStats.wins,
+        losses: profileStats.losses,
+        draws: Math.max(0, Number(profileStats.total_battles || 0) - Number(profileStats.wins || 0) - Number(profileStats.losses || 0)),
+        answeredQuestions: 0,
+        correctAnswers: 0,
+        accuracy: profileStats.accuracy
+    } : null);
+    const hasBattleStats = Boolean(battleStats);
+    const totalBattles = Math.max(0, Number(battleStats?.totalBattles) || 0);
+    const wins = Math.max(0, Number(battleStats?.wins) || 0);
+    const losses = Math.max(0, Number(battleStats?.losses) || 0);
+    const draws = Math.max(0, Number(battleStats?.draws) || 0);
+    const answeredQuestions = Math.max(0, Number(battleStats?.answeredQuestions) || 0);
+    const correctAnswers = Math.max(0, Number(battleStats?.correctAnswers) || 0);
+    const winRate = totalBattles ? Math.min(100, Math.round((wins / totalBattles) * 100)) : null;
+    const answerAccuracy = answeredQuestions
+        ? Math.min(100, Math.round((correctAnswers / answeredQuestions) * 100))
+        : usingProfileStats && totalBattles
+            ? Math.min(100, Math.max(0, Math.round(Number(battleStats?.accuracy) || 0)))
+            : null;
 
-    const overallAccuracy = totals.total_attempts ? Math.round((totals.total_right_answer / totals.total_attempts) * 100) : 0;
-    const reportUnavailable = error;
     const mineId = String(user?._id || "");
     const topContainsMine = mineId && leaderboard.some((entry) => String(entry.userId) === mineId);
     const comparisons = leaderboard.map((entry) => ({
@@ -28,61 +94,66 @@ export default function DashboardReport({ leaderboard = [], mine = null, compari
         });
     }
     const maxScore = Math.max(1, ...comparisons.map((entry) => entry.score));
+    const analyticsLoading = comparisonLoading;
 
     return <section className="dashboard-report-card panel flex min-h-0 flex-1 flex-col overflow-hidden p-4 sm:p-6">
-        <header className="flex flex-wrap items-start justify-between gap-4">
+        <header className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
-                <div className="eyebrow flex items-center gap-2"><Activity size={14}/> তোমার রিপোর্ট</div>
-                <h2 className="mt-1 text-xl font-semibold text-white sm:text-3xl">তোমার অগ্রগতি</h2>
-                <p className="mt-1 text-sm text-white/65 sm:text-lg">শীর্ষ খেলোয়াড়দের সঙ্গে তোমার স্কোরের তুলনা</p>
-            </div>
-            <div className="dashboard-report-stat hidden rounded-xl border border-white/10 bg-white/[.04] px-4 py-2.5 text-right sm:block">
-                <div className="bangla-digits text-2xl font-bold text-white">{loading || reportUnavailable ? "—" : `${formatBanglaNumber(overallAccuracy)}%`}</div>
-                <div className="text-sm text-white/70">সঠিক উত্তরের হার · Accuracy</div>
+                <div className="eyebrow flex items-center gap-2"><Activity size={14}/> ব্যাটল অ্যানালিটিক্স</div>
+                <h2 className="mt-1 text-xl font-semibold text-white sm:text-3xl">তোমার ব্যাটল যাত্রা</h2>
+                <p className="mt-1 text-xs text-white/60 sm:text-sm">প্রতিটি ম্যাচ তোমাকে আরও কৌশলী করে তুলছে।</p>
             </div>
         </header>
 
-        {/* Mobile: unified 3-metric strip */}
-        <div className="mt-4 grid grid-cols-3 gap-2 sm:hidden">
-            <div className="dashboard-report-stat rounded-xl border border-white/[.08] bg-black/10 px-2.5 py-2">
-                <div className="flex items-center gap-1 text-[11px] text-white/60"><Target size={12}/> মোট চেষ্টা</div>
-                <div className="bangla-digits mt-1 text-xl font-bold text-white">{loading || reportUnavailable ? "—" : formatBanglaNumber(totals.total_attempts)}</div>
-            </div>
-            <div className="dashboard-report-stat rounded-xl border border-cyan-300/20 bg-cyan-500/[.06] px-2.5 py-2">
-                <div className="text-[11px] text-cyan-100/70">সম্পন্ন প্রশ্ন</div>
-                <div className="bangla-digits mt-1 text-xl font-bold text-white">{loading || reportUnavailable ? "—" : formatBanglaNumber(totals.completed_questions)}</div>
-            </div>
-            <div className="dashboard-report-stat rounded-xl border border-emerald-300/20 bg-emerald-500/[.06] px-2.5 py-2">
-                <div className="text-[11px] text-emerald-100/70">সঠিক হার</div>
-                <div className="bangla-digits mt-1 text-xl font-bold text-emerald-200">{loading || reportUnavailable ? "—" : `${formatBanglaNumber(overallAccuracy)}%`}</div>
-            </div>
+        <div className="mt-4 grid grid-cols-3 gap-2 sm:mt-5 sm:gap-3">
+            <BattleMetric
+                icon={Swords}
+                label="ম্যাচ"
+                value={hasBattleStats ? formatBanglaNumber(totalBattles) : "—"}
+                detail={totalBattles
+                    ? `${formatBanglaNumber(wins)} জয় · ${formatBanglaNumber(draws)} ড্র · ${formatBanglaNumber(losses)} হার`
+                    : "প্রথম ম্যাচ দিয়েই শুরু হোক"}
+                accent="blue"
+                loading={analyticsLoading}
+            />
+            <BattleMetric
+                icon={Trophy}
+                label="জয়ের হার"
+                value={winRate === null ? "—" : `${formatBanglaNumber(winRate)}%`}
+                detail={totalBattles
+                    ? `${formatBanglaNumber(wins)} জয় / ${formatBanglaNumber(totalBattles)} ম্যাচ`
+                    : "প্রথম জয়ের অপেক্ষায়"}
+                accent="emerald"
+                progress={winRate}
+                loading={analyticsLoading}
+            />
+            <BattleMetric
+                icon={Target}
+                label="সঠিকতা"
+                value={answerAccuracy === null ? "—" : `${formatBanglaNumber(answerAccuracy)}%`}
+                detail={answeredQuestions
+                    ? `${formatBanglaNumber(correctAnswers)} সঠিক / ${formatBanglaNumber(answeredQuestions)} উত্তর`
+                    : usingProfileStats && totalBattles
+                        ? "ব্যাটলগুলোর সামগ্রিক নির্ভুলতা"
+                        : "উত্তর জমলেই নির্ভুলতা দেখা যাবে"}
+                accent="violet"
+                progress={answerAccuracy}
+                loading={analyticsLoading}
+            />
         </div>
 
-        {/* Desktop: original 2-stat grid */}
-        <div className="mt-5 hidden grid-cols-2 gap-3 sm:grid">
-            <div className="dashboard-report-stat rounded-xl border border-white/[.08] bg-black/10 p-3">
-                <div className="flex items-center gap-2 text-sm text-white/60"><Target size={16}/> মোট চেষ্টা</div>
-                <div className="bangla-digits mt-1 text-xl font-semibold text-white sm:text-2xl">{loading || reportUnavailable ? "—" : formatBanglaNumber(totals.total_attempts)}</div>
-            </div>
-            <div className="dashboard-report-stat rounded-xl border border-white/[.08] bg-black/10 p-3">
-                <div className="text-sm text-white/60">সম্পন্ন প্রশ্ন</div>
-                <div className="bangla-digits mt-1 text-xl font-semibold text-white sm:text-2xl">{loading || reportUnavailable ? "—" : formatBanglaNumber(totals.completed_questions)}</div>
-            </div>
-        </div>
-
-        {error && <div role="status" className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200/15 bg-amber-200/[.04] px-3 py-2 text-sm text-amber-100/90">
-            <span>রিপোর্ট আনতে একটু দেরি হচ্ছে—ততক্ষণে একটা Reels দেখে আসবে? 😄</span>
-            <button type="button" onClick={retry} className="rounded-lg px-2 py-1 font-semibold text-white underline decoration-white/40 underline-offset-4 hover:decoration-white">আবার চেষ্টা</button>
+        {!analyticsLoading && comparisonError && !hasBattleStats && <div role="status" className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200/15 bg-amber-200/[.04] px-3 py-2 text-sm text-amber-100/90">
+            <span>ব্যাটল পরিসংখ্যান লোড করা যায়নি।</span>
+            <button type="button" onClick={retryComparison} className="rounded-lg px-2 py-1 font-semibold text-white underline decoration-white/40 underline-offset-4 hover:decoration-white">আবার চেষ্টা</button>
         </div>}
 
         <div className="mt-4 flex min-h-0 flex-1 flex-col">
-            {comparisonLoading ? <div className="grid min-h-40 flex-1 place-items-center text-base text-white/65">স্কোর তুলনা লোড হচ্ছে…</div> : comparisons.length ? <>
-                <div className="mb-3 flex items-center justify-between gap-3 text-sm text-white/70 sm:text-lg">
-                    <span className="flex items-center gap-2"><Trophy size={16}/> ব্যাটল স্কোর</span>
+            {comparisonLoading ? <div className="grid min-h-40 flex-1 place-items-center text-base text-white/65">ব্যাটল স্কোর তুলনা লোড হচ্ছে…</div> : comparisons.length ? <>
+                <div className="mb-3 flex items-center justify-between gap-3 text-sm text-white/70 sm:text-base">
+                    <span className="flex items-center gap-2"><Trophy size={16}/> ব্যাটল পয়েন্ট</span>
                     <span className="shrink-0">সর্বোচ্চ <span className="bangla-digits">{formatBanglaNumber(maxScore)}</span></span>
                 </div>
-                {/* Fixed definite height on mobile/tablet; flex-grow on desktop. This is what makes the bars' height:% actually resolve. */}
-                <div className="dashboard-chart flex h-48 flex-col sm:h-[240px] lg:h-auto lg:min-h-[240px] lg:flex-1" role="img" aria-label="শীর্ষ তিন খেলোয়াড় ও তোমার ব্যাটল স্কোরের উল্লম্ব বার তুলনা">
+                <div className="dashboard-chart flex h-48 flex-col sm:h-[240px] lg:h-auto lg:min-h-[240px] lg:flex-1" role="img" aria-label="শীর্ষ খেলোয়াড়দের সঙ্গে তোমার ব্যাটল পয়েন্টের তুলনা">
                     <div className="relative min-h-0 flex-1 pl-8 sm:pl-11">
                         <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-7 top-7 flex flex-col justify-between">
                             {[100, 50, 0].map((tick) => <div key={tick} className="flex items-center gap-2">
@@ -101,7 +172,7 @@ export default function DashboardReport({ leaderboard = [], mine = null, compari
                                         ><span className="bangla-digits">{formatBanglaNumber(entry.score)}</span></span>
                                         <div className="absolute inset-x-1 bottom-0 top-0 flex items-end justify-center">
                                             <div
-                                                className={` dashboard-chart-bar w-full max-w-9 rounded-t-lg sm:max-w-12 ${entry.isMine ? "dashboard-chart-bar-mine bg-gradient-to-t from-[#2563eb] to-[#22c55e]" : "dashboard-chart-bar-leader bg-gradient-to-t from-amber-600 to-amber-300"}`}
+                                                className={`dashboard-chart-bar w-full max-w-9 rounded-t-lg sm:max-w-12 ${entry.isMine ? "dashboard-chart-bar-mine bg-gradient-to-t from-[#2563eb] to-[#22c55e]" : "dashboard-chart-bar-leader bg-gradient-to-t from-amber-600 to-amber-300"}`}
                                                 style={{ height: `${height}%`, animationDelay: `${index * 120}ms` }}
                                             />
                                         </div>

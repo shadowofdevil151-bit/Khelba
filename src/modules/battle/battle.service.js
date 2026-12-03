@@ -21,14 +21,13 @@ import {
     redisCall
 } from "./battle.redis.js";
 import { cancelMatchmaking } from "./battle.matchmaking-cancel.js";
-import { redis } from "../../../config/redis.js";
 import {
     getUserBadges,
     getChampionsList,
     syncBadgesToRedis,
     REDIS_KEYS,
     resolveEquippedStyle
-} from "./badge.redis.js";
+} from "../profile/badges/badge.redis.js";
 
 const USER_KEY_PREFIX = "battle:user:";
 
@@ -189,38 +188,6 @@ const emitBattleStarted = async (battleId, players, subjectCode, chapter, questi
     }
 };
 
-export async function updateEquippedBadgeStyle(userId, badgeSlug) {
-    const uid = String(userId);
-    const current = await getUserBadges(uid);
-
-    // SECURITY FIX: Strictly validate the slug against allowed constants
-    if (badgeSlug !== null && badgeSlug !== undefined && badgeSlug !== "") {
-        if (typeof badgeSlug !== 'string' || !Object.values(BADGE_SLUGS).includes(badgeSlug)) {
-            throw new ApiError(400, "Invalid badge style requested.");
-        }
-        const holdsBadge = current.badges.some((b) => b.slug === badgeSlug);
-        if (!holdsBadge) {
-            throw new ApiError(400, "You do not currently hold this badge.");
-        }
-    }
-
-    const normalizedStyle = badgeSlug === undefined || badgeSlug === "" ? null : badgeSlug;
-
-    // 1. Update the preference in MongoDB
-    await User.updateOne({ _id: uid }, { $set: { activeBadgeStyle: normalizedStyle } });
-
-    // 2. PERFORMANCE FIX: Update ONLY this user in Redis (O(1) instead of O(N))
-    if (current.badges.length > 0) {
-        const resolvedStyle = resolveEquippedStyle(normalizedStyle, current.badges);
-        const payload = { badges: current.badges, equippedStyle: resolvedStyle };
-        await redis.hset(REDIS_KEYS.ACTIVE_BY_USER, uid, JSON.stringify(payload));
-    } else {
-        // If they somehow have no badges, ensure they aren't in the hash
-        await redis.hdel(REDIS_KEYS.ACTIVE_BY_USER, uid);
-    }
-
-    return getUserBadges(uid);
-}
 
 export const BattleService = {
     async start({ user, subjectCode, chapter, requestId }) {

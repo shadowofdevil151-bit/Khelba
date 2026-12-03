@@ -1,0 +1,28 @@
+{
+  "name": "সংস্কৃত",
+  "shortCode": "SAN",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-137",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/SAN-1st",
+      "hasMCQ": false,
+      "hasCQ": false,
+      "chapters": []
+    },
+    {
+      "paper": 2,
+      "code": "HSC-138",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/SAN-2nd",
+      "hasMCQ": false,
+      "hasCQ": false,
+      "chapters": []
+    }
+  ]
+}

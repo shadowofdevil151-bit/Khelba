@@ -1,4 +1,10 @@
 import mongoose from "mongoose";
+// UPDATED: Import the specific CQ connection
+import { cqConnection } from "../config/db.js";
+
+// Graceful fallback: If CQ DB is not configured, use the Main DB connection 
+// to prevent startup crashes.
+const connection = cqConnection || mongoose;
 
 const { Schema } = mongoose;
 
@@ -33,21 +39,10 @@ const questionSchema = new Schema(
     year: { type: Number, default: null, min: 1900, max: 2200 },
     exam_session: { type: String, default: null, trim: true, uppercase: true },
     paper: { type: String, default: null, trim: true },
-
-    // IMPORTANT: exam_id should be identical for every CQ belonging to the same
-    // actual question paper. Example:
-    // RAJSHAHI|2024|HSC-254|1ST|REGULAR
-    // The detector falls back to board/college + year + subject + paper + session
-    // when exam_id is absent, but an explicit exam_id is the most reliable option.
     exam_id: { type: String, default: null, trim: true },
     source_url: { type: String, default: null, trim: true },
-
     question_number: { type: String, required: true, trim: true },
     context: { type: String, default: null },
-
-    // Your source JSON examples contain an array: ["ক. ...", "খ. ...", ...].
-    // Store every sub-question separately and in order. Mongoose will also cast
-    // a legacy single string into a one-element array in normal document creation.
     questions: {
       type: [{ type: String, trim: true }],
       required: true,
@@ -56,32 +51,20 @@ const questionSchema = new Schema(
         message: "A CQ must contain at least one question/sub-question."
       }
     },
-
     has_image: { type: Boolean, default: false },
     image: { type: imageSchema, default: () => ({}) },
-
     subject_code: { type: String, required: true, trim: true, uppercase: true },
     subject_name: { type: String, default: null, trim: true },
     education_level: { type: String, enum: ["SSC", "HSC", "OTHER", null], default: null },
     chapter: { type: Number, required: true, min: 0 },
-
-    // Answers can be absent. When present, keys are usually ক/খ/গ/ঘ.
     answers: {
       type: Map,
       of: String,
       default: null
     },
-
-    // ------------------------------------------------------------------
-    // Practice-pattern classification produced by cq_unique_detector.py
-    // ------------------------------------------------------------------
-    // unique=true means this CQ is the chosen representative of its pattern.
+    // Practice-pattern classification
     unique: { type: Boolean, default: false },
-
-    // most_frequent=true is only set on a representative (unique=true) whose
-    // practice pattern ranks in the chapter's frequent-pattern group.
     most_frequent: { type: Boolean, default: false },
-
     practice_priority: {
       type: String,
       enum: [
@@ -93,7 +76,6 @@ const questionSchema = new Schema(
       default: "pending_review",
       index: true
     },
-
     practice_pattern_id: { type: String, default: null, trim: true },
     practice_pattern_label: { type: String, default: null, trim: true },
     practice_pattern_signature: { type: String, default: null, trim: true },
@@ -103,10 +85,6 @@ const questionSchema = new Schema(
       ref: "Cq",
       default: null
     },
-
-    // Frequency metrics are separate from unique. They describe the whole
-    // practice pattern and are copied to each member for easy filtering/display.
-    // frequency_count uses frequency_basis; both raw counts are also retained.
     frequency_count: { type: Number, default: null, min: 0 },
     frequency_record_count: { type: Number, default: null, min: 0 },
     frequency_exam_count: { type: Number, default: null, min: 0 },
@@ -124,7 +102,6 @@ const questionSchema = new Schema(
       default: null
     },
     frequency_topic: { type: String, default: null, trim: true },
-
     classification_status: {
       type: String,
       enum: ["pending", "complete", "incomplete"],
@@ -133,7 +110,6 @@ const questionSchema = new Schema(
     },
     classification_version: { type: String, default: null, trim: true },
     classified_at: { type: Date, default: null },
-
     // --- Verification tracking ---
     verification: {
       type: verificationSchema,
@@ -147,10 +123,6 @@ const questionSchema = new Schema(
   }
 );
 
-// ---------------------------------------------------------------------------
-// If no explicit exam_id is supplied, build a consistent fallback from
-// source + year + subject + paper + session. For multi-shift/multiple papers,
-// always populate paper/exam_session (or provide a manually assigned exam_id).
 questionSchema.pre("validate", function (next) {
   if (!this.exam_id && this.year && this.subject_code && (this.board || this.college)) {
     const source = this.board
@@ -166,13 +138,7 @@ questionSchema.pre("validate", function (next) {
 });
 
 // PERFORMANCE INDEXES
-// ---------------------------------------------------------------------------
-
-// Core chapter retrieval.
 questionSchema.index({ subject_code: 1, chapter: 1, _id: 1 });
-
-// Student practice modes: frequent representatives, all representatives,
-// and the remaining additional-practice questions.
 questionSchema.index(
   { subject_code: 1, chapter: 1, frequency_rank: 1 },
   {
@@ -191,8 +157,6 @@ questionSchema.index(
   { subject_code: 1, chapter: 1, practice_priority: 1, _id: 1 },
   { name: "chapter_practice_priority" }
 );
-
-// Frequency source and admin filtering.
 questionSchema.index(
   { exam_id: 1 },
   { name: "exam_paper_lookup", partialFilterExpression: { exam_id: { $type: "string" } } }
@@ -200,15 +164,10 @@ questionSchema.index(
 questionSchema.index({ board: 1, year: 1, subject_code: 1, paper: 1, exam_session: 1 });
 questionSchema.index({ college: 1, year: 1, subject_code: 1, paper: 1, exam_session: 1 });
 questionSchema.index({ subject_code: 1, year: 1, question_number: 1 });
-
-// Verification backlog.
 questionSchema.index(
   { "verification.status": 1, subject_code: 1, chapter: 1 },
   { name: "unverified_cq_backlog", partialFilterExpression: { "verification.status": "unverified" } }
 );
-
-// Search actual schema fields (the previous index referenced question,
-// sub_question and options, which are not present in this schema).
 questionSchema.index(
   { questions: "text", context: "text" },
   {
@@ -217,4 +176,5 @@ questionSchema.index(
   }
 );
 
-export const Cq = mongoose.model("Cq", questionSchema);
+// CRITICAL: Bind strictly to the CQ DB connection
+export const Cq = connection.model("Cq", questionSchema);

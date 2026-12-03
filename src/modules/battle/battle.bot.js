@@ -5,11 +5,8 @@ export const createBotAnswerPlan = (questionCount, getRandomInt = randomInt) => 
         throw new TypeError("Bot answer plan requires a positive question count.");
     }
 
-    const minCorrect = Math.ceil(questionCount * 0.60);
-    const maxCorrect = Math.floor(questionCount * 0.95);
-    if (minCorrect > maxCorrect) {
-        throw new RangeError("Question count cannot support the configured bot accuracy.");
-    }
+    const minCorrect = Math.ceil(questionCount * 0.50);
+    const maxCorrect = questionCount;
 
     const correctCount = getRandomInt(minCorrect, maxCorrect + 1);
     const questionIndexes = Array.from({ length: questionCount }, (_, index) => index);

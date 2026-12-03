@@ -139,23 +139,54 @@ export const NotificationService = {
             chatSenders.add(senderId);
             return true;
         });
-        return Promise.all(deduplicated.map(async (item) => {
-            if (item.type !== "friend_battle_request" || !item.payload?.requestId) return item;
-            const active = await redis.exists(`battle:friend-request:${item.payload.requestId}`);
-            if (active) return item;
-            await Notification.updateOne({ _id: item._id, type: item.type }, {
-                $set: {
-                    type: "friend_battle_abandoned",
-                    "payload.abandoned": true,
-                    "payload.terminalReason": "expired"
+        // src/modules/notification/notification.service.js (Replace the return Promise.all block in list method)
+        const battleRequestItems = deduplicated.filter(
+            (item) => item.type === "friend_battle_request" && item.payload?.requestId
+        );
+        const otherItems = deduplicated.filter(
+            (item) => !(item.type === "friend_battle_request" && item.payload?.requestId)
+        );
+
+        if (battleRequestItems.length > 0) {
+            // 1. Batch Redis checks using Pipeline (1 network trip)
+            const pipeline = redis.pipeline();
+            for (const item of battleRequestItems) {
+                pipeline.exists(`battle:friend-request:${item.payload.requestId}`);
+            }
+            const results = await pipeline.exec();
+
+            // 2. Prepare bulk DB updates for expired requests
+            const bulkUpdates = [];
+            for (let i = 0; i < battleRequestItems.length; i++) {
+                const item = battleRequestItems[i];
+                const isActive = results[i][1] === 1;
+
+                if (!isActive) {
+                    bulkUpdates.push({
+                        updateOne: {
+                            filter: { _id: item._id },
+                            update: {
+                                $set: {
+                                    type: "friend_battle_abandoned",
+                                    "payload.abandoned": true,
+                                    "payload.terminalReason": "expired"
+                                }
+                            }
+                        }
+                    });
+                    // Mutate the item in memory for the response
+                    item.type = "friend_battle_abandoned";
+                    item.payload = { ...item.payload, abandoned: true, terminalReason: "expired" };
                 }
-            });
-            return {
-                ...item,
-                type: "friend_battle_abandoned",
-                payload: { ...item.payload, abandoned: true, terminalReason: "expired" }
-            };
-        }));
+            }
+
+            // 3. Execute all DB updates in one batch
+            if (bulkUpdates.length > 0) {
+                await Notification.bulkWrite(bulkUpdates);
+            }
+        }
+
+        return otherItems.concat(battleRequestItems);
     },
     async markSeen(recipient, ids = null) {
         const filter = { recipient };

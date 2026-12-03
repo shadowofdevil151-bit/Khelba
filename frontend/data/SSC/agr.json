@@ -1,0 +1,48 @@
+{
+  "name": "কৃষিশিক্ষা",
+  "shortCode": "AGR",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "SSC-134",
+      "streams": [
+        "SCIENCE",
+        "ARTS",
+        "COMMERCE"
+      ],
+      "notesFolder": "/ssc-notes/agr",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "কৃষি প্রযুক্তি"
+        },
+        {
+          "number": 2,
+          "title": "কৃষি উপকরণ"
+        },
+        {
+          "number": 3,
+          "title": "কৃষি ও জলবায়ু"
+        },
+        {
+          "number": 4,
+          "title": "কৃষিজ উৎপাদন"
+        },
+        {
+          "number": 5,
+          "title": "বনায়ন"
+        },
+        {
+          "number": 6,
+          "title": "কৃষি সমবায়"
+        },
+        {
+          "number": 7,
+          "title": "পারিবারিক খামার"
+        }
+      ]
+    }
+  ]
+}

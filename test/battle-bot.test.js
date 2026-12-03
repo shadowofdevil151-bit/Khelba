@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createBotAnswerPlan } from "../src/modules/battle/battle.bot.js";
 
-test("bot answer plan assigns 60-95% accuracy across ten questions", () => {
+test("bot answer plan can assign the minimum 50% accuracy across ten questions", () => {
     let firstCall = true;
-    const indexes = createBotAnswerPlan(10, (min, max) => {
+    const indexes = createBotAnswerPlan(10, (min) => {
         if (firstCall) {
             firstCall = false;
             return min;
@@ -12,12 +12,12 @@ test("bot answer plan assigns 60-95% accuracy across ten questions", () => {
         return min;
     });
 
-    assert.equal(indexes.length, 6);
-    assert.equal(new Set(indexes).size, 6);
+    assert.equal(indexes.length, 5);
+    assert.equal(new Set(indexes).size, 5);
     assert.ok(indexes.every((index) => index >= 0 && index < 10));
 });
 
-test("bot answer plan can select the upper accuracy target", () => {
+test("bot answer plan can select 100% accuracy", () => {
     let firstCall = true;
     const indexes = createBotAnswerPlan(10, (min, max) => {
         if (firstCall) {
@@ -27,10 +27,14 @@ test("bot answer plan can select the upper accuracy target", () => {
         return min;
     });
 
-    assert.equal(indexes.length, 9);
+    assert.equal(indexes.length, 10);
+    assert.equal(new Set(indexes).size, 10);
 });
 
-test("bot answer plan rejects unsupported question counts", () => {
+test("bot answer plan supports a single question", () => {
+    assert.deepEqual(createBotAnswerPlan(1, (min) => min), [0]);
+});
+
+test("bot answer plan rejects invalid question counts", () => {
     assert.throws(() => createBotAnswerPlan(0), TypeError);
-    assert.throws(() => createBotAnswerPlan(1), RangeError);
 });

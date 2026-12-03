@@ -1,14 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { ArrowLeft, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import LoadingState from "@/components/LoadingState";
 import { api } from "@/lib/api";
-import { subjectByCode } from "@/lib/subjects";
+import { useAuth } from "@/hooks/useAuth";
+import { academyChapterTitle, academyPapersForLevelSubject, academySubjectCodeForPaper } from "@/lib/mcqData";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
 import { McqOptionBody, McqPrompt } from "@/features/academy/components/McqQuestionContent";
+import ScrollToTopButton from "@/features/academy/components/ScrollToTopButton";
 
 const keys = ["ক", "খ", "গ", "ঘ"];
 const compactOptionLength = 12;
@@ -20,10 +22,19 @@ function isCompactOptionSet(options) {
 
 export default function WrongReview() {
     const { subject, chapter } = useParams();
-    const info = subjectByCode(subject);
-    const subjectCode = info?.code || subject;
-    const chapterPosition = info?.chapterNumbers?.indexOf(Number(chapter));
-    const chapterTitle = chapterPosition >= 0 ? info.chapters[chapterPosition] : "অধ্যায়ের অনুশীলন";
+    const { user } = useAuth();
+    const level = user?.profile?.education_level || "HSC";
+    const profileStream = user?.profile?.education_stream || "SCIENCE";
+    
+    const [subjectCode, setSubjectCode] = useState(subject);
+    
+    // ✅ CLEAN: Get papers filtered by stream
+    const papers = useMemo(() => academyPapersForLevelSubject(subject, level, profileStream), [subject, level, profileStream]);
+    
+    // ✅ CLEAN: Get subject info from the filtered papers
+    const info = useMemo(() => papers.find((paper) => paper.code === subjectCode) || papers[0], [papers, subjectCode]);
+    
+    const chapterTitle = academyChapterTitle(subjectCode, chapter, level) || "অধ্যায়ের অনুশীলন";
     const [items, setItems] = useState([]);
     const [feedback, setFeedback] = useState({});
     const [showAnswers, setShowAnswers] = useState({});
@@ -31,12 +42,12 @@ export default function WrongReview() {
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(true);
 
-    const load = async (signal) => {
+    const load = async (signal, requestedSubjectCode = subjectCode) => {
         setLoading(true);
         setError("");
         try {
             const params = new URLSearchParams({
-                subject_code: subjectCode,
+                subject_code: requestedSubjectCode,
                 chapter: String(chapter),
                 randomize: "true"
             });
@@ -59,9 +70,13 @@ export default function WrongReview() {
 
     useEffect(() => {
         const controller = new AbortController();
-        load(controller.signal);
+        const query = new URLSearchParams(window.location.search);
+        // ✅ CLEAN: Pass profileStream to filter by user's stream
+        const requestedSubjectCode = academySubjectCodeForPaper(subject, query.get("paper"), level, profileStream);
+        setSubjectCode(requestedSubjectCode);
+        load(controller.signal, requestedSubjectCode);
         return () => controller.abort();
-    }, [subject, chapter]);
+    }, [subject, chapter, level, profileStream]);
 
     const answerQuestion = async (item, answer) => {
         if (pending[item._id] || feedback[item._id]?.correct) return;
@@ -88,15 +103,15 @@ export default function WrongReview() {
     return <div className="mx-auto max-w-5xl">
         <header className="mb-6 flex flex-col gap-5 border-b border-white/10 pb-5 lg:flex-row lg:items-end lg:justify-between">
             <div className="min-w-0">
-                <p className="text-xs font-medium text-zinc-500">{info?.shortName || subject} · ভুল উত্তর</p>
+                <p className="text-xs font-medium text-zinc-500">{info?.name || info?.shortName || subject} · ভুল উত্তর</p>
                 <div className="mt-2 flex flex-wrap items-center gap-3">
                     <span className="bangla-digits rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-sm font-semibold text-sky-400">অধ্যায় {formatBanglaNumber(chapter)}</span>
                     <h1 className="text-2xl font-bold tracking-tight text-white md:text-3xl">{chapterTitle}</h1>
                 </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+            <div className="flex flex-wrap justify-between px-1 items-center gap-2 lg:justify-end">
+                <Link href={`/academy/${subject}?type=mcq&paper=${new URLSearchParams(typeof window === "undefined" ? "" : window.location.search).get("paper") || "1"}`} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-xs text-zinc-300 transition-colors hover:bg-white/10 sm:min-h-0"><ArrowLeft size={14}/> ফিরে যান</Link>
                 {!loading && <p className="bangla-digits mr-1 text-xs text-zinc-400">ভুল প্রশ্ন {formatBanglaNumber(items.length)}টি</p>}
-                <Link href={`/academy/${subject}`} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-xs text-zinc-300 transition-colors hover:bg-white/10 sm:min-h-0"><ArrowLeft size={14}/> ফিরে যান</Link>
             </div>
         </header>
         {error && <div role="alert" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-400/30 bg-red-400/10 p-4 text-red-200"><span>{error}</span><button type="button" onClick={() => load()} className="rounded-lg border border-red-200/20 bg-red-200/10 px-3 py-1.5 text-xs font-medium text-red-100 transition hover:bg-red-200/15">আবার চেষ্টা করুন</button></div>}
@@ -148,5 +163,6 @@ export default function WrongReview() {
                 <p className="mt-1.5 text-sm text-zinc-400">সব প্রশ্নের সঠিক উত্তর দিয়েছ!</p>
             </section>
         </div>}
+        <ScrollToTopButton/>
     </div>;
 }

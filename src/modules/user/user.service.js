@@ -43,7 +43,7 @@ const replaceFriendRelation = async (ownerId, otherId, requestedBy, status, upda
                                 }
                             }
                         },
-                            [{ user: otherObjectId, status, requestedBy: requesterObjectId, updatedAt }]
+                        [{ user: otherObjectId, status, requestedBy: requesterObjectId, updatedAt }]
                     ]
                 }
             }
@@ -107,21 +107,18 @@ const validProfile = ({ institution, bio, gender, education_level, education_yea
 };
 
 export const UserService = {
-    async profile(userId) { 
+    async profile(userId) {
         const user = await ensureUser(userId);
         const badgeMap = await getUsersBadgeMap([userId]);
-        return attachBadgesToUser(user, badgeMap); 
+        return attachBadgesToUser(user, badgeMap);
     },
 
-    async publicProfile(userId, viewerId = null) {
+        async publicProfile(userId, viewerId = null) {
         if (!mongoose.isValidObjectId(userId)) throw new ApiError(400, "User id is invalid.");
-        
         const user = await User.findOne({ _id: userId, status: "ACTIVE" })
             .select("_id username avatar profile createdAt friends")
             .lean();
-            
         if (!user) throw new ApiError(404, "User not found.");
-        
         const { friends: targetFriends = [], ...publicUser } = user;
         const report = await BattleReport.findOne({ user_id: userId })
             .select("battle_points battle_count performance streak")
@@ -133,11 +130,15 @@ export const UserService = {
 
         if (viewerId && String(viewerId) !== String(userId)) {
             if (!mongoose.isValidObjectId(viewerId)) throw new ApiError(400, "User id is invalid.");
-            const viewer = await User.findById(viewerId).select("friends").lean();
             
-            const viewerEntry = relationFrom(viewer?.friends, userId);
+            // FIX: Use $elemMatch to fetch ONLY the specific friendship entry, saving massive RAM
+            const viewerDoc = await User.findOne(
+                { _id: viewerId, "friends.user": userId },
+                { "friends.$": 1 }
+            ).lean();
+            const viewerEntry = viewerDoc?.friends?.[0] || null;
+
             const targetEntry = relationFrom(targetFriends, viewerId);
-            
             ({ friendStatus, friendshipStatus, requestSentAt } = resolveFriendStatus(
                 viewerEntry,
                 targetEntry,
@@ -162,23 +163,35 @@ export const UserService = {
                 }
             } : {})
         };
-
         const badgeMap = await getUsersBadgeMap([userId]);
         return attachBadgesToUser(finalUser, badgeMap);
     },
 
-    async friends(userId) {
+        async friends(userId) {
         const user = await ensureUser(userId);
         const ids = uniqueFriendIds(user.friends);
-        const profiles = await User.find({ _id: { $in: ids } }).select("_id username avatar profile friends").lean();
+        
+        // FIX 1: Fetch profiles WITHOUT the heavy 'friends' array
+        const profiles = await User.find({ _id: { $in: ids } })
+            .select("_id username avatar profile")
+            .lean();
         const byId = new Map(profiles.map((item) => [String(item._id), item]));
+
+        // FIX 2: Fetch ONLY the reverse friendship entries in a single lightweight query
+        const reverseRelations = await User.find(
+            { _id: { $in: ids }, "friends.user": userId },
+            { _id: 1, "friends.$": 1 }
+        ).lean();
+        const reverseMap = new Map(reverseRelations.map(r => [String(r._id), r.friends?.[0] || null]));
 
         const friendsList = ids.map((otherId) => {
             const item = relation(user, otherId);
             const profile = byId.get(otherId) || null;
-            const otherEntry = relationFrom(profile?.friends, userId);
+            
+            // FIX 3: Use the lightweight reverse map instead of loading the whole array
+            const otherEntry = reverseMap.get(otherId) || null;
+            
             const status = resolveFriendStatus(item, otherEntry, userId, otherId);
-
             return {
                 ...item.toObject(),
                 status: status.relationStatus === "accepted"
@@ -199,7 +212,6 @@ export const UserService = {
                     : null
             };
         });
-
         return attachBadgesToUsers(friendsList);
     },
 
@@ -248,10 +260,10 @@ export const UserService = {
         if (input.username !== undefined) {
             const username = String(input.username).trim();
             if (username.length < 3 || username.length > 50) throw new ApiError(400, "Username must contain between 3 and 50 characters.");
-            
+
             const normalizedUsername = username.toLowerCase();
             const currentUsername = String(user.username || "").toLowerCase();
-            
+
             if (normalizedUsername !== currentUsername) {
                 if (user.usernameChangedAt) {
                     const nextChangeAt = new Date(user.usernameChangedAt);
@@ -262,7 +274,7 @@ export const UserService = {
                 }
                 const usernameTaken = await User.exists({ username: normalizedUsername, _id: { $ne: userId } });
                 if (usernameTaken) throw new ApiError(409, "এই ইউজারনেমটি ইতোমধ্যে ব্যবহার করা হয়েছে।");
-                
+
                 user.set("username", normalizedUsername);
                 user.set("usernameChangedAt", new Date());
             }
@@ -274,7 +286,7 @@ export const UserService = {
 
         const previousAvatar = avatar ? user.avatar?.publicId : null;
         if (avatar) user.set("avatar", avatar);
-        
+
         for (const [key, value] of Object.entries(updates)) {
             if (key !== "avatar") user.set(`profile.${key}`, value);
         }

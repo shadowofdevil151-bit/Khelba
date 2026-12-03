@@ -1,0 +1,53 @@
+{
+  "name": "ভূগোল",
+  "shortCode": "GEO",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-125",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/GEO-1st",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "প্রাকৃতিক ভূগোল"
+        },
+        {
+          "number": 2,
+          "title": "পৃথিবীর গঠন"
+        },
+        {
+          "number": 3,
+          "title": "ভূমিরূপ পরিবর্তন"
+        },
+        {
+          "number": 4,
+          "title": "বায়ুমণ্ডল ও বায়ু দূষণ"
+        },
+        {
+          "number": 5,
+          "title": "জলবায়ুর উপাদান ও নিয়ামক"
+        },
+        {
+          "number": 6,
+          "title": "জলবায়ু অঞ্চল ও জলবায়ু পরিবর্তন"
+        }
+      ]
+    },
+    {
+      "paper": 2,
+      "code": "HSC-126",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/GEO-2nd",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": []
+    }
+  ]
+}

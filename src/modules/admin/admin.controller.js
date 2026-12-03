@@ -69,6 +69,36 @@ export const AdminController = {
         return res.status(200).json(new ApiResponse(200, health, "System health retrieved."));
     }),
 
+    getDatabaseHealth: asyncHandler(async (req, res) => {
+        const databases = await AdminHealthService.getDatabaseHealth();
+        return res.status(200).json(new ApiResponse(200, { databases }, "Database health retrieved."));
+    }),
+
+    retryDatabaseConnection: asyncHandler(async (req, res) => {
+        const { database } = req.params;
+        const result = await AdminHealthService.retryDatabaseConnection(database);
+        const statusCode = result.status === "connected"
+            ? 200
+            : result.status === "connecting"
+                ? 202
+                : 503;
+
+        await AuditLog.create({
+            adminId: req.user._id,
+            action: "DATABASE_CONNECTION_RETRY",
+            metadata: { database, status: result.status },
+            ipAddress: req.ip || req.socket?.remoteAddress,
+            userAgent: req.headers["user-agent"]
+        });
+
+        const message = result.status === "connected"
+            ? `${database.toUpperCase()} database connection is healthy.`
+            : result.status === "connecting"
+                ? `${database.toUpperCase()} database retry started.`
+                : `${database.toUpperCase()} database is still unavailable. Automatic retries will continue.`;
+        return res.status(statusCode).json(new ApiResponse(statusCode, result, message));
+    }),
+
     getActiveBattles: asyncHandler(async (req, res) => {
         const battles = await AdminBattleService.getActiveBattles();
         return res.status(200).json(new ApiResponse(200, battles, "Active battles retrieved."));

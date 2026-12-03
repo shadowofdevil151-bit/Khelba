@@ -1,0 +1,43 @@
+{
+  "name": "পরিসংখ্যান",
+  "shortCode": "STAT",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-129",
+      "streams": ["SCIENCE", "ARTS", "COMMERCE"],
+      "notesFolder": "/hsc-notes/stat-1st",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        { "number": 1, "title": "পরিসংখ্যান, চলক ও বিভিন্ন প্রতীকের ধারণা" },
+        { "number": 2, "title": "তথ্য সংগ্রহ, সংক্ষিপ্তকরণ ও উপস্থাপন" },
+        { "number": 3, "title": "কেন্দ্রীয় প্রবণতার পরিমাপ" },
+        { "number": 4, "title": "বিস্তার পরিমাপ" },
+        { "number": 5, "title": "পরিঘাত, বঙ্কিমতা ও সূচলতা" },
+        { "number": 6, "title": "সংশ্লেষণ ও নির্ভরণ" },
+        { "number": 7, "title": "কালীন সারি" },
+        { "number": 8, "title": "বাংলাদেশের প্রকাশিত পরিসংখ্যান" }
+      ]
+    },
+    {
+      "paper": 2,
+      "code": "HSC-130",
+      "streams": ["SCIENCE", "ARTS", "COMMERCE"],
+      "notesFolder": "/hsc-notes/stat-2nd",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        { "number": 1, "title": "সম্ভাবনা" },
+        { "number": 2, "title": "দৈব চলক ও সম্ভাবনা বিন্যাস" },
+        { "number": 3, "title": "গাণিতিক প্রত্যাশা" },
+        { "number": 4, "title": "দ্বিপদী বিন্যাস" },
+        { "number": 5, "title": "পৈসু বিন্যাস" },
+        { "number": 6, "title": "পরিমিত বিন্যাস" },
+        { "number": 7, "title": "সূচক সংখ্যা" },
+        { "number": 8, "title": "নমুনায়ন" },
+        { "number": 9, "title": "জীব পরিসংখ্যান" }
+      ]
+    }
+  ]
+}

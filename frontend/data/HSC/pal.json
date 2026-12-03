@@ -1,0 +1,28 @@
+{
+  "name": "পালি",
+  "shortCode": "PAL",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-139",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/PAL-1st",
+      "hasMCQ": false,
+      "hasCQ": false,
+      "chapters": []
+    },
+    {
+      "paper": 2,
+      "code": "HSC-140",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/PAL-2nd",
+      "hasMCQ": false,
+      "hasCQ": false,
+      "chapters": []
+    }
+  ]
+}

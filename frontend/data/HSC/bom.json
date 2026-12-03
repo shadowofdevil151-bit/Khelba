@@ -1,0 +1,118 @@
+{
+  "name": "ব্যবসায় সংগঠন ও ব্যবস্থাপনা",
+  "shortCode": "BOM",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-277",
+      "streams": [
+        "COMMERCE"
+      ],
+      "notesFolder": "/hsc-notes/BOM-1st",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "ব্যবসায়ের মৌলিক ধারণা"
+        },
+        {
+          "number": 2,
+          "title": "ব্যবসায় পরিবেশ"
+        },
+        {
+          "number": 3,
+          "title": "একমালিকানা ব্যবসায়"
+        },
+        {
+          "number": 4,
+          "title": "অংশীদারি ব্যবসায়"
+        },
+        {
+          "number": 5,
+          "title": "যৌথ মূলধনী ব্যবসায়"
+        },
+        {
+          "number": 6,
+          "title": "সমবায় সমিতি"
+        },
+        {
+          "number": 7,
+          "title": "রাষ্ট্রীয় ব্যবসায়"
+        },
+        {
+          "number": 8,
+          "title": "ব্যবসায়ের আইনগত দিক"
+        },
+        {
+          "number": 9,
+          "title": "ব্যবসায় সহায়ক সেবা"
+        },
+        {
+          "number": 10,
+          "title": "ব্যবসায়ের উদ্যোগ"
+        },
+        {
+          "number": 11,
+          "title": "ব্যবসায়ে তথ্য ও যোগাযোগ প্রযুক্তির ব্যবহার"
+        },
+        {
+          "number": 12,
+          "title": "ব্যবসায় নৈতিকতা ও সামাজিক দায়বদ্ধতা"
+        }
+      ]
+    },
+    {
+      "paper": 2,
+      "code": "HSC-278",
+      "streams": [
+        "COMMERCE"
+      ],
+      "notesFolder": "/hsc-notes/BOM-2nd",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "ব্যবস্থাপনার ধারণা"
+        },
+        {
+          "number": 2,
+          "title": "ব্যবস্থাপনার নীতি"
+        },
+        {
+          "number": 3,
+          "title": "পরিকল্পনা প্রণয়ন ও সিদ্ধান্ত গ্রহণ"
+        },
+        {
+          "number": 4,
+          "title": "সংগঠিতকরণ"
+        },
+        {
+          "number": 5,
+          "title": "কর্মীসংস্থান"
+        },
+        {
+          "number": 6,
+          "title": "নেতৃত্ব"
+        },
+        {
+          "number": 7,
+          "title": "প্রেষণা"
+        },
+        {
+          "number": 8,
+          "title": "যোগাযোগ"
+        },
+        {
+          "number": 9,
+          "title": "সমন্বয়সাধন"
+        },
+        {
+          "number": 10,
+          "title": "নিয়ন্ত্রণ"
+        }
+      ]
+    }
+  ]
+}

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-    Bell, BookOpen, LayoutDashboard, NotebookPen, Swords, UserRound, Users
+    Bell, BookOpen, Database, LayoutDashboard, NotebookPen, Swords, UserRound, Users
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useNotifications } from "@/hooks/useNotifications";
@@ -31,6 +31,9 @@ export default function MobileNav() {
     const { user } = useAuth();
     const { unseenCount } = useNotifications();
     const hideNav = useHideOnFocusRoute();
+    const visibleTabs = user?.role === "ADMIN"
+        ? [...tabs, ["/admin/system", "সিস্টেম", Database]]
+        : tabs;
 
     const isActive = (href) =>
         path === href || (href !== "/dashboard" && path.startsWith(`${href}/`));
@@ -68,8 +71,8 @@ export default function MobileNav() {
             aria-label="মোবাইল নেভিগেশন"
             className="mobile-bottom-nav fixed inset-x-0 bottom-0 z-40 border-t border-slate-500/20 bg-[#242424]/95 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] backdrop-blur-2xl md:hidden"
         >
-            <ul className="grid grid-cols-5">
-                {tabs.map(([href, label, Icon]) => {
+            <ul className={`grid ${visibleTabs.length > 5 ? "grid-cols-6" : "grid-cols-5"}`}>
+                {visibleTabs.map(([href, label, Icon]) => {
                     const active = isActive(href);
                     const isBattleTab = href === "/battle";
                     const notifications = href === "/social" && unseenCount > 0;

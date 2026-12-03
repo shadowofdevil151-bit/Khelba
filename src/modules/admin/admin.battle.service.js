@@ -3,35 +3,43 @@ import { BATTLE_KEYS } from "../battle/battle.redis.js";
 import { AppLogger } from "../../utils/logger.js";
 
 export const AdminBattleService = {
+    // NEW CODE:
     async getActiveBattles() {
         const battles = [];
         let cursor = "0";
+        const allKeys = [];
 
-        // Safely scan Redis for active battle payloads without blocking
+        // 1. Collect all keys first using SCAN (Fast, non-blocking)
         do {
             const reply = await redis.scan(cursor, "MATCH", "battle:*:payload", "COUNT", 100);
             cursor = reply[0];
-            const keys = reply[1];
-
-            for (const key of keys) {
-                try {
-                    const raw = await redis.get(key);
-                    if (!raw) continue;
-                    const state = JSON.parse(raw);
-                    battles.push({
-                        battleId: state.battleId,
-                        phase: state.phase,
-                        players: state.players,
-                        isBot: state.isBot,
-                        isFriendBattle: state.isFriendBattle,
-                        currentIndex: state.current_index,
-                        totalQuestions: state.total_questions
-                    });
-                } catch (e) {
-                    AppLogger.warn("Failed to parse active battle state in admin scan", { key });
-                }
-            }
+            allKeys.push(...reply[1]);
         } while (cursor !== "0");
+
+        if (allKeys.length === 0) return battles;
+
+        // 2. FIX: Fetch all values in a single MGET command (1 network trip instead of N)
+        const rawBatch = await redis.mget(allKeys);
+
+        // 3. Parse the results in memory
+        for (let i = 0; i < allKeys.length; i++) {
+            const raw = rawBatch[i];
+            if (!raw) continue;
+            try {
+                const state = JSON.parse(raw);
+                battles.push({
+                    battleId: state.battleId,
+                    phase: state.phase,
+                    players: state.players,
+                    isBot: state.isBot,
+                    isFriendBattle: state.isFriendBattle,
+                    currentIndex: state.current_index,
+                    totalQuestions: state.total_questions
+                });
+            } catch (e) {
+                AppLogger.warn("Failed to parse active battle state in admin scan", { key: allKeys[i] });
+            }
+        }
 
         return battles;
     },

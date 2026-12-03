@@ -66,6 +66,8 @@ services:
     container_name: background-worker
     restart: always
     stop_grace_period: 30s
+    env_file:
+      - .env
     command: ["node", "/app/docker/development-entrypoint.cjs", "node", "--watch", "--import", "./src/telemetry-preload.js", "src/workers/start.js"]
     environment:
       PROCESS_TYPE: job_worker

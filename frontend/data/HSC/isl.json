@@ -1,0 +1,86 @@
+{
+  "name": "ইসলাম শিক্ষা",
+  "shortCode": "ISL",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-249",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/ISL-1st",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "ইসলামি শিক্ষা ও সংস্কৃতি"
+        },
+        {
+          "number": 2,
+          "title": "ইসলাম ও ব্যক্তিজীবন"
+        },
+        {
+          "number": 3,
+          "title": "ইসলাম ও পারিবারিক জীবন"
+        },
+        {
+          "number": 4,
+          "title": "ইসলাম ও সমাজজীবন"
+        },
+        {
+          "number": 5,
+          "title": "ইসলামের অর্থব্যবস্থা"
+        },
+        {
+          "number": 6,
+          "title": "ইসলামি রাষ্ট্রব্যবস্থা"
+        },
+        {
+          "number": 7,
+          "title": "ইসলামের আন্তর্জাতিক ব্যবস্থা"
+        }
+      ]
+    },
+    {
+      "paper": 2,
+      "code": "HSC-250",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/ISL-2nd",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "আল-কুরআন"
+        },
+        {
+          "number": 2,
+          "title": "আল-হাদিস"
+        },
+        {
+          "number": 3,
+          "title": "আল-ইজমা"
+        },
+        {
+          "number": 4,
+          "title": "আল-কিয়াস"
+        },
+        {
+          "number": 5,
+          "title": "ফিকহশাস্ত্র"
+        },
+        {
+          "number": 6,
+          "title": "মৌলিক ইবাদত"
+        },
+        {
+          "number": 7,
+          "title": "তাসাউফ ও আত্মশুদ্ধি"
+        }
+      ]
+    }
+  ]
+}

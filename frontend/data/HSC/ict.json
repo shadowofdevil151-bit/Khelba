@@ -1,0 +1,44 @@
+{
+  "name": "তথ্য ও যোগাযোগ প্রযুক্তি",
+  "shortCode": "ICT",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-275",
+      "streams": [
+        "SCIENCE",
+        "ARTS",
+        "COMMERCE"
+      ],
+      "notesFolder": "/hsc-notes/ICT",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "তথ্য ও যোগাযোগ প্রযুক্তি: বিশ্ব ও বাংলাদেশ প্রেক্ষিত"
+        },
+        {
+          "number": 2,
+          "title": "কমিউনিকেশন সিস্টেমস ও নেটওয়ার্কিং"
+        },
+        {
+          "number": 3,
+          "title": "সংখ্যা পদ্ধতি ও ডিজিটাল ডিভাইস"
+        },
+        {
+          "number": 4,
+          "title": "ওয়েব ডিজাইন পরিচিতি এবং HTML"
+        },
+        {
+          "number": 5,
+          "title": "প্রোগ্রামিং ভাষা"
+        },
+        {
+          "number": 6,
+          "title": "ডেটাবেজ ম্যানেজমেন্ট সিস্টেম"
+        }
+      ]
+    }
+  ]
+}

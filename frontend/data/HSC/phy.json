@@ -1,0 +1,114 @@
+{
+  "name": "পদার্থবিজ্ঞান",
+  "shortCode": "PHY",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-174",
+      "streams": [
+        "SCIENCE"
+      ],
+      "notesFolder": "/hsc-notes/PHY-1st",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "ভৌত জগৎ ও পরিমাপ"
+        },
+        {
+          "number": 2,
+          "title": "ভেক্টর"
+        },
+        {
+          "number": 3,
+          "title": "গতিবিদ্যা"
+        },
+        {
+          "number": 4,
+          "title": "নিউটনিয়ান বলবিদ্যা"
+        },
+        {
+          "number": 5,
+          "title": "কাজ, শক্তি ও ক্ষমতা"
+        },
+        {
+          "number": 6,
+          "title": "মহাকর্ষ ও অভিকর্ষ"
+        },
+        {
+          "number": 7,
+          "title": "পদার্থের গাঠনিক ধর্ম"
+        },
+        {
+          "number": 8,
+          "title": "পর্যাবৃত্ত গতি"
+        },
+        {
+          "number": 9,
+          "title": "তরঙ্গ"
+        },
+        {
+          "number": 10,
+          "title": "আদর্শ গ্যাস ও গ্যাসের গতিতত্ত্ব"
+        }
+      ]
+    },
+    {
+      "paper": 2,
+      "code": "HSC-175",
+      "streams": [
+        "SCIENCE"
+      ],
+      "notesFolder": "/hsc-notes/PHY-2nd",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "তাপগতিবিদ্যা"
+        },
+        {
+          "number": 2,
+          "title": "স্থির তড়িৎ"
+        },
+        {
+          "number": 3,
+          "title": "চল তড়িৎ"
+        },
+        {
+          "number": 4,
+          "title": "তড়িৎ প্রবাহের চৌম্বক ক্রিয়া ও চুম্বকত্ব"
+        },
+        {
+          "number": 5,
+          "title": "তড়িৎচৌম্বকীয় আবেশ ও পরিবর্তী প্রবাহ"
+        },
+        {
+          "number": 6,
+          "title": "জ্যামিতিক আলোকবিজ্ঞান"
+        },
+        {
+          "number": 7,
+          "title": "ভৌত আলোকবিজ্ঞান"
+        },
+        {
+          "number": 8,
+          "title": "আধুনিক পদার্থবিজ্ঞানের সূচনা"
+        },
+        {
+          "number": 9,
+          "title": "পরমাণুর মডেল এবং নিউক্লিয়ার পদার্থবিজ্ঞান"
+        },
+        {
+          "number": 10,
+          "title": "সেমিকন্ডাক্টর ও ইলেকট্রনিক্স"
+        },
+        {
+          "number": 11,
+          "title": "জ্যোতির্বিজ্ঞান"
+        }
+      ]
+    }
+  ]
+}

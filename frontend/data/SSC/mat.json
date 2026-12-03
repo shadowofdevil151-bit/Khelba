@@ -1,0 +1,92 @@
+{
+  "name": "গণিত",
+  "shortCode": "MAT",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "SSC-109",
+      "streams": [
+        "SCIENCE",
+        "ARTS",
+        "COMMERCE"
+      ],
+      "notesFolder": "/ssc-notes/mat",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "বাস্তব সংখ্যা"
+        },
+        {
+          "number": 2,
+          "title": "সেট ও ফাংশন"
+        },
+        {
+          "number": 3,
+          "title": "বীজগাণিতিক রাশি"
+        },
+        {
+          "number": 4,
+          "title": "সূচক ও লগারিদম"
+        },
+        {
+          "number": 5,
+          "title": "এক চলকবিশিষ্ট সমীকরণ"
+        },
+        {
+          "number": 6,
+          "title": "রেখা, কোণ ও ত্রিভুজ"
+        },
+        {
+          "number": 7,
+          "title": "ব্যবহারিক জ্যামিতি"
+        },
+        {
+          "number": 8,
+          "title": "বৃত্ত"
+        },
+        {
+          "number": 9,
+          "title": "ত্রিকোণমিতিক অনুপাত"
+        },
+        {
+          "number": 10,
+          "title": "দূরত্ব ও উচ্চতা"
+        },
+        {
+          "number": 11,
+          "title": "বীজগাণিতিক অনুপাত ও সমানুপাত"
+        },
+        {
+          "number": 12,
+          "title": "দুই চলকবিশিষ্ট সরল সহসমীকরণ"
+        },
+        {
+          "number": 13,
+          "title": "সসীম ধারা"
+        },
+        {
+          "number": 14,
+          "title": "অনুপাত, সদৃশতা ও প্রতিসমতা"
+        },
+        {
+          "number": 15,
+          "title": "ক্ষেত্রফল সম্পর্কিত উপপাদ্য ও সম্পাদ্য"
+        },
+        {
+          "number": 16,
+          "title": "পরিমিতি"
+        },
+        {
+          "number": 17,
+          "title": "পরিসংখ্যান"
+        },
+        {
+          "number": 19,
+          "title": "স্মরণীয় কয়েকজন গণিতবিদ"
+        }
+      ]
+    }
+  ]
+}

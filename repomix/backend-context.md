@@ -68,16 +68,15 @@ src/
     upload.middleware.js
     validate.middleware.js
   models/
+    academicSubjectReport.model.js
     auditLog.model.js
     battleHistory.model.js
     battleReport.model.js
-    chapterReport.model.js
     chat.model.js
     cq.model.js
     mcq.model.js
     notification.model.js
     session.model.js
-    subjectReport.model.js
     user.model.js
   modules/
     academic/
@@ -101,7 +100,9 @@ src/
       auth.mobile.controller.js
       auth.routes.js
       auth.service.js
+      auth.validator.js
       authenticateAccessToken.js
+      passwordReset.utils.js
     battle/
       battle.answers.js
       battle.bot-chat.dialogues.js
@@ -176,8 +177,6 @@ src/
     streak.js
     transaction.js
     waitForRedisReady.js
-  validators/
-    auth.validator.js
   workers/
     handlers/
       battle/
@@ -203,2333 +202,164 @@ shutdownState.js
 
 # Files
 
-## File: scripts/migrate-chat-indexes.js
-```javascript
-import mongoose from "mongoose";
-import { dbConfig } from "../src/config/env.js";
-import { Chat } from "../src/models/chat.model.js";
-const isSingleFieldIndex = (index, field) => {
-    const entries = Object.entries(index.key || {});
-    return entries.length === 1 && entries[0][0] === field && entries[0][1] === 1;
-};
-const run = async () => {
-    Chat.schema.set("autoIndex", false);
-    await mongoose.connect(dbConfig.mongo.uri);
-    const collection = Chat.collection;
-    const duplicateChatKeys = await collection.aggregate([
-        { $match: { chatKey: { $type: "string" } } },
-        { $group: { _id: "$chatKey", count: { $sum: 1 } } },
-        { $match: { count: { $gt: 1 } } },
-        { $limit: 5 }
-    ]).toArray();
-    if (duplicateChatKeys.length) {
-        throw new Error(
-            `Cannot create unique chatKey index; duplicate keys exist: ${duplicateChatKeys.map(({ _id }) => _id).join(", ")}`
-        );
-    }
-    let indexes = await collection.indexes();
-    const chatKeyIndex = indexes.find((index) => isSingleFieldIndex(index, "chatKey"));
-    if (chatKeyIndex && (chatKeyIndex.unique !== true || chatKeyIndex.sparse !== true)) {
-        await collection.dropIndex(chatKeyIndex.name);
-    }
-    if (!chatKeyIndex || chatKeyIndex.unique !== true || chatKeyIndex.sparse !== true) {
-        await collection.createIndex({ chatKey: 1 }, { unique: true, sparse: true, name: "chatKey_1" });
-    }
-    indexes = await collection.indexes();
-    for (const index of indexes.filter((candidate) =>
-        isSingleFieldIndex(candidate, "participants") && candidate.unique === true
-    )) {
-        await collection.dropIndex(index.name);
-    }
-    indexes = await collection.indexes();
-    if (!indexes.some((index) => isSingleFieldIndex(index, "participants") && index.unique !== true)) {
-        await collection.createIndex({ participants: 1 }, { name: "participants_1" });
-    }
-    console.info("Chat indexes migrated. Chat documents were not modified.");
-    // console.log(dbConfig.mongo.chats.getIndexes())
-};
-run()
-    .catch((error) => {
-        console.error("Chat index migration failed:", error.message);
-        process.exitCode = 1;
-    })
-    .finally(async () => {
-        await mongoose.disconnect();
-    });
-```
-
-## File: src/middlewares/admin.middleware.js
-```javascript
-import { ApiError } from "../utils/ApiError.js";
-import { asyncHandler } from "./asyncHandler.middleware.js";
-import { GET_USER_ROLES } from "../constants/user.constants.js";
-export const verifyAdmin = asyncHandler(async (req, res, next) => {
-  if (!req.user || req.user.role !== GET_USER_ROLES.ADMIN) {
-    throw new ApiError(403, "Access denied. Admin privileges required.").asWarn();
-  }
-  next();
-});
-```
-
-## File: src/models/auditLog.model.js
+## File: src/models/academicSubjectReport.model.js
 ```javascript
 import mongoose from "mongoose";
 import { serverConfig } from "../config/env.js";
-const auditLogSchema = new mongoose.Schema(
-  {
-    adminId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
-    action: { 
-      type: String, 
-      required: true, 
-      enum: [
-        "USER_BANNED", "USER_ACTIVATED", "USER_RESTRICTED", 
-        "ROLE_PROMOTED", "ROLE_DEMOTED", 
-        "BADGE_MANUAL_SET", "BADGE_EVALUATION_TRIGGERED",
-        "BADGE_CACHE_REVOKED"
-      ],
-      index: true 
+// ==========================================
+// 1. MCQ CHAPTER (catalog totals + user progress)
+// ==========================================
+const mcqChapterSchema = new mongoose.Schema(
+    {
+        chapter: { type: Number, required: true },
+        // STATIC CATALOG (written once at initialization)
+        total_questions: { type: Number, default: 0, min: 0 },
+        // USER PROGRESS
+        right_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Mcq" }], default: [] },
+        wrong_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Mcq" }], default: [] },
+        wrong_answers: { type: Map, of: String, default: {} },
+        total_right_answer: { type: Number, default: 0, min: 0 },
+        total_wrong_answer: { type: Number, default: 0, min: 0 }
     },
-    targetUserId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
-    metadata: { type: mongoose.Schema.Types.Mixed, default: {} },
-    ipAddress: { type: String, default: null },
-    userAgent: { type: String, default: null }
-  },
-  {
-    timestamps: true,
-    autoIndex: serverConfig.env !== "production"
-  }
+    { _id: false }
 );
-auditLogSchema.index({ createdAt: -1 });
-export const AuditLog = mongoose.model("AuditLog", auditLogSchema);
-```
-
-## File: src/models/cq.model.js
-```javascript
-import mongoose from "mongoose";
-const { Schema } = mongoose;
-const imageSchema = new Schema(
-  {
-    url: { type: String, default: null, trim: true },
-    public_id: { type: String, default: null, trim: true }
-  },
-  { _id: false }
+// ==========================================
+// 2. CQ TOPIC (practice pattern)
+// ==========================================
+const cqTopicSchema = new mongoose.Schema(
+    {
+        topic_id: { type: String, required: true },        // practice_pattern_id
+        topic_name: { type: String, required: true },      // practice_pattern_label
+        // STATIC CATALOG
+        total_questions: { type: Number, default: 0, min: 0 },
+        total_unique_questions: { type: Number, default: 0, min: 0 },
+        unique_question_ids: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Cq" }], default: [] },
+        frequency_rank: { type: Number, default: null },
+        frequency_count: { type: Number, default: null },
+        most_frequent: { type: Boolean, default: false },
+        // USER PROGRESS (frontend intersects with unique_question_ids to know unique completion)
+        completed_questions_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Cq" }], default: [] }
+    },
+    { _id: false }
 );
-const verificationSchema = new Schema(
-  {
-    status: {
-      type: String,
-      enum: ["unverified", "verified", "flagged", "rejected"],
-      default: "unverified",
-      index: true
+// ==========================================
+// 3. CQ CHAPTER
+// ==========================================
+const cqChapterSchema = new mongoose.Schema(
+    {
+        chapter: { type: Number, required: true },
+        // STATIC CATALOG
+        total_cqs: { type: Number, default: 0, min: 0 },
+        total_unique_cqs: { type: Number, default: 0, min: 0 },
+        // Every unique CQ id in this chapter (the "unique mode" playlist)
+        unique_cqs_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Cq" }], default: [] },
+        topics: { type: Map, of: cqTopicSchema, default: {} },
+        // USER PROGRESS
+        completed_cqs_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Cq" }], default: [] },
+        completed_unique_cqs_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Cq" }], default: [] }
     },
-    verifiedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
-    verifiedAt: { type: Date, default: null },
-    note: { type: String, default: null, trim: true }
-  },
-  { _id: false }
+    { _id: false }
 );
-const questionSchema = new Schema(
-  {
-    // Original exam/source metadata.
-    board: { type: String, default: null, trim: true, uppercase: true },
-    college: { type: String, default: null, trim: true },
-    year: { type: Number, default: null, min: 1900, max: 2200 },
-    exam_session: { type: String, default: null, trim: true, uppercase: true },
-    paper: { type: String, default: null, trim: true },
-    // IMPORTANT: exam_id should be identical for every CQ belonging to the same
-    // actual question paper. Example:
-    // RAJSHAHI|2024|HSC-254|1ST|REGULAR
-    // The detector falls back to board/college + year + subject + paper + session
-    // when exam_id is absent, but an explicit exam_id is the most reliable option.
-    exam_id: { type: String, default: null, trim: true },
-    source_url: { type: String, default: null, trim: true },
-    question_number: { type: String, required: true, trim: true },
-    context: { type: String, default: null },
-    // Your source JSON examples contain an array: ["ক. ...", "খ. ...", ...].
-    // Store every sub-question separately and in order. Mongoose will also cast
-    // a legacy single string into a one-element array in normal document creation.
-    questions: {
-      type: [{ type: String, trim: true }],
-      required: true,
-      validate: {
-        validator: (value) => Array.isArray(value) && value.length > 0,
-        message: "A CQ must contain at least one question/sub-question."
-      }
+// ==========================================
+// 4. MAIN UNIFIED REPORT
+// ==========================================
+const academicSubjectReportSchema = new mongoose.Schema(
+    {
+        user_id: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+        subject_code: { type: String, required: true, trim: true },
+        // Set only after the FULL catalog (all chapters + all topics) has been persisted.
+        initialized_at: { type: Date, default: null },
+        mcq: { chapters: { type: [mcqChapterSchema], default: [] } },
+        cq: { chapters: { type: [cqChapterSchema], default: [] } }
     },
-    has_image: { type: Boolean, default: false },
-    image: { type: imageSchema, default: () => ({}) },
-    subject_code: { type: String, required: true, trim: true, uppercase: true },
-    subject_name: { type: String, default: null, trim: true },
-    education_level: { type: String, enum: ["SSC", "HSC", "OTHER", null], default: null },
-    chapter: { type: Number, required: true, min: 0 },
-    // Answers can be absent. When present, keys are usually ক/খ/গ/ঘ.
-    answers: {
-      type: Map,
-      of: String,
-      default: null
-    },
-    // ------------------------------------------------------------------
-    // Practice-pattern classification produced by cq_unique_detector.py
-    // ------------------------------------------------------------------
-    // unique=true means this CQ is the chosen representative of its pattern.
-    unique: { type: Boolean, default: false },
-    // most_frequent=true is only set on a representative (unique=true) whose
-    // practice pattern ranks in the chapter's frequent-pattern group.
-    most_frequent: { type: Boolean, default: false },
-    practice_priority: {
-      type: String,
-      enum: [
-        "most_frequent_unique",
-        "unique",
-        "additional_practice",
-        "pending_review"
-      ],
-      default: "pending_review",
-      index: true
-    },
-    practice_pattern_id: { type: String, default: null, trim: true },
-    practice_pattern_label: { type: String, default: null, trim: true },
-    practice_pattern_signature: { type: String, default: null, trim: true },
-    practice_pattern_size: { type: Number, default: null, min: 1 },
-    practice_representative_id: {
-      type: Schema.Types.ObjectId,
-      ref: "Cq",
-      default: null
-    },
-    // Frequency metrics are separate from unique. They describe the whole
-    // practice pattern and are copied to each member for easy filtering/display.
-    // frequency_count uses frequency_basis; both raw counts are also retained.
-    frequency_count: { type: Number, default: null, min: 0 },
-    frequency_record_count: { type: Number, default: null, min: 0 },
-    frequency_exam_count: { type: Number, default: null, min: 0 },
-    frequency_rank: { type: Number, default: null, min: 1 },
-    frequency_rate_percent: { type: Number, default: null, min: 0, max: 100 },
-    frequency_basis: {
-      type: String,
-      enum: ["distinct_exam_papers", "cq_record_count", null],
-      default: null
-    },
-    frequency_group_size: { type: Number, default: null, min: 1 },
-    frequency_representative_id: {
-      type: Schema.Types.ObjectId,
-      ref: "Cq",
-      default: null
-    },
-    frequency_topic: { type: String, default: null, trim: true },
-    classification_status: {
-      type: String,
-      enum: ["pending", "complete", "incomplete"],
-      default: "pending",
-      index: true
-    },
-    classification_version: { type: String, default: null, trim: true },
-    classified_at: { type: Date, default: null },
-    // --- Verification tracking ---
-    verification: {
-      type: verificationSchema,
-      default: () => ({})
+    {
+        timestamps: true,
+        autoIndex: serverConfig.env !== "production"
     }
-  },
-  {
-    timestamps: true,
-    toJSON: { virtuals: true, flattenMaps: true },
-    toObject: { virtuals: true, flattenMaps: true }
-  }
 );
-// ---------------------------------------------------------------------------
-// If no explicit exam_id is supplied, build a consistent fallback from
-// source + year + subject + paper + session. For multi-shift/multiple papers,
-// always populate paper/exam_session (or provide a manually assigned exam_id).
-questionSchema.pre("validate", function (next) {
-  if (!this.exam_id && this.year && this.subject_code && (this.board || this.college)) {
-    const source = this.board
-      ? `BOARD:${String(this.board).trim().toUpperCase()}`
-      : `COLLEGE:${String(this.college).trim()}`;
-    const paper = this.paper ? String(this.paper).trim().toUpperCase() : "UNSPECIFIED_PAPER";
-    const session = this.exam_session
-      ? String(this.exam_session).trim().toUpperCase()
-      : "UNSPECIFIED_SESSION";
-    this.exam_id = [source, this.year, this.subject_code, paper, session].join("|");
-  }
-  next();
-});
-// PERFORMANCE INDEXES
-// ---------------------------------------------------------------------------
-// Core chapter retrieval.
-questionSchema.index({ subject_code: 1, chapter: 1, _id: 1 });
-// Student practice modes: frequent representatives, all representatives,
-// and the remaining additional-practice questions.
-questionSchema.index(
-  { subject_code: 1, chapter: 1, frequency_rank: 1 },
-  {
-    name: "chapter_frequent_representatives",
-    partialFilterExpression: { unique: true, most_frequent: true }
-  }
+academicSubjectReportSchema.index(
+    { user_id: 1, subject_code: 1 },
+    { unique: true, name: "unique_user_subject_report" }
 );
-questionSchema.index(
-  { subject_code: 1, chapter: 1, _id: 1 },
-  {
-    name: "chapter_unique_representatives",
-    partialFilterExpression: { unique: true }
-  }
-);
-questionSchema.index(
-  { subject_code: 1, chapter: 1, practice_priority: 1, _id: 1 },
-  { name: "chapter_practice_priority" }
-);
-// Frequency source and admin filtering.
-questionSchema.index(
-  { exam_id: 1 },
-  { name: "exam_paper_lookup", partialFilterExpression: { exam_id: { $type: "string" } } }
-);
-questionSchema.index({ board: 1, year: 1, subject_code: 1, paper: 1, exam_session: 1 });
-questionSchema.index({ college: 1, year: 1, subject_code: 1, paper: 1, exam_session: 1 });
-questionSchema.index({ subject_code: 1, year: 1, question_number: 1 });
-// Verification backlog.
-questionSchema.index(
-  { "verification.status": 1, subject_code: 1, chapter: 1 },
-  { name: "unverified_cq_backlog", partialFilterExpression: { "verification.status": "unverified" } }
-);
-// Search actual schema fields (the previous index referenced question,
-// sub_question and options, which are not present in this schema).
-questionSchema.index(
-  { questions: "text", context: "text" },
-  {
-    weights: { questions: 10, context: 3 },
-    name: "CqTextSearch"
-  }
-);
-export const Cq = mongoose.model("Cq", questionSchema);
+academicSubjectReportSchema.index({ user_id: 1 }, { name: "user_reports_lookup" });
+export const AcademicSubjectReport = mongoose.model("AcademicSubjectReport", academicSubjectReportSchema);
 ```
 
-## File: src/modules/admin/admin.announcement.js
+## File: src/modules/auth/auth.validator.js
 ```javascript
-// src/modules/admin/admin.announcement.js
-import { getBattleNamespace, getChatNamespace, getNotificationNamespace } from "../../socket/index.js";
-export const broadcastAnnouncement = (message) => {
-  const payload = { message, timestamp: new Date().toISOString() };
-  const results = {};
-  try { getBattleNamespace().emit("admin:announcement", payload); results.battle = "sent"; } 
-  catch { results.battle = "namespace_unavailable"; }
-  try { getChatNamespace().emit("admin:announcement", payload); results.chat = "sent"; } 
-  catch { results.chat = "namespace_unavailable"; }
-  try { getNotificationNamespace().emit("admin:announcement", payload); results.notification = "sent"; } 
-  catch { results.notification = "namespace_unavailable"; }
-  return results;
+import { z } from 'zod';
+const educationProfileFields = {
+  education_level: z.enum(["SSC", "HSC", "SCHOOL"], { required_error: "Education level is required." }),
+  education_year: z.coerce.number().int().min(1).max(8),
+  education_stream: z.enum(["SCIENCE", "ARTS", "COMMERCE"], { required_error: "Education stream is required." })
 };
-```
-
-## File: src/modules/admin/admin.battle.service.js
-```javascript
-import { redis } from "../../config/redis.js";
-import { BATTLE_KEYS } from "../battle/battle.redis.js";
-import { AppLogger } from "../../utils/logger.js";
-export const AdminBattleService = {
-    async getActiveBattles() {
-        const battles = [];
-        let cursor = "0";
-        // Safely scan Redis for active battle payloads without blocking
-        do {
-            const reply = await redis.scan(cursor, "MATCH", "battle:*:payload", "COUNT", 100);
-            cursor = reply[0];
-            const keys = reply[1];
-            for (const key of keys) {
-                try {
-                    const raw = await redis.get(key);
-                    if (!raw) continue;
-                    const state = JSON.parse(raw);
-                    battles.push({
-                        battleId: state.battleId,
-                        phase: state.phase,
-                        players: state.players,
-                        isBot: state.isBot,
-                        isFriendBattle: state.isFriendBattle,
-                        currentIndex: state.current_index,
-                        totalQuestions: state.total_questions
-                    });
-                } catch (e) {
-                    AppLogger.warn("Failed to parse active battle state in admin scan", { key });
-                }
-            }
-        } while (cursor !== "0");
-        return battles;
-    },
-    async forceCancelBattle(battleId) {
-        const payloadKey = `battle:${battleId}:payload`;
-        const raw = await redis.get(payloadKey);
-        if (!raw) return { cancelled: false, reason: "Battle not found or already finished." };
-        let state;
-        try { state = JSON.parse(raw); } catch { return { cancelled: false, reason: "Corrupt state." }; }
-        // 1. Mark as cancelled so any pending worker jobs abort
-        await redis.set(`battle:${battleId}:cancelled`, "admin_force_cancel", "EX", 60);
-        // 2. Clear player locks so they can queue again
-        for (const playerId of state.players) {
-            await redis.del(BATTLE_KEYS.inBattle(playerId));
-            await redis.del(BATTLE_KEYS.forfeitJob(playerId));
-        }
-        // 3. Wipe the battle state
-        await redis.del(payloadKey);
-        return { cancelled: true, battleId };
-    },
-    async clearUserBattleLock(userId) {
-        const keys = [
-            BATTLE_KEYS.inBattle(userId),
-            BATTLE_KEYS.waiting(userId),
-            BATTLE_KEYS.searchRequest(userId),
-            BATTLE_KEYS.socket(userId),
-            BATTLE_KEYS.socketLock(userId),
-            BATTLE_KEYS.profile(userId),
-            BATTLE_KEYS.forfeitJob(userId),
-            BATTLE_KEYS.matchupWithBotJob(userId),
-            BATTLE_KEYS.noOpponentJob(userId)
-        ];
-        const deleted = await redis.del(...keys);
-        return { userId, clearedKeys: deleted };
-    }
-};
-```
-
-## File: src/modules/admin/admin.content.service.js
-```javascript
-import mongoose from "mongoose";
-import { Mcq } from "../../models/mcq.model.js";
-import { Cq } from "../../models/cq.model.js";
-import { ApiError } from "../../utils/ApiError.js";
-export const AdminContentService = {
-    async getUnverifiedQuestions({ type = "mcq", page = 1, limit = 20, subjectCode, chapter }) {
-        const Model = type === "cq" ? Cq : Mcq;
-        const filter = { "verification.status": "unverified" };
-        if (subjectCode) filter.subject_code = subjectCode;
-        if (chapter) filter.chapter = Number(chapter);
-        const [items, total] = await Promise.all([
-            Model.find(filter)
-                .select("subject_code chapter question question_number verification createdAt")
-                .sort({ createdAt: 1 })
-                .skip((page - 1) * limit)
-                .limit(limit)
-                .lean(),
-            Model.countDocuments(filter)
-        ]);
-        return {
-            items,
-            pagination: { total, page, limit, totalPages: Math.ceil(total / limit) }
-        };
-    },
-    async bulkUpdateVerification({ type = "mcq", questionIds, status, note, adminId }) {
-        if (!["verified", "rejected", "flagged"].includes(status)) {
-            throw new ApiError(400, "Invalid verification status.");
-        }
-        const Model = type === "cq" ? Cq : Mcq;
-        const ids = questionIds.map(id => new mongoose.Types.ObjectId(id));
-        const result = await Model.updateMany(
-            { _id: { $in: ids } },
-            {
-                $set: {
-                    "verification.status": status,
-                    "verification.verifiedBy": adminId,
-                    "verification.verifiedAt": new Date(),
-                    "verification.note": note || null
-                }
-            }
-        );
-        return { modifiedCount: result.modifiedCount };
-    }
-};
-```
-
-## File: src/modules/admin/admin.controller.js
-```javascript
-import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
-import { ApiResponse } from "../../utils/ApiResponse.js";
-import { AdminService } from "./admin.service.js";
-import { AuditLog } from "../../models/auditLog.model.js";
-import { setManualBadgeHolders } from "../profile/badges/badge.service.js";
-import { runDailyBadgeEvaluation } from "../profile/badges/badge.cron.js";
-import { AdminHealthService } from "./admin.health.service.js";
-import { AdminBattleService } from "./admin.battle.service.js";
-import { AdminContentService } from "./admin.content.service.js";
-import { AdminSupportService } from "./admin.support.service.js";
-import { broadcastAnnouncement } from "./admin.announcement.js";
-export const AdminController = {
-    listUsers: asyncHandler(async (req, res) => {
-        const result = await AdminService.listUsers(req.query);
-        return res.status(200).json(new ApiResponse(200, result, "Users fetched successfully."));
-    }),
-    updateUserStatus: asyncHandler(async (req, res) => {
-        const result = await AdminService.updateUserStatus(req.user._id, req.params.userId, req.body.status, req);
-        return res.status(200).json(new ApiResponse(200, result, `User status updated to ${req.body.status}.`));
-    }),
-    updateUserRole: asyncHandler(async (req, res) => {
-        const result = await AdminService.updateUserRole(req.user._id, req.params.userId, req.body.role, req);
-        return res.status(200).json(new ApiResponse(200, result, `User role updated to ${req.body.role}.`));
-    }),
-    setManualBadge: asyncHandler(async (req, res) => {
-        const { badgeSlug } = req.params;
-        const { userIds, maxHolders, metricValue } = req.body;
-        const result = await setManualBadgeHolders({ badgeSlug, userIds, maxHolders, metricValue });
-        await AuditLog.create({
-            adminId: req.user._id,
-            action: "BADGE_MANUAL_SET",
-            metadata: { badgeSlug, userIds, maxHolders, metricValue },
-            ipAddress: req.ip || req.socket?.remoteAddress,
-            userAgent: req.headers["user-agent"]
-        });
-        return res.status(200).json(new ApiResponse(200, result, `Badge '${badgeSlug}' manually updated.`));
-    }),
-    triggerBadgeEvaluation: asyncHandler(async (req, res) => {
-        const force = Boolean(req.body?.force);
-        const result = await runDailyBadgeEvaluation({ force });
-        await AuditLog.create({
-            adminId: req.user._id,
-            action: "BADGE_EVALUATION_TRIGGERED",
-            metadata: { force },
-            ipAddress: req.ip || req.socket?.remoteAddress,
-            userAgent: req.headers["user-agent"]
-        });
-        return res.status(200).json(new ApiResponse(200, result, "Badge evaluation executed."));
-    }),
-    listAuditLogs: asyncHandler(async (req, res) => {
-        const result = await AdminService.listAuditLogs(req.query);
-        return res.status(200).json(new ApiResponse(200, result, "Audit logs fetched successfully."));
-    }),
-    getSystemHealth: asyncHandler(async (req, res) => {
-        const health = await AdminHealthService.getSystemHealth();
-        return res.status(200).json(new ApiResponse(200, health, "System health retrieved."));
-    }),
-    getActiveBattles: asyncHandler(async (req, res) => {
-        const battles = await AdminBattleService.getActiveBattles();
-        return res.status(200).json(new ApiResponse(200, battles, "Active battles retrieved."));
-    }),
-    forceCancelBattle: asyncHandler(async (req, res) => {
-        const result = await AdminBattleService.forceCancelBattle(req.params.battleId);
-        await AuditLog.create({ adminId: req.user._id, action: "BATTLE_FORCE_CANCELLED", metadata: req.params, ipAddress: req.ip, userAgent: req.headers["user-agent"] });
-        return res.status(200).json(new ApiResponse(200, result, "Battle force cancel executed."));
-    }),
-    clearUserBattleLock: asyncHandler(async (req, res) => {
-        const result = await AdminBattleService.clearUserBattleLock(req.params.userId);
-        await AuditLog.create({ adminId: req.user._id, action: "USER_BATTLE_LOCK_CLEARED", targetUserId: req.params.userId, ipAddress: req.ip, userAgent: req.headers["user-agent"] });
-        return res.status(200).json(new ApiResponse(200, result, "User battle lock cleared."));
-    }),
-    getUnverifiedQuestions: asyncHandler(async (req, res) => {
-        const result = await AdminContentService.getUnverifiedQuestions(req.query);
-        return res.status(200).json(new ApiResponse(200, result, "Unverified questions retrieved."));
-    }),
-    bulkUpdateVerification: asyncHandler(async (req, res) => {
-        const { type, question_ids, status, note } = req.body;
-        const result = await AdminContentService.bulkUpdateVerification({ type, questionIds: question_ids, status, note, adminId: req.user._id });
-        await AuditLog.create({ adminId: req.user._id, action: "CONTENT_BULK_VERIFIED", metadata: { type, count: question_ids.length, status }, ipAddress: req.ip, userAgent: req.headers["user-agent"] });
-        return res.status(200).json(new ApiResponse(200, result, "Questions verification updated."));
-    }),
-    getUserSupportData: asyncHandler(async (req, res) => {
-        const data = await AdminSupportService.getUserSupportData(req.params.userId);
-        return res.status(200).json(new ApiResponse(200, data, "User support data retrieved."));
-    }),
-    broadcastAnnouncement: asyncHandler(async (req, res) => {
-        const { message } = req.body;
-        const result = broadcastAnnouncement(message);
-        await AuditLog.create({ adminId: req.user._id, action: "ANNOUNCEMENT_BROADCASTED", metadata: { message }, ipAddress: req.ip, userAgent: req.headers["user-agent"] });
-        return res.status(200).json(new ApiResponse(200, result, "Announcement broadcasted."));
-    })
-};
-```
-
-## File: src/modules/admin/admin.health.service.js
-```javascript
-import mongoose from "mongoose";
-import { redis } from "../../config/redis.js";
-import { mainQueue } from "../../queues/main.queue.js";
-import { getBattleSocketConnections } from "../../config/metrics.js";
-export const AdminHealthService = {
-  async getSystemHealth() {
-    // 1. Node.js & Socket Metrics
-    const mem = process.memoryUsage();
-    const nodeMetrics = {
-      uptimeSeconds: Math.floor(process.uptime()),
-      memory: {
-        rss: `${Math.round(mem.rss / 1024 / 1024)} MB`,
-        heapTotal: `${Math.round(mem.heapTotal / 1024 / 1024)} MB`,
-        heapUsed: `${Math.round(mem.heapUsed / 1024 / 1024)} MB`,
-        external: `${Math.round(mem.external / 1024 / 1024)} MB`
-      },
-      connectedBattleSockets: getBattleSocketConnections()
-    };
-    // 2. Redis Metrics
-    let redisMetrics = { status: "error", memory: null, keys: null, connectedClients: null };
-    try {
-      const [info, dbsize, clients] = await Promise.all([
-        redis.info("memory"),
-        redis.dbsize(),
-        redis.clientList()
-      ]);
-      const usedMemMatch = info.match(/used_memory_human:([^\r\n]+)/);
-      redisMetrics = {
-        status: "ok",
-        memory: usedMemMatch ? usedMemMatch[1] : "unknown",
-        keys: dbsize,
-        connectedClients: clients ? clients.length : 0
-      };
-    } catch (e) { /* Redis might be temporarily unreachable */ }
-    // 3. BullMQ Metrics
-    let queueMetrics = { status: "error", counts: {} };
-    try {
-      const counts = await mainQueue.getJobCounts();
-      queueMetrics = { status: "ok", counts };
-    } catch (e) { /* ignore */ }
-    // 4. MongoDB Metrics
-    let mongoMetrics = { status: "error", dataSize: null, collections: {} };
-    try {
-      const db = mongoose.connection.db;
-      const stats = await db.stats();
-      const collections = await db.listCollections().toArray();
-      const collStats = {};
-      for (const coll of collections) {
-        const cStats = await db.collection(coll.name).stats();
-        collStats[coll.name] = {
-          count: cStats.count,
-          size: `${Math.round(cStats.size / 1024 / 1024)} MB`,
-          avgObjSize: cStats.avgObjSize
-        };
-      }
-      mongoMetrics = {
-        status: "ok",
-        dataSize: `${Math.round(stats.dataSize / 1024 / 1024)} MB`,
-        storageSize: `${Math.round(stats.storageSize / 1024 / 1024)} MB`,
-        collections: collStats
-      };
-    } catch (e) { /* ignore */ }
-    return { node: nodeMetrics, redis: redisMetrics, queue: queueMetrics, mongo: mongoMetrics };
-  }
-};
-```
-
-## File: src/modules/admin/admin.routes.js
-```javascript
-import { Router } from "express";
-import { authenticateUser } from "../../middlewares/auth.middleware.js";
-import { verifyAdmin } from "../../middlewares/admin.middleware.js";
-import { validate } from "../../middlewares/validate.middleware.js";
-import { AdminController } from "./admin.controller.js";
-import { AdminValidator } from "./admin.validator.js";
-const router = Router();
-router.use(authenticateUser, verifyAdmin);
-// --- Pillar A: User Management ---
-router.get("/users", validate(AdminValidator.listUsers), AdminController.listUsers);
-router.patch("/users/:userId/status", validate(AdminValidator.updateUserStatus), AdminController.updateUserStatus);
-router.patch("/users/:userId/role", validate(AdminValidator.updateUserRole), AdminController.updateUserRole);
-router.get("/users/:userId/support", validate(AdminValidator.getUserSupportData), AdminController.getUserSupportData); // TIER 2
-// --- Pillar B: Badge & Economy Control ---
-router.put("/badges/:badgeSlug", validate(AdminValidator.setManualBadge), AdminController.setManualBadge);
-router.post("/badges/evaluate", AdminController.triggerBadgeEvaluation);
-// --- Pillar C: Content Moderation (TIER 1) ---
-router.get("/content/unverified", validate(AdminValidator.getUnverifiedQuestions), AdminController.getUnverifiedQuestions);
-router.post("/content/verify", validate(AdminValidator.bulkUpdateVerification), AdminController.bulkUpdateVerification);
-// --- Pillar D: System Health & Battle Oversight (TIER 1) ---
-router.get("/system/health", AdminController.getSystemHealth);
-router.get("/battles/active", AdminController.getActiveBattles);
-router.post("/battles/:battleId/cancel", validate(AdminValidator.forceCancelBattle), AdminController.forceCancelBattle);
-router.post("/battles/users/:userId/clear-lock", validate(AdminValidator.clearUserBattleLock), AdminController.clearUserBattleLock);
-// --- Tier 2: System Announcements ---
-router.post("/announcements/broadcast", validate(AdminValidator.broadcastAnnouncement), AdminController.broadcastAnnouncement);
-// --- Audit Logs ---
-router.get("/audit-logs", validate(AdminValidator.listAuditLogs), AdminController.listAuditLogs);
-export default router;
-```
-
-## File: src/modules/admin/admin.service.js
-```javascript
-import mongoose from "mongoose";
-import { ApiError } from "../../utils/ApiError.js";
-import { User } from "../../models/user.model.js";
-import { AuditLog } from "../../models/auditLog.model.js";
-import { Session } from "../../models/session.model.js";
-import { GET_USER_ROLES, GET_USER_STATUS } from "../../constants/user.constants.js";
-import { revokeUserBadgeCache } from "../profile/badges/badge.redis.js";
-const logAction = async (adminId, action, targetUserId, metadata, req) => {
-    await AuditLog.create({
-        adminId,
-        action,
-        targetUserId,
-        metadata,
-        ipAddress: req.ip || req.socket?.remoteAddress || null,
-        userAgent: req.headers["user-agent"] || null
+const validateEducationYear = (education, context) => {
+  if (education.education_level !== "SCHOOL" && education.education_year > 2) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["education_year"],
+      message: "SSC and HSC classes must use year 1 or 2."
     });
-};
-export const AdminService = {
-    async listUsers({ page = 1, limit = 20, search, role, status }) {
-        const filter = {};
-        if (role) filter.role = role;
-        if (status) filter.status = status;
-        if (search) {
-            const regex = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-            filter.$or = [{ username: regex }, { email: regex }];
-        }
-        const [users, total] = await Promise.all([
-            User.find(filter)
-                .select("_id username email role status tier avatar createdAt")
-                .sort({ createdAt: -1 })
-                .skip((page - 1) * limit)
-                .limit(limit)
-                .lean(),
-            User.countDocuments(filter)
-        ]);
-        return {
-            users,
-            pagination: { total, page, limit, totalPages: Math.ceil(total / limit) }
-        };
-    },
-    async updateUserStatus(adminId, targetUserId, newStatus, req) {
-        if (String(adminId) === String(targetUserId)) {
-            throw new ApiError(400, "You cannot change your own status.").asWarn();
-        }
-        const targetUser = await User.findById(targetUserId).select("_id role status");
-        if (!targetUser) throw new ApiError(404, "Target user not found.");
-        // Security: Prevent admins from banning other admins
-        if (targetUser.role === GET_USER_ROLES.ADMIN && newStatus !== GET_USER_STATUS.ACTIVE) {
-            throw new ApiError(403, "Cannot restrict or ban another admin account.").asWarn();
-        }
-        const previousStatus = targetUser.status;
-        targetUser.status = newStatus;
-        await targetUser.save();
-        // If banned or restricted, instantly wipe their badge from Redis
-        if (newStatus === GET_USER_STATUS.BANNED || newStatus === GET_USER_STATUS.RESTRICTED) {
-            await revokeUserBadgeCache(targetUserId);
-        }
-        // If BANNED, forcefully destroy all their active sessions and invalidate access tokens
-        if (newStatus === GET_USER_STATUS.BANNED) {
-            await Session.updateMany({ user: targetUserId, isValid: true }, { $set: { isValid: false } });
-            await User.updateOne({ _id: targetUserId }, { $inc: { tokenVersion: 1 } });
-        }
-        await logAction(adminId, `USER_${newStatus}`, targetUserId, { previousStatus }, req);
-        return { userId: targetUserId, status: newStatus };
-    },
-    async updateUserRole(adminId, targetUserId, newRole, req) {
-        if (String(adminId) === String(targetUserId)) {
-            throw new ApiError(400, "You cannot change your own role.").asWarn();
-        }
-        const targetUser = await User.findById(targetUserId).select("_id role");
-        if (!targetUser) throw new ApiError(404, "Target user not found.");
-        const previousRole = targetUser.role;
-        if (previousRole === newRole) {
-            throw new ApiError(400, "User already has this role.").asWarn();
-        }
-        targetUser.role = newRole;
-        await targetUser.save();
-        const actionType = newRole === GET_USER_ROLES.ADMIN ? "ROLE_PROMOTED" : "ROLE_DEMOTED";
-        await logAction(adminId, actionType, targetUserId, { previousRole }, req);
-        return { userId: targetUserId, role: newRole };
-    },
-    // ... (keep all other functions exactly as they are) ...
-    async listAuditLogs({ page = 1, limit = 50, action, adminId, targetUserId, startDate, endDate }) {
-        const filter = {};
-        if (action) filter.action = action;
-        if (adminId) filter.adminId = adminId;
-        if (targetUserId) filter.targetUserId = targetUserId;
-        if (startDate || endDate) {
-            filter.createdAt = {};
-            if (startDate) filter.createdAt.$gte = new Date(startDate);
-            if (endDate) filter.createdAt.$lte = new Date(endDate);
-        }
-        const [logs, total] = await Promise.all([
-            AuditLog.find(filter)
-                .populate("adminId", "username")
-                .populate("targetUserId", "username")
-                .sort({ createdAt: -1 })
-                .skip((page - 1) * limit)
-                .limit(limit)
-                .lean(),
-            AuditLog.countDocuments(filter)
-        ]);
-        return {
-            logs,
-            pagination: { total, page, limit, totalPages: Math.ceil(total / limit) }
-        };
-    }
-}
-```
-
-## File: src/modules/admin/admin.support.service.js
-```javascript
-// src/modules/admin/admin.support.service.js
-import mongoose from "mongoose";
-import { User } from "../../models/user.model.js";
-import { BattleReport } from "../../models/battleReport.model.js";
-import { BattleHistory } from "../../models/battleHistory.model.js";
-import { ApiError } from "../../utils/ApiError.js";
-import { getUserBadges } from "../profile/badges/badge.redis.js";
-export const AdminSupportService = {
-  async getUserSupportData(userId) {
-    if (!mongoose.isValidObjectId(userId)) throw new ApiError(400, "Invalid user ID.");
-    const [user, report, badges, recentBattles] = await Promise.all([
-      User.findById(userId).select("-password").lean(),
-      BattleReport.findOne({ user_id: userId }).lean(),
-      getUserBadges(userId),
-      BattleHistory.find({ players: userId })
-        .sort({ createdAt: -1 })
-        .limit(10)
-        .select("battleId subject_code chapter winner scores finalizedAt isBot")
-        .lean()
-    ]);
-    if (!user) throw new ApiError(404, "User not found.");
-    return { user, battleReport: report, badges, recentBattles };
   }
 };
-```
-
-## File: src/modules/admin/admin.validator.js
-```javascript
-import { z } from "zod";
-import { VALID_USER_ROLES, VALID_USER_STATUSES } from "../../constants/user.constants.js";
-import { BADGE_SLUGS } from "../profile/badges/badge.config.js";
-const objectId = z.string().regex(/^[a-f\d]{24}$/i, "Invalid MongoDB ObjectId");
-const subjectCode = z.string().trim().min(1).max(32);
-const chapter = z.coerce.number().int().positive();
-export const AdminValidator = {
-  listUsers: z.object({
-    body: z.object({}),
-    query: z.object({
-      page: z.coerce.number().int().positive().default(1),
-      limit: z.coerce.number().int().positive().max(100).default(20),
-      search: z.string().trim().max(50).optional(),
-      role: z.enum(VALID_USER_ROLES).optional(),
-      status: z.enum(VALID_USER_STATUSES).optional()
-    }),
-    params: z.object({})
-  }),
-  updateUserStatus: z.object({
-    body: z.object({ status: z.enum(VALID_USER_STATUSES) }),
-    query: z.object({}),
-    params: z.object({ userId: objectId })
-  }),
-  updateUserRole: z.object({
-    body: z.object({ role: z.enum(VALID_USER_ROLES) }),
-    query: z.object({}),
-    params: z.object({ userId: objectId })
-  }),
-  setManualBadge: z.object({
+export const AuthValidator = {
+  registerSchema: z.object({
     body: z.object({
-      userIds: z.array(objectId).min(1).max(10),
-      maxHolders: z.coerce.number().int().positive().optional(),
-      metricValue: z.coerce.number().optional()
-    }),
-    query: z.object({}),
-    params: z.object({ badgeSlug: z.enum(Object.values(BADGE_SLUGS)) })
+      username: z.string().trim().min(3, "Username must contain 3 characters."),
+      email: z.string().trim().toLowerCase().email("Invalid email address."),
+      password: z.string().trim().min(8, "Password must contain at least 8 characters."),
+      ...educationProfileFields
+    }).superRefine(validateEducationYear)
   }),
-  // UPDATED: Added advanced filters for audit logs
-  listAuditLogs: z.object({
-    body: z.object({}),
-    query: z.object({
-      page: z.coerce.number().int().positive().default(1),
-      limit: z.coerce.number().int().positive().max(100).default(50),
-      action: z.string().optional(),
-      adminId: objectId.optional(),
-      targetUserId: objectId.optional(),
-      startDate: z.string().datetime().optional(),
-      endDate: z.string().datetime().optional()
-    }),
-    params: z.object({})
-  }),
-  // NEW TIER 1 & 2 VALIDATORS
-  forceCancelBattle: z.object({ body: z.object({}), query: z.object({}), params: z.object({ battleId: z.string().min(1) }) }),
-  clearUserBattleLock: z.object({ body: z.object({}), query: z.object({}), params: z.object({ userId: objectId }) }),
-  getUnverifiedQuestions: z.object({
-    body: z.object({}),
-    query: z.object({
-      type: z.enum(["mcq", "cq"]).default("mcq"),
-      page: z.coerce.number().int().positive().default(1),
-      limit: z.coerce.number().int().positive().max(100).default(20),
-      subject_code: subjectCode.optional(),
-      chapter: chapter.optional()
-    }),
-    params: z.object({})
-  }),
-  bulkUpdateVerification: z.object({
+  loginSchema: z.object({
     body: z.object({
-      type: z.enum(["mcq", "cq"]).default("mcq"),
-      question_ids: z.array(objectId).min(1).max(100),
-      status: z.enum(["verified", "rejected", "flagged"]),
-      note: z.string().trim().max(500).optional()
-    }),
-    query: z.object({}),
-    params: z.object({})
+      email: z.string().trim().toLowerCase().email("Invalid email address."),
+      password: z.string().trim().min(4, "Invalid password.") // Kept at 4 so legacy users can still log in
+    })
   }),
-  getUserSupportData: z.object({ body: z.object({}), query: z.object({}), params: z.object({ userId: objectId }) }),
-  broadcastAnnouncement: z.object({ body: z.object({ message: z.string().trim().min(1).max(500) }), query: z.object({}), params: z.object({}) })
-};
-```
-
-## File: src/modules/auth/auth.mobile.controller.js
-```javascript
-import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
-import { ApiResponse } from "../../utils/ApiResponse.js";
-import { ApiError } from "../../utils/ApiError.js";
-import { AuthService } from "./auth.service.js";
-import { User } from "../../models/user.model.js";
-import { consumeMobileGoogleCode, isAllowedMobileRedirect } from "../../utils/mobileGoogleAuth.js";
-export const AuthMobileController = {
-    googleExchange: asyncHandler(async (req, res) => {
-        const { code, redirect } = req.body || {};
-        const userId = await consumeMobileGoogleCode({ code, redirect });
-        if (!userId) {
-            throw new ApiError(400, "লগইন কোডের মেয়াদ শেষ বা কোডটি সঠিক নয়। আবার চেষ্টা করুন.");
-        }
-        if (!isAllowedMobileRedirect(redirect)) {
-            throw new ApiError(400, "Invalid mobile redirect.");
-        }
-        const user = await User.findById(userId);
-        if (!user) {
-            throw new ApiError(400, "ব্যবহারকারী পাওয়া যায়নি.");
-        }
-        const sessionDetails = {
-            userAgent: req.headers["user-agent"] || "unknown",
-            ipAddress: req.ip || req.socket.remoteAddress || "unknown"
-        };
-        const result = await AuthService.handleGoogleSession(user, sessionDetails);
-        // NEW: Handle mandatory password setup for mobile
-        if (result.requiresPasswordSetup) {
-            return res.status(200).json(new ApiResponse(200, {
-                requiresPasswordSetup: true,
-                setupToken: result.setupToken,
-                email: result.email
-            }, "Password setup required."));
-        }
-        return res.status(200).json(new ApiResponse(200, {
-            accessToken: result.accessToken,
-            refreshToken: result.rawRefreshToken,
-            userProfile: result.userProfile
-        }, "Google login successful."));
+  resetPasswordSchema: z.object({
+    params: z.object({
+      token: z.string().trim().length(64, "Invalid token format.").regex(/^[a-f0-9]+$/, "Invalid token format.")
+    }),
+    body: z.object({
+      password: z.string().trim().min(8, "Password must be at least 8 characters long.").max(100, "Password is too long.")
     })
-};
-```
-
-## File: src/modules/battle/battle.retention.js
-```javascript
-import mongoose from "mongoose";
-import { BattleHistory } from "../../models/battleHistory.model.js";
-/**
- * Ensures `userId` retains at most `maxKeep` (default 100) most recent BattleHistory records.
- * Deletes any older history records for that user.
- * Note: Because a battle has 2 players, only delete a document if BOTH players have > maxKeep
- * records OR if you store per-user history; if BattleHistory is shared between two players,
- * we check whether the other player still needs that battle within their latest `maxKeep`.
- */
-const BATTLE_RETENTION_LIMIT = 100;
-export async function pruneOldBattlesForUser(
-  userId,
-  maxKeep = BATTLE_RETENTION_LIMIT
-) {
-  if (!userId || !mongoose.Types.ObjectId.isValid(String(userId))) {
-    return { deletedCount: 0 };
-  }
-  const uid = new mongoose.Types.ObjectId(String(userId));
-  // Find battles beyond the newest `maxKeep` for this user
-  const overflowBattles = await BattleHistory.find({ players: uid })
-    .sort({ createdAt: -1, _id: -1 })
-    .skip(maxKeep)
-    .select("_id players")
-    .lean();
-  if (overflowBattles.length === 0) {
-    return { deletedCount: 0 };
-  }
-  // Since BattleHistory is shared by 2 players, keep a battle if the opponent still has it
-  // in their top `maxKeep` newest battles; delete only when no participant needs it anymore.
-  const opponentIds = new Set();
-  for (const b of overflowBattles) {
-    for (const p of b.players || []) {
-      if (String(p) !== String(uid)) {
-        opponentIds.add(String(p));
-      }
-    }
-  }
-  const protectedBattleIds = new Set();
-  for (const oppIdStr of opponentIds) {
-    const oppTopIds = await BattleHistory.find({
-      players: new mongoose.Types.ObjectId(oppIdStr),
+  }),
+  verifyEmailSchema: z.object({
+    params: z.object({
+      token: z.string().trim().length(64, "Invalid token format.").regex(/^[a-f0-9]+$/, "Invalid token format.")
+    }),
+  }),
+  forgotPasswordSchema: z.object({
+    body: z.object({
+      email: z.string().trim().toLowerCase().email("Invalid email address."),
     })
-      .sort({ createdAt: -1, _id: -1 })
-      .limit(maxKeep)
-      .select("_id")
-      .lean();
-    for (const doc of oppTopIds) {
-      protectedBattleIds.add(String(doc._id));
-    }
-  }
-  const deletableIds = overflowBattles
-    .map((b) => b._id)
-    .filter((id) => !protectedBattleIds.has(String(id)));
-  if (deletableIds.length === 0) {
-    return { deletedCount: 0 };
-  }
-  const res = await BattleHistory.deleteMany({ _id: { $in: deletableIds } });
-  return { deletedCount: res.deletedCount || 0 };
-}
-/**
- * Convenience helper to prune for all players right after a battle is finalized.
- */
-export async function pruneOldBattlesForPlayers(
-  playerIds = [],
-  maxKeep = BATTLE_RETENTION_LIMIT
-) {
-  let totalDeleted = 0;
-  for (const pid of playerIds) {
-    const { deletedCount } = await pruneOldBattlesForUser(pid, maxKeep);
-    totalDeleted += deletedCount;
-  }
-  return { deletedCount: totalDeleted };
-}
-```
-
-## File: src/modules/profile/badges/badge.config.js
-```javascript
-export const BADGE_SLUGS = Object.freeze({
-  ARCHITECT: "Architect",
-  KING: "King",
-  BUTCHER: "Butcher",
-  TITAN: "Titan",
-  DEADEYE: "DeadEye",
-});
-export const EVALUATION_METRICS = Object.freeze({
-  SYSTEM: "system",
-  SCORE: "score",
-  WIN: "win",
-  STREAK: "streak",
-  ACCURACY: "accuracy",
-});
-export const BADGE_HISTORY_EVENTS = Object.freeze({
-  AWARDED: "AWARDED",
-  DETHRONED: "DETHRONED",
-  VACATED: "VACATED",
-  MANUAL_SET: "MANUAL_SET",
-});
-export const BADGE_TIMEZONE = "Asia/Dhaka";
-export const BATTLE_RETENTION_LIMIT = 100;
-export const BUTCHER_WINDOW_DAYS = 7;
-export const DEADEYE_MIN_BATTLES = 50;
-export const PREVIOUS_HOLDERS_LIMIT = 20;
-export const DEFAULT_BADGE_DEFINITIONS = Object.freeze([
-  {
-    badgeSlug: BADGE_SLUGS.ARCHITECT,
-    maxHolders: 1,
-    evaluationMetric: EVALUATION_METRICS.SYSTEM,
-    evaluationProcess:
-      "Manually set and managed by the creator/system. Does not auto-change during daily cron evaluation.",
-  },
-  {
-    badgeSlug: BADGE_SLUGS.KING,
-    maxHolders: 1,
-    evaluationMetric: EVALUATION_METRICS.SCORE,
-    evaluationProcess:
-      "Highest all-time lifetime battle_points across active users.",
-  },
-  {
-    badgeSlug: BADGE_SLUGS.BUTCHER,
-    maxHolders: 1,
-    evaluationMetric: EVALUATION_METRICS.WIN,
-    evaluationProcess:
-      "Most match wins within the rolling last 7 days (Asia/Dhaka).",
-  },
-  {
-    badgeSlug: BADGE_SLUGS.TITAN,
-    maxHolders: 1,
-    evaluationMetric: EVALUATION_METRICS.STREAK,
-    evaluationProcess:
-      "Highest active currentStreak from BattleReport.",
-  },
-  {
-    badgeSlug: BADGE_SLUGS.DEADEYE,
-    maxHolders: 1,
-    evaluationMetric: EVALUATION_METRICS.ACCURACY,
-    evaluationProcess:
-      "Highest battle accuracy across the latest 50 battles; eligible only if the player has played at least 50 battles.",
-  },
-]);
-/**
- * Returns "YYYY-MM-DD" in Asia/Dhaka for a given Date (defaults to now).
- */
-export function getDhakaDateKey(date = new Date()) {
-  const formatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone: BADGE_TIMEZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-  return formatter.format(date);
-}
-/**
- * Returns a Date representing 00:00:00 Asia/Dhaka for `daysAgo` days before `date`
- * (0 = start of today in Asia/Dhaka, 6 = start of 6 days ago so [start, now] covers 7 Dhaka days).
- */
-export function getDhakaDayStartUtc(daysAgo = 0, date = new Date()) {
-  const baseKey = getDhakaDateKey(date);
-  const [year, month, day] = baseKey.split("-").map(Number);
-  // Asia/Dhaka is UTC+6 (no DST). Midnight Dhaka = previous day 18:00:00 UTC.
-  const utcMidnightOfDhakaDay = Date.UTC(year, month - 1, day, -6, 0, 0, 0);
-  return new Date(utcMidnightOfDhakaDay - daysAgo * 24 * 60 * 60 * 1000);
-}
-```
-
-## File: src/modules/profile/badges/badge.controller.js
-```javascript
-import { ApiResponse } from "../../../utils/ApiResponse.js";
-import { asyncHandler } from "../../../middlewares/asyncHandler.middleware.js";
-import {
-  getUserBadgeProfile,
-  updateEquippedBadgeStyle,
-  getChampionsShowcase,
-  getRecentBadgeHistory,
-  setManualBadgeHolders,
-} from "./badge.service.js";
-import { runDailyBadgeEvaluation } from "./badge.cron.js";
-export const getChampionsHandler = asyncHandler(async (req, res) => {
-  const champions = await getChampionsShowcase();
-  return res
-    .status(200)
-    .json(new ApiResponse(200, champions, "Champions list fetched successfully."));
-});
-export const getBadgeHistoryHandler = asyncHandler(async (req, res) => {
-  const { limit, badgeSlug } = req.query;
-  const history = await getRecentBadgeHistory({ limit, badgeSlug });
-  return res
-    .status(200)
-    .json(new ApiResponse(200, history, "Badge history fetched successfully."));
-});
-export const getMyBadgesHandler = asyncHandler(async (req, res) => {
-  const userId = req.user?._id || req.user?.id;
-  const badgeProfile = await getUserBadgeProfile(userId);
-  return res
-    .status(200)
-    .json(new ApiResponse(200, badgeProfile, "User badges fetched successfully."));
-});
-export const updateMyBadgeStyleHandler = asyncHandler(async (req, res) => {
-  const userId = req.user?._id || req.user?.id;
-  const { activeBadgeStyle } = req.body;
-  const updated = await updateEquippedBadgeStyle(userId, activeBadgeStyle);
-  return res
-    .status(200)
-    .json(new ApiResponse(200, updated, "Active badge style updated."));
-});
-export const setManualBadgeHandler = asyncHandler(async (req, res) => {
-  const { badgeSlug } = req.params;
-  const { userIds, maxHolders, metricValue } = req.body;
-  const updated = await setManualBadgeHolders({
-    badgeSlug,
-    userIds,
-    maxHolders,
-    metricValue,
-  });
-  return res
-    .status(200)
-    .json(new ApiResponse(200, updated, `Badge '${badgeSlug}' updated.`));
-});
-export const triggerBadgeEvaluationHandler = asyncHandler(async (req, res) => {
-  const force = Boolean(req.body?.force);
-  const result = await runDailyBadgeEvaluation({ force });
-  return res
-    .status(200)
-    .json(new ApiResponse(200, result, "Badge evaluation executed."));
-});
-```
-
-## File: src/modules/profile/badges/badge.cron.js
-```javascript
-import cron from "node-cron";
-import { AppLogger } from "../../../utils/logger.js";
-import { BadgeState } from "./badgeState.model.js";
-import {
-  BADGE_SLUGS,
-  BADGE_TIMEZONE,
-  getDhakaDateKey,
-} from "./badge.config.js";
-import {
-  ensureDefaultBadgeStates,
-  evaluateAllAutomaticBadges,
-} from "./badge.evaluator.js";
-import { syncBadgesToRedis } from "./badge.redis.js";
-let scheduledTask = null;
-let isEvaluating = false;
-export async function runDailyBadgeEvaluation({ force = false } = {}) {
-  if (isEvaluating) {
-    AppLogger.warn("[Badges] Evaluation already in progress, skipping duplicate trigger.");
-    return { skipped: true, reason: "already_running" };
-  }
-  isEvaluating = true;
-  try {
-    const now = new Date();
-    const todayKey = getDhakaDateKey(now);
-    if (!force) {
-      const autoStates = await BadgeState.find({
-        badgeSlug: { $ne: BADGE_SLUGS.ARCHITECT },
-      })
-        .select("lastEvaluatedDateKey")
-        .lean();
-      const allAlreadyEvaluatedToday =
-        autoStates.length > 0 &&
-        autoStates.every((s) => s.lastEvaluatedDateKey === todayKey);
-      if (allAlreadyEvaluatedToday) {
-        await syncBadgesToRedis();
-        return {
-          skipped: true,
-          reason: "already_evaluated_today",
-          dateKey: todayKey,
-        };
-      }
-    }
-    const result = await evaluateAllAutomaticBadges(now);
-    const redisSummary = await syncBadgesToRedis();
-    AppLogger.info("[Badges] Daily evaluation complete", {
-      dateKey: result.dateKey,
-      badgedUsersCount: redisSummary.badgedUsersCount,
-      summary: result.summary,
-    });
-    return {
-      skipped: false,
-      ...result,
-      redisSummary,
-    };
-  } finally {
-    isEvaluating = false;
-  }
-}
-export async function initBadgeScheduler({ cronExpression = "5 0 * * *" } = {}) {
-  await ensureDefaultBadgeStates();
-  await syncBadgesToRedis();
-  const autoStates = await BadgeState.find({
-    badgeSlug: { $ne: BADGE_SLUGS.ARCHITECT },
-  })
-    .select("badgeSlug holders lastEvaluatedDateKey")
-    .lean();
-  const hasAnyThronedPlayer = autoStates.some(
-    (s) => Array.isArray(s.holders) && s.holders.length > 0
-  );
-  const hasAnyPriorEvaluation = autoStates.some((s) =>
-    Boolean(s.lastEvaluatedDateKey)
-  );
-  if (!hasAnyThronedPlayer && !hasAnyPriorEvaluation) {
-    AppLogger.info("[Badges] No throned holders found on boot. Running initial evaluation...");
-    await runDailyBadgeEvaluation({ force: true });
-  } else {
-    AppLogger.info("[Badges] Existing throned holders/state found. Skipping startup evaluation.");
-  }
-  if (scheduledTask) {
-    scheduledTask.stop();
-  }
-  scheduledTask = cron.schedule(
-    cronExpression,
-    async () => {
-      try {
-        await runDailyBadgeEvaluation({ force: false });
-      } catch (err) {
-        AppLogger.error("[Badges] Scheduled daily evaluation failed", err);
-      }
-    },
-    {
-      timezone: BADGE_TIMEZONE,
-    }
-  );
-  AppLogger.info(`[Badges] Daily cron scheduled (${cronExpression} ${BADGE_TIMEZONE}).`);
-  return scheduledTask;
-}
-```
-
-## File: src/modules/profile/badges/badge.evaluator.js
-```javascript
-import mongoose from "mongoose";
-import { BadgeState } from "./badgeState.model.js";
-import { BadgeHistory } from "./badgeHistory.model.js";
-import { User } from "../../../models/user.model.js";
-import { BattleReport } from "../../../models/battleReport.model.js";
-import { BattleHistory } from "../../../models/battleHistory.model.js";
-import {
-  BADGE_SLUGS,
-  BADGE_HISTORY_EVENTS,
-  DEFAULT_BADGE_DEFINITIONS,
-  BUTCHER_WINDOW_DAYS,
-  DEADEYE_MIN_BATTLES,
-  PREVIOUS_HOLDERS_LIMIT,
-  getDhakaDateKey,
-  getDhakaDayStartUtc,
-} from "./badge.config.js";
-export async function ensureDefaultBadgeStates() {
-  for (const def of DEFAULT_BADGE_DEFINITIONS) {
-    await BadgeState.updateOne(
-      { badgeSlug: def.badgeSlug },
-      {
-        $setOnInsert: {
-          badgeSlug: def.badgeSlug,
-          maxHolders: def.maxHolders,
-          evaluationMetric: def.evaluationMetric,
-          evaluationProcess: def.evaluationProcess,
-          holders: [],
-          previousHolders: [],
-          lastEvaluatedDateKey: null,
-        },
-      },
-      { upsert: true }
-    );
-  }
-}
-// FIX 2: Changed isDeleted to status: "ACTIVE"
-async function getActiveUserIdSet(candidateIds) {
-  const uniqueIds = Array.from(
-    new Set(
-      (candidateIds || [])
-        .filter((id) => id && mongoose.Types.ObjectId.isValid(String(id)))
-        .map((id) => String(id))
-    )
-  );
-  if (uniqueIds.length === 0) return new Set();
-  const users = await User.find({
-    _id: { $in: uniqueIds },
-    status: "ACTIVE", // FIX: User model uses status, not isDeleted
-  })
-    .select("_id")
-    .lean();
-  return new Set(users.map((u) => String(u._id)));
-}
-function selectTopHolders(candidates, maxHolders, dateKey, now = new Date()) {
-  const sorted = [...candidates].sort((a, b) => {
-    if (b.primaryMetric !== a.primaryMetric) return b.primaryMetric - a.primaryMetric;
-    const secA = a.secondaryMetric ?? 0;
-    const secB = b.secondaryMetric ?? 0;
-    if (secB !== secA) return secB - secA;
-    return String(a.userId).localeCompare(String(b.userId));
-  });
-  return sorted.slice(0, maxHolders).map((item, idx) => ({
-    userId: new mongoose.Types.ObjectId(String(item.userId)),
-    rank: idx + 1,
-    metricValue: item.primaryMetric,
-    sampleSize: item.sampleSize ?? null,
-    assignedDateKey: dateKey,
-    assignedAt: now,
-  }));
-}
-// FIX 3: Use Aggregation with $limit to prevent OOM
-export async function evaluateKingBadge(maxHolders, dateKey, now = new Date()) {
-  const reports = await BattleReport.aggregate([
-    { $match: { battle_points: { $gt: 0 } } },
-    { $sort: { battle_points: -1, "battle_count.win": -1 } },
-    { $limit: maxHolders * 10 } // Fetch a buffer to account for inactive users
-  ]);
-  const activeSet = await getActiveUserIdSet(reports.map((r) => r.user_id));
-  const candidates = reports
-    .filter((r) => activeSet.has(String(r.user_id)))
-    .map((r) => ({
-      userId: String(r.user_id),
-      primaryMetric: Number(r.battle_points) || 0,
-      secondaryMetric: Number(r.battle_count?.win) || 0,
-      sampleSize: null,
-    }));
-  return selectTopHolders(candidates, maxHolders, dateKey, now);
-}
-export async function evaluateButcherBadge(maxHolders, dateKey, now = new Date()) {
-  const windowStartUtc = getDhakaDayStartUtc(BUTCHER_WINDOW_DAYS - 1, now);
-  // FIX 3: Sort and limit in DB
-  // Inside evaluateButcherBadge
-const winAgg = await BattleHistory.aggregate([
-  { $match: { 
-      createdAt: { $gte: windowStartUtc, $lte: now }, 
-      winner: { $nin: [null, "DRAW"] }, // FIX: Explicitly exclude draws and nulls
-      isForfeit: { $ne: true } 
-  }},
-  // ... rest of the aggregation
-    { $group: { _id: "$winner", winsCount: { $sum: 1 } } },
-    { $sort: { winsCount: -1 } },
-    { $limit: maxHolders * 10 }
-  ]);
-  const activeSet = await getActiveUserIdSet(winAgg.map((w) => w._id));
-  const eligibleIds = winAgg.map((w) => String(w._id)).filter((id) => activeSet.has(id));
-  if (eligibleIds.length === 0) return [];
-  const reports = await BattleReport.find({ user_id: { $in: eligibleIds } }).select("user_id battle_points").lean();
-  const pointsByUser = new Map(reports.map((r) => [String(r.user_id), Number(r.battle_points) || 0]));
-  const candidates = winAgg
-    .filter((w) => activeSet.has(String(w._id)))
-    .map((w) => {
-      const uid = String(w._id);
-      return {
-        userId: uid,
-        primaryMetric: Number(w.winsCount) || 0,
-        secondaryMetric: pointsByUser.get(uid) ?? 0,
-        sampleSize: Number(w.winsCount) || 0,
-      };
-    });
-  return selectTopHolders(candidates, maxHolders, dateKey, now);
-}
-export async function evaluateTitanBadge(maxHolders, dateKey, now = new Date()) {
-  // FIX 3: Use Aggregation with $limit
-  const reports = await BattleReport.aggregate([
-    { $match: { "streak.currentStreak": { $gt: 0 } } },
-    { $sort: { "streak.currentStreak": -1, battle_points: -1 } },
-    { $limit: maxHolders * 10 }
-  ]);
-  const activeSet = await getActiveUserIdSet(reports.map((r) => r.user_id));
-  const candidates = reports
-    .filter((r) => activeSet.has(String(r.user_id)))
-    .map((r) => ({
-      userId: String(r.user_id),
-      primaryMetric: Number(r.streak?.currentStreak) || 0,
-      secondaryMetric: Number(r.battle_points) || 0,
-      sampleSize: null,
-    }));
-  return selectTopHolders(candidates, maxHolders, dateKey, now);
-}
-export async function evaluateDeadEyeBadge(maxHolders, dateKey, now = new Date()) {
-  // FIX 3: Limit candidates to prevent N+1 query explosion
-  const countsAgg = await BattleHistory.aggregate([
-    { $unwind: "$players" },
-    { $group: { _id: "$players", battleCount: { $sum: 1 } } },
-    { $match: { battleCount: { $gte: DEADEYE_MIN_BATTLES } } },
-    { $sort: { battleCount: -1 } },
-    { $limit: 100 } // CRITICAL: Only evaluate top 100 most active players
-  ]);
-  if (countsAgg.length === 0) return [];
-  const activeSet = await getActiveUserIdSet(countsAgg.map((c) => c._id));
-  const eligibleIds = countsAgg.map((c) => String(c._id)).filter((id) => activeSet.has(id));
-  if (eligibleIds.length === 0) return [];
-  const reports = await BattleReport.find({ user_id: { $in: eligibleIds } }).select("user_id battle_points").lean();
-  const pointsByUser = new Map(reports.map((r) => [String(r.user_id), Number(r.battle_points) || 0]));
-  const candidates = [];
-  for (const uidStr of eligibleIds) {
-    const uidObj = new mongoose.Types.ObjectId(uidStr);
-    const recentBattles = await BattleHistory.find({ players: uidObj })
-      .sort({ createdAt: -1, _id: -1 })
-      .limit(DEADEYE_MIN_BATTLES)
-      .select("player_results")
-      .lean();
-    if (recentBattles.length < DEADEYE_MIN_BATTLES) continue;
-    let totalCorrect = 0;
-    let totalAnswered = 0;
-    for (const battle of recentBattles) {
-      // FIX 1: player_results is an OBJECT (dictionary), not an array!
-      const playerResultsObj = battle.player_results || {};
-      const myResult = playerResultsObj[uidStr];
-      if (!myResult) continue;
-      const correct = Number(myResult.correctAnswers ?? 0);
-      const answered = Number(myResult.answeredQuestions ?? (correct + Number(myResult.wrongAnswers ?? 0)));
-      totalCorrect += correct;
-      totalAnswered += answered;
-    }
-    const accuracyPct = totalAnswered > 0 ? Number(((totalCorrect / totalAnswered) * 100).toFixed(2)) : 0;
-    candidates.push({
-      userId: uidStr,
-      primaryMetric: accuracyPct,
-      secondaryMetric: pointsByUser.get(uidStr) ?? 0,
-      sampleSize: DEADEYE_MIN_BATTLES,
-    });
-  }
-  return selectTopHolders(candidates, maxHolders, dateKey, now);
-}
-// ... (Keep applyBadgeDiff and evaluateAllAutomaticBadges exactly as they are) ...
-/**
- * 3. TITAN: Highest currentStreak directly from BattleReport.
- */
-export async function evaluateTitanBadge(maxHolders, dateKey, now = new Date()) {
-  const reports = await BattleReport.find({
-    "streak.currentStreak": { $gt: 0 },
-  })
-    .select("user_id streak.currentStreak battle_points")
-    .lean();
-  const activeSet = await getActiveUserIdSet(reports.map((r) => r.user_id));
-  const candidates = reports
-    .filter((r) => activeSet.has(String(r.user_id)))
-    .map((r) => ({
-      userId: String(r.user_id),
-      primaryMetric: Number(r.streak?.currentStreak) || 0,
-      secondaryMetric: Number(r.battle_points) || 0,
-      sampleSize: null,
-    }));
-  return selectTopHolders(candidates, maxHolders, dateKey, now);
-}
-/**
- * 4. DEADEYE: Hard eligibility threshold of >= 50 battles.
- * Evaluates each eligible player's latest 50 battles and ranks by highest accuracy (%).
- */
-export async function evaluateDeadEyeBadge(
-  maxHolders,
-  dateKey,
-  now = new Date()
-) {
-  // Find users who have at least 50 battles recorded in BattleHistory
-  const countsAgg = await BattleHistory.aggregate([
-    { $unwind: "$players" },
-    {
-      $group: {
-        _id: "$players",
-        battleCount: { $sum: 1 },
-      },
-    },
-    {
-      $match: {
-        battleCount: { $gte: DEADEYE_MIN_BATTLES },
-      },
-    },
-  ]);
-  if (countsAgg.length === 0) return [];
-  const activeSet = await getActiveUserIdSet(countsAgg.map((c) => c._id));
-  const eligibleIds = countsAgg
-    .map((c) => String(c._id))
-    .filter((id) => activeSet.has(id));
-  if (eligibleIds.length === 0) return [];
-  const reports = await BattleReport.find({
-    user_id: { $in: eligibleIds },
-  })
-    .select("user_id battle_points")
-    .lean();
-  const pointsByUser = new Map(
-    reports.map((r) => [String(r.user_id), Number(r.battle_points) || 0])
-  );
-  const candidates = [];
-  for (const uidStr of eligibleIds) {
-    const uidObj = new mongoose.Types.ObjectId(uidStr);
-    // Fetch latest 50 battles for this user
-    const recentBattles = await BattleHistory.find({ players: uidObj })
-      .sort({ createdAt: -1, _id: -1 })
-      .limit(DEADEYE_MIN_BATTLES)
-      .select("player_results")
-      .lean();
-    if (recentBattles.length < DEADEYE_MIN_BATTLES) continue;
-    let totalCorrect = 0;
-    let totalAnswered = 0;
-    for (const battle of recentBattles) {
-      const results = Array.isArray(battle.player_results)
-        ? battle.player_results
-        : [];
-      const myResult = results.find(
-        (pr) => String(pr.user_id ?? pr.userId) === uidStr
-      );
-      if (!myResult) continue;
-      const correct = Number(myResult.correctAnswers ?? myResult.correct ?? 0);
-      const answered = Number(
-        myResult.answeredQuestions ??
-          myResult.answered ??
-          (correct + Number(myResult.wrongAnswers ?? myResult.wrong ?? 0))
-      );
-      totalCorrect += correct;
-      totalAnswered += answered;
-    }
-    const accuracyPct =
-      totalAnswered > 0
-        ? Number(((totalCorrect / totalAnswered) * 100).toFixed(2))
-        : 0;
-    candidates.push({
-      userId: uidStr,
-      primaryMetric: accuracyPct,
-      secondaryMetric: pointsByUser.get(uidStr) ?? 0,
-      sampleSize: DEADEYE_MIN_BATTLES,
-    });
-  }
-  return selectTopHolders(candidates, maxHolders, dateKey, now);
-}
-/**
- * Compares existing holders vs newly computed holders, updates BadgeState,
- * and writes BadgeHistory only if the holder lineup changed.
- */
-export async function applyBadgeDiff(
-  badgeStateDoc,
-  nextHolders,
-  dateKey,
-  now = new Date()
-) {
-  const prevHolders = Array.isArray(badgeStateDoc.holders)
-    ? badgeStateDoc.holders
-    : [];
-  const prevIds = prevHolders.map((h) => String(h.userId));
-  const nextIds = nextHolders.map((h) => String(h.userId));
-  const lineupChanged =
-    prevIds.length !== nextIds.length ||
-    prevIds.some((id, idx) => id !== nextIds[idx]);
-  if (!lineupChanged) {
-    // Still refresh metricValues/ranks & lastEvaluatedDateKey without spamming BadgeHistory
-    badgeStateDoc.holders = nextHolders;
-    badgeStateDoc.lastEvaluatedDateKey = dateKey;
-    await badgeStateDoc.save();
-    return { changed: false, eventType: null };
-  }
-  const nextIdSet = new Set(nextIds);
-  const removedHolders = prevHolders.filter(
-    (h) => !nextIdSet.has(String(h.userId))
-  );
-  const primaryNewHolderId =
-    nextHolders.length > 0 ? nextHolders[0].userId : null;
-  if (removedHolders.length > 0) {
-    const newPreviousEntries = removedHolders.map((oldH) => ({
-      userId: oldH.userId,
-      dethronedBy: primaryNewHolderId,
-      metricValue: oldH.metricValue,
-      heldFromDateKey: oldH.assignedDateKey || null,
-      lostOnDateKey: dateKey,
-      lostAt: now,
-    }));
-    badgeStateDoc.previousHolders = [
-      ...(badgeStateDoc.previousHolders || []),
-      ...newPreviousEntries,
-    ].slice(-PREVIOUS_HOLDERS_LIMIT);
-  }
-  let eventType = BADGE_HISTORY_EVENTS.AWARDED;
-  if (nextHolders.length === 0 && prevHolders.length > 0) {
-    eventType = BADGE_HISTORY_EVENTS.VACATED;
-  } else if (prevHolders.length > 0 && nextHolders.length > 0) {
-    eventType = BADGE_HISTORY_EVENTS.DETHRONED;
-  }
-  badgeStateDoc.holders = nextHolders;
-  badgeStateDoc.lastEvaluatedDateKey = dateKey;
-  await badgeStateDoc.save();
-  await BadgeHistory.create({
-    badgeSlug: badgeStateDoc.badgeSlug,
-    dateKey,
-    eventType,
-    toUserIds: nextHolders.map((h) => h.userId),
-    fromUserIds: removedHolders.map((h) => h.userId),
-    metricSnapshot:
-      nextHolders.length > 0
-        ? {
-            metricValue: nextHolders[0].metricValue,
-            sampleSize: nextHolders[0].sampleSize ?? null,
-          }
-        : null,
-  });
-  return { changed: true, eventType };
-}
-/**
- * Evaluates all automatic badges (King, Butcher, Titan, DeadEye).
- * Skips Architect (manual/system-controlled).
- */
-export async function evaluateAllAutomaticBadges(now = new Date()) {
-  await ensureDefaultBadgeStates();
-  const dateKey = getDhakaDateKey(now);
-  const states = await BadgeState.find({
-    badgeSlug: { $ne: BADGE_SLUGS.ARCHITECT },
-  });
-  const summary = {};
-  for (const state of states) {
-    let nextHolders = [];
-    switch (state.badgeSlug) {
-      case BADGE_SLUGS.KING:
-        nextHolders = await evaluateKingBadge(state.maxHolders, dateKey, now);
-        break;
-      case BADGE_SLUGS.BUTCHER:
-        nextHolders = await evaluateButcherBadge(
-          state.maxHolders,
-          dateKey,
-          now
-        );
-        break;
-      case BADGE_SLUGS.TITAN:
-        nextHolders = await evaluateTitanBadge(state.maxHolders, dateKey, now);
-        break;
-      case BADGE_SLUGS.DEADEYE:
-        nextHolders = await evaluateDeadEyeBadge(
-          state.maxHolders,
-          dateKey,
-          now
-        );
-        break;
-      default:
-        continue;
-    }
-    const diffResult = await applyBadgeDiff(state, nextHolders, dateKey, now);
-    summary[state.badgeSlug] = {
-      ...diffResult,
-      holdersCount: nextHolders.length,
-    };
-  }
-  return { dateKey, summary };
-}
-```
-
-## File: src/modules/profile/badges/badge.redis.js
-```javascript
-import { redis } from "../../../config/redis.js";
-import { BadgeState } from "./badgeState.model.js";
-import { User } from "../../../models/user.model.js";
-import { BADGE_SLUGS, DEFAULT_BADGE_DEFINITIONS } from "./badge.config.js";
-const REDIS_KEYS = Object.freeze({
-  ACTIVE_BY_USER: "badges:active_by_user",
-  CHAMPIONS_LIST: "badges:champions_list",
-});
-const BADGE_PRIORITY_ORDER = Object.freeze([
-  BADGE_SLUGS.ARCHITECT,
-  BADGE_SLUGS.KING,
-  BADGE_SLUGS.BUTCHER,
-  BADGE_SLUGS.TITAN,
-  BADGE_SLUGS.DEADEYE,
-]);
-function sortBadgesByPriority(badges) {
-  return [...badges].sort((a, b) => {
-    const idxA = BADGE_PRIORITY_ORDER.indexOf(a.slug);
-    const idxB = BADGE_PRIORITY_ORDER.indexOf(b.slug);
-    const prioA = idxA === -1 ? Number.MAX_SAFE_INTEGER : idxA;
-    const prioB = idxB === -1 ? Number.MAX_SAFE_INTEGER : idxB;
-    if (prioA !== prioB) return prioA - prioB;
-    return a.rank - b.rank;
-  });
-}
-function resolveEquippedStyle(preferredStyle, badges) {
-  if (!badges || badges.length === 0) return null;
-  if (preferredStyle && badges.some((b) => b.slug === preferredStyle)) {
-    return preferredStyle;
-  }
-  return badges[0].slug;
-}
-export async function syncBadgesToRedis() {
-  const badgeStates = await BadgeState.find({}).lean();
-  const userBadgeEntriesMap = new Map();
-  const allHolderUserIds = new Set();
-  for (const state of badgeStates) {
-    const holders = Array.isArray(state.holders) ? state.holders : [];
-    for (const h of holders) {
-      const uid = String(h.userId);
-      allHolderUserIds.add(uid);
-      if (!userBadgeEntriesMap.has(uid)) {
-        userBadgeEntriesMap.set(uid, []);
-      }
-      userBadgeEntriesMap.get(uid).push({
-        slug: state.badgeSlug,
-        rank: h.rank,
-        metricValue: h.metricValue,
-        sampleSize: h.sampleSize ?? null,
-        assignedDateKey: h.assignedDateKey,
-      });
-    }
-  }
-  const holderIdsArray = Array.from(allHolderUserIds);
-  const users =
-    holderIdsArray.length > 0
-      ? await User.find({ _id: { $in: holderIdsArray } })
-          .select("_id activeBadgeStyle name username avatar")
-          .lean()
-      : [];
-  const userDocMap = new Map(users.map((u) => [String(u._id), u]));
-  const hashEntries = {};
-  for (const [uid, rawBadges] of userBadgeEntriesMap.entries()) {
-    const sortedBadges = sortBadgesByPriority(rawBadges);
-    const userDoc = userDocMap.get(uid);
-    const equippedStyle = resolveEquippedStyle(
-      userDoc?.activeBadgeStyle ?? null,
-      sortedBadges
-    );
-    hashEntries[uid] = JSON.stringify({
-      badges: sortedBadges,
-      equippedStyle,
-    });
-  }
-  const stateBySlug = new Map(badgeStates.map((s) => [s.badgeSlug, s]));
-  const orderedSlugs = [
-    ...DEFAULT_BADGE_DEFINITIONS.map((d) => d.badgeSlug),
-    ...badgeStates
-      .map((s) => s.badgeSlug)
-      .filter(
-        (slug) => !DEFAULT_BADGE_DEFINITIONS.some((d) => d.badgeSlug === slug)
-      ),
-  ];
-  const championsList = orderedSlugs.map((slug) => {
-    const state = stateBySlug.get(slug);
-    const holders = Array.isArray(state?.holders) ? state.holders : [];
-    return {
-      badgeSlug: slug,
-      maxHolders: state?.maxHolders ?? 1,
-      evaluationMetric: state?.evaluationMetric ?? null,
-      lastEvaluatedDateKey: state?.lastEvaluatedDateKey ?? null,
-      holders: holders.map((h) => {
-        const u = userDocMap.get(String(h.userId));
-        return {
-          userId: String(h.userId),
-          rank: h.rank,
-          metricValue: h.metricValue,
-          sampleSize: h.sampleSize ?? null,
-          assignedDateKey: h.assignedDateKey,
-          user: u
-            ? {
-                id: String(u._id),
-                name: u.name ?? null,
-                username: u.username ?? null,
-                avatar: u.avatar ?? null,
-              }
-            : null,
-        };
-      }),
-    };
-  });
-// ... (Keep all the existing logic that builds hashEntries and championsList) ...
-  // FIX 4: Atomic Redis update to prevent cache flickering
-  const tempKey = `${REDIS_KEYS.ACTIVE_BY_USER}:temp`;
-  if (Object.keys(hashEntries).length > 0) {
-    await redis.hset(tempKey, hashEntries);
-    await redis.rename(tempKey, REDIS_KEYS.ACTIVE_BY_USER);
-  } else {
-    await redis.del(REDIS_KEYS.ACTIVE_BY_USER);
-  }
-  await redis.set(REDIS_KEYS.CHAMPIONS_LIST, JSON.stringify(championsList));
-  return {
-    badgedUsersCount: Object.keys(hashEntries).length,
-    championsCount: championsList.length,
-  };
-}
-// ... (Keep getUsersBadgeMap, getUserBadges, getChampionsList exactly as they are) ...
-export async function getUsersBadgeMap(userIds = []) {
-  const normalizedIds = Array.from(
-    new Set((userIds || []).filter(Boolean).map((id) => String(id)))
-  );
-  const result = {};
-  for (const id of normalizedIds) {
-    result[id] = { badges: [], equippedStyle: null };
-  }
-  if (normalizedIds.length === 0) return result;
-  const rawValues = await redis.hmget(
-    REDIS_KEYS.ACTIVE_BY_USER,
-    ...normalizedIds
-  );
-  normalizedIds.forEach((id, idx) => {
-    const raw = rawValues?.[idx];
-    if (!raw) return;
-    try {
-      const parsed = JSON.parse(raw);
-      const badges = Array.isArray(parsed.badges) ? parsed.badges : [];
-      result[id] = {
-        badges,
-        equippedStyle: parsed.equippedStyle ?? badges[0]?.slug ?? null,
-      };
-    } catch {
-      result[id] = { badges: [], equippedStyle: null };
-    }
-  });
-  return result;
-}
-export async function getUserBadges(userId) {
-  if (!userId) return { badges: [], equippedStyle: null };
-  const map = await getUsersBadgeMap([userId]);
-  return map[String(userId)] || { badges: [], equippedStyle: null };
-}
-export async function getChampionsList() {
-  const cached = await redis.get(REDIS_KEYS.CHAMPIONS_LIST);
-  if (cached) {
-    try {
-      return JSON.parse(cached);
-    } catch {
-      // fall through to resync
-    }
-  }
-  await syncBadgesToRedis();
-  const refreshed = await redis.get(REDIS_KEYS.CHAMPIONS_LIST);
-  return refreshed ? JSON.parse(refreshed) : [];
-}
-// ... (keep all existing code) ...
-/**
- * INSTANTLY removes a user's badge from the Redis cache.
- * Call this immediately if a user is banned, deleted, or restricted by an admin.
- */
-export async function revokeUserBadgeCache(userId) {
-  if (!userId) return;
-  await redis.hdel(REDIS_KEYS.ACTIVE_BY_USER, String(userId));
-}
-export { REDIS_KEYS, BADGE_PRIORITY_ORDER, resolveEquippedStyle };
-```
-
-## File: src/modules/profile/badges/badge.routes.js
-```javascript
-import { Router } from "express";
-import { authenticateUser } from "../../../middlewares/auth.middleware.js";
-import { verifyAdmin } from "../../../middlewares/admin.middleware.js";
-import {
-  getChampionsHandler,
-  getBadgeHistoryHandler,
-  getMyBadgesHandler,
-  updateMyBadgeStyleHandler,
-  setManualBadgeHandler,
-  triggerBadgeEvaluationHandler,
-} from "./badge.controller.js";
-const router = Router();
-// Public / Authenticated Showcase & Throne Log
-router.get("/champions", authenticateUser, getChampionsHandler);
-router.get("/history", authenticateUser, getBadgeHistoryHandler);
-// Current User Profile Badges & Equipped Aura Style
-router.get("/me", authenticateUser, getMyBadgesHandler);
-router.patch("/me/style", authenticateUser, updateMyBadgeStyleHandler);
-// Creator / Admin Controls (Architect assignment, maxHolders scaling, manual eval trigger)
-// router.put("/admin/:badgeSlug", authenticateUser, verifyAdmin, setManualBadgeHandler);
-// router.post("/admin/evaluate", authenticateUser, verifyAdmin, triggerBadgeEvaluationHandler);
-export default router;
-```
-
-## File: src/modules/profile/badges/badge.service.js
-```javascript
-import mongoose from "mongoose";
-import { ApiError } from "../../../utils/ApiError.js";
-import { User } from "../../../models/user.model.js";
-import { BadgeState } from "./badgeState.model.js";
-import { BadgeHistory } from "./badgeHistory.model.js";
-import {
-  BADGE_SLUGS,
-  BADGE_HISTORY_EVENTS,
-  PREVIOUS_HOLDERS_LIMIT,
-  getDhakaDateKey,
-} from "./badge.config.js";
-import {
-  getUserBadges,
-  getChampionsList,
-  syncBadgesToRedis,
-} from "./badge.redis.js";
-export async function getUserBadgeProfile(userId) {
-  return getUserBadges(userId);
-}
-export async function updateEquippedBadgeStyle(userId, badgeSlug) {
-  const uid = String(userId);
-  const current = await getUserBadges(uid);
-  if (badgeSlug !== null && badgeSlug !== undefined && badgeSlug !== "") {
-    const holdsBadge = current.badges.some((b) => b.slug === badgeSlug);
-    if (!holdsBadge) {
-      throw new ApiError(400, "You do not currently hold this badge.");
-    }
-  }
-  const normalizedStyle =
-    badgeSlug === undefined || badgeSlug === "" ? null : badgeSlug;
-  await User.updateOne(
-    { _id: uid },
-    { $set: { activeBadgeStyle: normalizedStyle } }
-  );
-  await syncBadgesToRedis();
-  return getUserBadges(uid);
-}
-export async function getChampionsShowcase() {
-  return getChampionsList();
-}
-export async function getRecentBadgeHistory({ limit = 20, badgeSlug = null } = {}) {
-  const filter = badgeSlug ? { badgeSlug } : {};
-  const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
-  return BadgeHistory.find(filter)
-    .sort({ createdAt: -1 })
-    .limit(safeLimit)
-    .populate("toUserIds", "_id name username avatar")
-    .populate("fromUserIds", "_id name username avatar")
-    .lean();
-}
-export async function setManualBadgeHolders({
-  badgeSlug = BADGE_SLUGS.ARCHITECT,
-  userIds = [],
-  maxHolders,
-  metricValue = 0,
-}) {
-  const state = await BadgeState.findOne({ badgeSlug });
-  if (!state) {
-    throw new ApiError(404, `Badge '${badgeSlug}' not found.`);
-  }
-  const now = new Date();
-  const dateKey = getDhakaDateKey(now);
-  if (maxHolders !== undefined && maxHolders !== null) {
-    const parsedMax = Number(maxHolders);
-    if (!Number.isInteger(parsedMax) || parsedMax < 1) {
-      throw new ApiError(400, "maxHolders must be an integer >= 1.");
-    }
-    state.maxHolders = parsedMax;
-  }
-  const uniqueIds = Array.from(
-    new Set((userIds || []).filter(Boolean).map((id) => String(id)))
-  );
-  for (const id of uniqueIds) {
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      throw new ApiError(400, `Invalid userId: ${id}`);
-    }
-  }
-// ... inside setManualBadgeHolders ...
-  const validUsers =
-    uniqueIds.length > 0
-      ? await User.find({ _id: { $in: uniqueIds }, status: "ACTIVE" }) // FIX 2
-          .select("_id")
-          .lean()
-      : [];
-// ... (Keep the rest of the function exactly as it is) ...
-  const validSet = new Set(validUsers.map((u) => String(u._id)));
-  const orderedValidIds = uniqueIds
-    .filter((id) => validSet.has(id))
-    .slice(0, state.maxHolders);
-  const prevHolders = Array.isArray(state.holders) ? state.holders : [];
-  const nextHolders = orderedValidIds.map((id, idx) => {
-    const existing = prevHolders.find((h) => String(h.userId) === id);
-    return {
-      userId: new mongoose.Types.ObjectId(id),
-      rank: idx + 1,
-      metricValue: existing ? existing.metricValue : Number(metricValue) || 0,
-      sampleSize: existing?.sampleSize ?? null,
-      assignedDateKey: existing?.assignedDateKey || dateKey,
-      assignedAt: existing?.assignedAt || now,
-    };
-  });
-  const prevIds = prevHolders.map((h) => String(h.userId));
-  const nextIds = nextHolders.map((h) => String(h.userId));
-  const lineupChanged =
-    prevIds.length !== nextIds.length ||
-    prevIds.some((id, idx) => id !== nextIds[idx]);
-  if (lineupChanged) {
-    const nextIdSet = new Set(nextIds);
-    const removedHolders = prevHolders.filter(
-      (h) => !nextIdSet.has(String(h.userId))
-    );
-    const primaryNewHolderId =
-      nextHolders.length > 0 ? nextHolders[0].userId : null;
-    if (removedHolders.length > 0) {
-      const archived = removedHolders.map((oldH) => ({
-        userId: oldH.userId,
-        dethronedBy: primaryNewHolderId,
-        metricValue: oldH.metricValue,
-        heldFromDateKey: oldH.assignedDateKey || null,
-        lostOnDateKey: dateKey,
-        lostAt: now,
-      }));
-      state.previousHolders = [
-        ...(state.previousHolders || []),
-        ...archived,
-      ].slice(-PREVIOUS_HOLDERS_LIMIT);
-    }
-    await BadgeHistory.create({
-      badgeSlug,
-      dateKey,
-      eventType: BADGE_HISTORY_EVENTS.MANUAL_SET,
-      toUserIds: nextHolders.map((h) => h.userId),
-      fromUserIds: removedHolders.map((h) => h.userId),
-      metricSnapshot: { maxHolders: state.maxHolders },
-    });
-  }
-  state.holders = nextHolders;
-  state.lastEvaluatedDateKey = dateKey;
-  await state.save();
-  await syncBadgesToRedis();
-  return {
-    badgeSlug: state.badgeSlug,
-    maxHolders: state.maxHolders,
-    holders: state.holders,
-    lastEvaluatedDateKey: state.lastEvaluatedDateKey,
-  };
-}
-```
-
-## File: src/modules/profile/badges/badgeHistory.model.js
-```javascript
-import mongoose from "mongoose";
-const badgeHistorySchema = new mongoose.Schema(
-  {
-    badgeSlug: {
-      type: String,
-      required: true,
-      index: true,
-    },
-    dateKey: {
-      type: String, // "YYYY-MM-DD" in Asia/Dhaka
-      required: true,
-      index: true,
-    },
-    eventType: {
-      type: String,
-      required: true,
-      enum: ["AWARDED", "DETHRONED", "VACATED", "MANUAL_SET"],
-    },
-    toUserIds: [
-      {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: "User",
-      },
-    ],
-    fromUserIds: [
-      {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: "User",
-      },
-    ],
-    metricSnapshot: {
-      type: mongoose.Schema.Types.Mixed,
-      default: null, // e.g. { metricValue: 92.5, sampleSize: 50 }
-    },
-  },
-  {
-    timestamps: { createdAt: true, updatedAt: false },
-  }
-);
-badgeHistorySchema.index({ badgeSlug: 1, createdAt: -1 });
-export const BadgeHistory = mongoose.model("BadgeHistory", badgeHistorySchema);
-```
-
-## File: src/modules/profile/badges/badgeState.model.js
-```javascript
-import mongoose from "mongoose";
-import { EVALUATION_METRICS } from "./badge.config.js";
-const holderEntrySchema = new mongoose.Schema(
-  {
-    userId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      required: true,
-    },
-    rank: {
-      type: Number,
-      required: true,
-      min: 1,
-    },
-    metricValue: {
-      type: Number,
-      required: true,
-      default: 0,
-    },
-    sampleSize: {
-      type: Number,
-      default: null,
-    },
-    assignedDateKey: {
-      type: String,
-      required: true,
-    },
-    assignedAt: {
-      type: Date,
-      required: true,
-      default: Date.now,
-    },
-  },
-  { _id: false }
-);
-const previousHolderSchema = new mongoose.Schema(
-  {
-    userId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      required: true,
-    },
-    dethronedBy: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      default: null,
-    },
-    metricValue: {
-      type: Number,
-      default: 0,
-    },
-    heldFromDateKey: {
-      type: String,
-      default: null,
-    },
-    lostOnDateKey: {
-      type: String,
-      required: true,
-    },
-    lostAt: {
-      type: Date,
-      required: true,
-      default: Date.now,
-    },
-  },
-  { _id: false }
-);
-const badgeStateSchema = new mongoose.Schema(
-  {
-    badgeSlug: {
-      type: String,
-      required: true,
-      unique: true,
-      trim: true,
-    },
-    maxHolders: {
-      type: Number,
-      required: true,
-      default: 1,
-      min: 1,
-    },
-    evaluationMetric: {
-      type: String,
-      required: true,
-      enum: Object.values(EVALUATION_METRICS),
-    },
-    evaluationProcess: {
-      type: String,
-      default: "",
-    },
-    holders: {
-      type: [holderEntrySchema],
-      default: [],
-    },
-    previousHolders: {
-      type: [previousHolderSchema],
-      default: [],
-    },
-    lastEvaluatedDateKey: {
-      type: String,
-      default: null,
-    },
-  },
-  {
-    timestamps: true,
-  }
-);
-badgeStateSchema.index({ "holders.userId": 1 });
-export const BadgeState = mongoose.model("BadgeState", badgeStateSchema);
-```
-
-## File: src/modules/user/friendship.utils.js
-```javascript
-export const relationFrom = (entries, otherId) => (entries || [])
-    .filter((item) => String(item.user) === String(otherId))
-    .reduce((latest, item) => {
-        if (!latest) return item;
-        const toTimestamp = (entry) => {
-            const value = new Date(entry.updatedAt || 0).getTime();
-            return Number.isFinite(value) ? value : 0;
-        };
-        const latestAt = toTimestamp(latest);
-        const itemAt = toTimestamp(item);
-        return itemAt >= latestAt ? item : latest;
-    }, null);
-export const uniqueFriendIds = (entries) => [...new Set((entries || []).map((item) => String(item.user)))];
-export const resolveFriendStatus = (viewerEntry, targetEntry, viewerId, targetId) => {
-    const candidates = [
-        { entry: viewerEntry, fallback: "pending_sent" },
-        { entry: targetEntry, fallback: "pending_received" }
-    ].filter(({ entry }) => entry);
-    if (!candidates.length) {
-        return { relationStatus: "none", friendStatus: "none", friendshipStatus: "none", requestSentAt: null };
-    }
-    const timestamp = (entry) => {
-        const value = new Date(entry.updatedAt || 0).getTime();
-        return Number.isFinite(value) ? value : 0;
-    };
-    const latestAt = Math.max(...candidates.map(({ entry }) => timestamp(entry)));
-    const latest = candidates.filter(({ entry }) => timestamp(entry) === latestAt);
-    if (latest.some(({ entry }) => entry.status === "accepted")) {
-        return { relationStatus: "accepted", friendStatus: "friends", friendshipStatus: "friends", requestSentAt: null };
-    }
-    if (latest.some(({ entry }) => entry.status === "rejected")) {
-        return { relationStatus: "rejected", friendStatus: "none", friendshipStatus: "none", requestSentAt: null };
-    }
-    const requested = latest.find(({ entry }) => entry.status === "requested" && (
-        entry.requestedBy
-            ? String(entry.requestedBy) === String(viewerId) || String(entry.requestedBy) === String(targetId)
-            : true
-    ));
-    if (!requested) return { relationStatus: "none", friendStatus: "none", friendshipStatus: "none", requestSentAt: null };
-    const { entry, fallback } = requested;
-    const sentByViewer = entry.requestedBy
-        ? String(entry.requestedBy) === String(viewerId)
-        : fallback === "pending_sent";
-    return {
-        relationStatus: "requested",
-        friendStatus: sentByViewer ? "pending_sent" : "pending_received",
-        friendshipStatus: sentByViewer ? "pending_out" : "pending_in",
-        requestSentAt: entry.updatedAt || null
-    };
+  }),
+  changePasswordSchema: z.object({
+    body: z.object({
+      currentPassword: z.string().trim().min(4, "Password must be at least 4 characters long.").max(100, "Password is too long."),
+      newPassword: z.string().trim().min(8, "Password must be at least 8 characters long.").max(100, "Password is too long.")
+    })
+  }),
+  emailSchema: z.object({
+    body: z.object({
+      email: z.string().trim().toLowerCase().email("Invalid email address.")
+    })
+  }),
+  setPasswordSchema: z.object({
+    body: z.object({
+      token: z.string().trim().min(1, "Setup token is required."),
+      password: z.string().trim().min(8, "Password must be at least 8 characters long.").max(100, "Password is too long."),
+      ...educationProfileFields
+    }).superRefine(validateEducationYear)
+  }),
 };
 ```
 
-## File: src/utils/enrichBadges.js
+## File: src/modules/auth/passwordReset.utils.js
 ```javascript
-import { getUsersBadgeMap, getUserBadges } from "../modules/profile/badges/badge.redis.js";
-/**
- * Attaches badge data to a single user object if they hold any badges.
- */
-export const attachBadgesToUser = (user, badgeMap) => {
-  if (!user) return user;
-  const uid = String(user._id || user.id);
-  const badgeData = badgeMap[uid];
-  // Only attach the field if they actually have badges
-  if (badgeData && badgeData.badges && badgeData.badges.length > 0) {
-    return {
-      ...user,
-      badge: {
-        equippedStyle: badgeData.equippedStyle,
-        badges: badgeData.badges
-      }
-    };
-  }
-  return user;
-};
-/**
- * Fetches badge data from Redis in bulk and attaches it to an array of users.
- */
-export const attachBadgesToUsers = async (users) => {
-  if (!users || users.length === 0) return [];
-  const ids = users.map(u => String(u._id || u.id)).filter(Boolean);
-  if (ids.length === 0) return users;
-  const badgeMap = await getUsersBadgeMap(ids);
-  return users.map(user => attachBadgesToUser(user, badgeMap));
-};
-```
-
-## File: src/utils/mobileGoogleAuth.js
-```javascript
-import crypto from "crypto";
-import { redis } from "../config/redis.js";
-import { serverConfig } from "../config/env.js";
-import { securityConfig } from "../config/env.js";
-const CODE_TTL_SECONDS = 60;
-const STATE_TTL_MS = 10 * 60 * 1000;
-const stateSecret = securityConfig.tokens.accessTokenSecret;
-export const isMobilePlatform = (req) =>
-    String(req?.get?.("X-Client-Platform") || "").trim().toLowerCase() === "mobile";
-export const isAllowedMobileRedirect = (redirect) => {
-    if (typeof redirect !== "string" || !redirect) return false;
-    if (serverConfig.mobileAppRedirects.includes(redirect)) return true;
-    if (serverConfig.env === "production") return false;
-    try {
-        const url = new URL(redirect);
-        return url.protocol === "exp:" || url.protocol === "khelba:";
-    } catch {
-        return false;
-    }
-};
-export const signMobileState = ({ redirect, state }) => {
-    const payload = {
-        mobile: true,
-        redirect,
-        state,
-        exp: Date.now() + STATE_TTL_MS
-    };
-    const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
-    const signature = crypto.createHmac("sha256", stateSecret).update(encoded).digest("base64url");
-    return `${encoded}.${signature}`;
-};
-export const verifyMobileState = (signedState) => {
-    if (typeof signedState !== "string") return null;
-    const parts = signedState.split(".");
-    if (parts.length !== 2) return null;
-    const [encoded, signature] = parts;
-    const expected = crypto.createHmac("sha256", stateSecret).update(encoded).digest("base64url");
-    const signatureBuffer = Buffer.from(signature);
-    const expectedBuffer = Buffer.from(expected);
-    if (signatureBuffer.length !== expectedBuffer.length
-        || !crypto.timingSafeEqual(signatureBuffer, expectedBuffer)) return null;
-    try {
-        const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
-        if (!payload.mobile || payload.exp < Date.now()) return null;
-        if (!isAllowedMobileRedirect(payload.redirect)) return null;
-        if (!/^[A-Za-z0-9_-]{16,128}$/.test(String(payload.state || ""))) return null;
-        return payload;
-    } catch {
-        return null;
-    }
-};
-export const buildAppRedirect = (redirect, params) => {
-    const url = new URL(redirect);
-    Object.entries(params).forEach(([key, value]) => {
-        if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
-    });
-    return url.toString();
-};
-export const issueMobileGoogleCode = async ({ userId, redirect }) => {
-    const code = crypto.randomBytes(32).toString("hex");
-    await redis.set(
-        `auth:mobile-google-code:${crypto.createHash("sha256").update(code).digest("hex")}`,
-        JSON.stringify({ userId: String(userId), redirect }),
-        "EX",
-        CODE_TTL_SECONDS,
-        "NX"
-    );
-    return code;
-};
-export const consumeMobileGoogleCode = async ({ code, redirect }) => {
-    if (!/^[a-f0-9]{64}$/i.test(String(code || ""))) return null;
-    if (typeof redirect !== "string" || !isAllowedMobileRedirect(redirect)) return null;
-    const key = `auth:mobile-google-code:${crypto.createHash("sha256").update(String(code)).digest("hex")}`;
-    const raw = await redis.getdel(key);
-    if (!raw) return null;
-    try {
-        const record = JSON.parse(raw);
-        return record.redirect === redirect ? record.userId : null;
-    } catch {
-        return null;
-    }
-};
+export const hasPasswordCredential = (user) =>
+    typeof user?.password === "string" && user.password.length > 0;
 ```
 
 ## File: docker/development-entrypoint.cjs
@@ -2598,6 +428,61 @@ done
 wait "$redis_pid"
 ```
 
+## File: scripts/migrate-chat-indexes.js
+```javascript
+import mongoose from "mongoose";
+import { dbConfig } from "../src/config/env.js";
+import { Chat } from "../src/models/chat.model.js";
+const isSingleFieldIndex = (index, field) => {
+    const entries = Object.entries(index.key || {});
+    return entries.length === 1 && entries[0][0] === field && entries[0][1] === 1;
+};
+const run = async () => {
+    Chat.schema.set("autoIndex", false);
+    await mongoose.connect(dbConfig.mongo.uri);
+    const collection = Chat.collection;
+    const duplicateChatKeys = await collection.aggregate([
+        { $match: { chatKey: { $type: "string" } } },
+        { $group: { _id: "$chatKey", count: { $sum: 1 } } },
+        { $match: { count: { $gt: 1 } } },
+        { $limit: 5 }
+    ]).toArray();
+    if (duplicateChatKeys.length) {
+        throw new Error(
+            `Cannot create unique chatKey index; duplicate keys exist: ${duplicateChatKeys.map(({ _id }) => _id).join(", ")}`
+        );
+    }
+    let indexes = await collection.indexes();
+    const chatKeyIndex = indexes.find((index) => isSingleFieldIndex(index, "chatKey"));
+    if (chatKeyIndex && (chatKeyIndex.unique !== true || chatKeyIndex.sparse !== true)) {
+        await collection.dropIndex(chatKeyIndex.name);
+    }
+    if (!chatKeyIndex || chatKeyIndex.unique !== true || chatKeyIndex.sparse !== true) {
+        await collection.createIndex({ chatKey: 1 }, { unique: true, sparse: true, name: "chatKey_1" });
+    }
+    indexes = await collection.indexes();
+    for (const index of indexes.filter((candidate) =>
+        isSingleFieldIndex(candidate, "participants") && candidate.unique === true
+    )) {
+        await collection.dropIndex(index.name);
+    }
+    indexes = await collection.indexes();
+    if (!indexes.some((index) => isSingleFieldIndex(index, "participants") && index.unique !== true)) {
+        await collection.createIndex({ participants: 1 }, { name: "participants_1" });
+    }
+    console.info("Chat indexes migrated. Chat documents were not modified.");
+    // console.log(dbConfig.mongo.chats.getIndexes())
+};
+run()
+    .catch((error) => {
+        console.error("Chat index migration failed:", error.message);
+        process.exitCode = 1;
+    })
+    .finally(async () => {
+        await mongoose.disconnect();
+    });
+```
+
 ## File: src/config/cloudinary.js
 ```javascript
 import { v2 as cloudinary } from 'cloudinary';
@@ -2623,166 +508,6 @@ export const getContextLogger = () => {
 export const getContextReqId = () => {
     return asyncLogStore.getStore()?.reqId || fallbackContextId;
 };
-```
-
-## File: src/config/db.js
-```javascript
-import mongoose from "mongoose";
-import { AppLogger } from "../utils/logger.js";
-import { dbConfig, serverConfig } from "./env.js";
-export const connectDB = async () => {
-  const uri = dbConfig.mongo.uri;
-  if (!uri) {
-    AppLogger.fatal("Application boot blocked: MONGODB_URI is missing from environment variables.", new Error("MONGODB_URI missing from env"), { component: "MongoDB" });
-    process.exit(1);
-  }
-  const processType = serverConfig.processType;
-  let poolOptions = {
-    serverSelectionTimeoutMS: 30000,
-    socketTimeoutMS: 30000,
-    maxIdleTimeMS: 30000,
-  }
-  if (processType === "api_server") {
-    poolOptions.minPoolSize = 5;
-    poolOptions.maxPoolSize = 50;
-  } else if (processType.includes("worker") || processType.includes("sync")) {
-    poolOptions.minPoolSize = 3;
-    poolOptions.maxPoolSize = 10;
-  } else {
-    poolOptions.minPoolSize = 1;
-    poolOptions.maxPoolSize = 5;
-  }
-  try {
-    await mongoose.connect(uri, poolOptions);
-  } catch (error) {
-    AppLogger.fatal("Application boot failed: Database cluster connection handshakes refused", error, { component: "MongoDB" });
-    process.exit(1);
-  }
-};
-mongoose.connection.on("error", (error) => {
-  AppLogger.error("Live database runtime engine encountered a connection pool execution fault", error, { component: "MongoDB" });
-});
-mongoose.connection.on("disconnected", () => {
-  AppLogger.warn("Database connection socket channel dropped state. State: DISCONNECTED", { component: "MongoDB" });
-});
-mongoose.connection.on("connected", () => {
-  AppLogger.info("Database connection socket channel established. State: CONNECTED", { component: "MongoDB" });
-});
-export const closeDB = async () => {
-  AppLogger.info("Initiating clean disconnection sequence on database cluster connection pool layers", { component: "MongoDB" });
-  await mongoose.connection.close();
-};
-```
-
-## File: src/config/env.js
-```javascript
-import "dotenv/config";
-import { cleanEnv, str, port, url, email, makeValidator } from "envalid";
-// 1. CORE STRICT STRUCTURAL VALIDATORS
-const hex64 = makeValidator((value) => {
-    const hexRegex = new RegExp("^[a-f0-9]{64}\$", "i");
-    if (!hexRegex.test(value)) {
-        throw new Error("Must be a valid 64-character hexadecimal security hash string.");
-    }
-    return value;
-});
-const originArray = makeValidator((value) => {
-    if (!value || typeof value !== "string") {
-        throw new Error("ALLOWED_ORIGINS must be a defined comma-separated string.");
-    }
-    const origins = value.split(",").map(origin => origin.trim());
-    const urlRegex = new RegExp("^https?:\\/\\/[^\\s\\/.?#].[^\\s]*\$", "i");
-    for (const origin of origins) {
-        if (!urlRegex.test(origin)) {
-            throw new Error(`Invalid CORS origin URL structure found: "${origin}"`);
-        }
-    }
-    return origins;
-});
-const gmailAppPassword = makeValidator((value) => {
-    const appPassRegex = new RegExp("^[a-z]{4}\\s[a-z]{4}\\s[a-z]{4}\\s[a-z]{4}\$");
-    if (!appPassRegex.test(value)) {
-        throw new Error("Must be a 16-character structured Google App Password (e.g., 'xxxx xxxx xxxx xxxx').");
-    }
-    return value;
-});
-const positiveInteger = makeValidator((value) => {
-    const parsed = Number(value);
-    if (!Number.isSafeInteger(parsed) || parsed < 1) {
-        throw new Error("Must be a positive integer.");
-    }
-    return parsed;
-});
-const nonNegativeInteger = makeValidator((value) => {
-    const parsed = Number(value);
-    if (!Number.isSafeInteger(parsed) || parsed < 0) {
-        throw new Error("Must be a non-negative integer.");
-    }
-    return parsed;
-});
-// 2. CENTRALIZED UPFRONT VALIDATION
-const validatedEnv = cleanEnv(process.env, {
-    NODE_ENV: str({ choices: ["development", "production", "test"], default: "development" }),
-    PROCESS_TYPE: str({ choices: ["api_server", "job_worker", "system_worker", "queue_sync"], default: "api_server" }),
-    PORT: port({ default: 3000 }),
-    WORKER_CONCURRENCY: positiveInteger({ default: 5 }),
-    WORKER_LOCK_DURATION_MS: positiveInteger({ default: 30000 }),
-    WORKER_LIMIT_MAX: nonNegativeInteger({ default: 50 }),
-    WORKER_LIMIT_DURATION_MS: positiveInteger({ default: 10000 }),
-    SERVICE_NAME: str({ default: "Khelba" }),
-    ACCESS_TOKEN_SECRET: hex64(),
-    REFRESH_TOKEN_SECRET: hex64(),
-    ACCESS_TOKEN_EXPIRY: positiveInteger({ default: 900 }),
-    REFRESH_TOKEN_EXPIRY: positiveInteger({ default: 604800 }),
-    SYSTEM_INTERNAL_SECRET: hex64(),
-    MAX_ALLOWED_SESSIONS: positiveInteger({ default: 1 }),
-    ALLOWED_ORIGINS: originArray(),
-    MOBILE_APP_REDIRECTS: str({ default: "khelba://auth/google" }),
-    FRONTEND_URL: url(),
-    GOOGLE_CLIENT_ID: str(),
-    GOOGLE_CLIENT_SECRET: str(),
-    GOOGLE_CALLBACK_URL: url(),
-    MONGODB_URI: url(),
-    REDIS_URL: url(),
-    CLOUDINARY_CLOUD_NAME: str(),
-    CLOUDINARY_API_KEY: str(),
-    CLOUDINARY_API_SECRET: str(),
-    EMAIL_USER: email(),
-    EMAIL_PASS: gmailAppPassword(),
-    LOG_LEVEL: str({ choices: ["fatal", "error", "warn", "info", "debug", "trace"], default: "info" })
-});
-// 3. STRUCTURED READ-ONLY DOMAIN CONFIGS
-export const serverConfig = Object.freeze({
-    env: validatedEnv.NODE_ENV,
-    processType: validatedEnv.PROCESS_TYPE,
-    port: validatedEnv.PORT,
-    serviceName: validatedEnv.SERVICE_NAME,
-    logLevel: validatedEnv.LOG_LEVEL,
-    frontendUrl: validatedEnv.FRONTEND_URL,
-    allowedOrigins: validatedEnv.ALLOWED_ORIGINS,
-    mobileAppRedirects: validatedEnv.MOBILE_APP_REDIRECTS.split(",").map((origin) => origin.trim()).filter(Boolean),
-    worker: {
-        concurrency: validatedEnv.WORKER_CONCURRENCY,
-        lockDurationMS: validatedEnv.WORKER_LOCK_DURATION_MS,
-        limitMax: validatedEnv.WORKER_LIMIT_MAX,
-        limitDurationMS: validatedEnv.WORKER_LIMIT_DURATION_MS,
-    },
-});
-export const securityConfig = Object.freeze({
-    tokens: {
-        // Natively converts standard hex strings into 32-byte binary buffers
-        accessTokenSecret: Buffer.from(validatedEnv.ACCESS_TOKEN_SECRET, "hex"),
-        refreshTokenSecret: Buffer.from(validatedEnv.REFRESH_TOKEN_SECRET, "hex"),
-        accessTokenExpiry: validatedEnv.ACCESS_TOKEN_EXPIRY,
-        refreshTokenExpiry: validatedEnv.REFRESH_TOKEN_EXPIRY,
-    },
-    systemSecret: validatedEnv.SYSTEM_INTERNAL_SECRET,
-    maxSessions: validatedEnv.MAX_ALLOWED_SESSIONS,
-});
-export const oauthConfig = Object.freeze({ google: { clientId: validatedEnv.GOOGLE_CLIENT_ID, clientSecret: validatedEnv.GOOGLE_CLIENT_SECRET, callbackUrl: validatedEnv.GOOGLE_CALLBACK_URL } });
-export const dbConfig = Object.freeze({ mongo: { uri: validatedEnv.MONGODB_URI }, redis: { url: validatedEnv.REDIS_URL } });
-export const storageConfig = Object.freeze({ cloudinary: { cloudName: validatedEnv.CLOUDINARY_CLOUD_NAME, apiKey: validatedEnv.CLOUDINARY_API_KEY, apiSecret: validatedEnv.CLOUDINARY_API_SECRET } });
-export const mailConfig = Object.freeze({ smtp: { user: validatedEnv.EMAIL_USER, pass: validatedEnv.EMAIL_PASS } });
 ```
 
 ## File: src/config/logger.js
@@ -2816,23 +541,6 @@ export const logger = pino({
         censor: "[REDACTED]"
     }
 });
-```
-
-## File: src/config/metrics.js
-```javascript
-import { metrics } from "@opentelemetry/api";
-let connectedBattleSockets = 0;
-metrics
-    .getMeter("khelba")
-    .createObservableGauge("khelba_battle_socket_connections", {
-        description: "Currently connected authenticated battle namespace sockets on this API instance."
-    })
-    .addCallback((result) => result.observe(connectedBattleSockets));
-export const setBattleSocketConnections = (count) => {
-    connectedBattleSockets = count;
-};
-// NEW: Getter for Admin Health Dashboard
-export const getBattleSocketConnections = () => connectedBattleSockets;
 ```
 
 ## File: src/config/passport.js
@@ -3092,6 +800,19 @@ export const VALID_USER_PROVIDERS = Object.values(GET_USER_PROVIDER);
 export const FRIEND_REQUEST_RESEND_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 ```
 
+## File: src/middlewares/admin.middleware.js
+```javascript
+import { ApiError } from "../utils/ApiError.js";
+import { asyncHandler } from "./asyncHandler.middleware.js";
+import { GET_USER_ROLES } from "../constants/user.constants.js";
+export const verifyAdmin = asyncHandler(async (req, res, next) => {
+  if (!req.user || req.user.role !== GET_USER_ROLES.ADMIN) {
+    throw new ApiError(403, "Access denied. Admin privileges required.").asWarn();
+  }
+  next();
+});
+```
+
 ## File: src/middlewares/asyncHandler.middleware.js
 ```javascript
 export const asyncHandler=(requestHandler)=>{
@@ -3165,6 +886,19 @@ import { ZodError } from "zod";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { AppLogger } from "../utils/logger.js";
 import { serverConfig } from "../config/env.js";
+export const isMongoUnavailable = (error) =>
+  [
+    "MongooseServerSelectionError",
+    "MongoServerSelectionError",
+    "MongoNetworkError",
+    "MongoNetworkTimeoutError",
+    "MongoNotConnectedError",
+    "MongoTopologyClosedError"
+  ].includes(error?.name) ||
+  (error?.name === "MongooseError" &&
+    /buffering timed out|bufferCommands\s*=\s*false|before initial connection is complete/i.test(
+      error?.message || ""
+    ));
 export const globalErrorHandler = async (error, req, res, next) => {
   if (res.headersSent) {
     return next(error);
@@ -3175,6 +909,7 @@ export const globalErrorHandler = async (error, req, res, next) => {
   const errorName = error?.name;
   const errorCode = error?.code;
   const errorMessage = error?.message;
+  const mongoUnavailable = isMongoUnavailable(error);
   const isRedisUnavailable =
     errorCode === "ECONNREFUSED" ||
     errorCode === "ETIMEDOUT" ||
@@ -3182,7 +917,11 @@ export const globalErrorHandler = async (error, req, res, next) => {
     /stream isn't writeable|redis.*connection.*closed|max retries per request/i.test(
       errorMessage || ""
     );
-  if (isRedisUnavailable) {
+  if (mongoUnavailable) {
+    statusCode = 503;
+    message = "Database service is temporarily unavailable. Please try again.";
+  }
+  else if (isRedisUnavailable) {
     statusCode = 503;
     message = "A required service is temporarily unavailable. Please try again.";
   }
@@ -3414,109 +1153,36 @@ export const validate = (schema) => (req, res, next) => {
 };
 ```
 
-## File: src/models/battleHistory.model.js
+## File: src/models/auditLog.model.js
 ```javascript
 import mongoose from "mongoose";
 import { serverConfig } from "../config/env.js";
-const battleHistorySchema = new mongoose.Schema(
-    {
-        battleId: { type: String, required: true, unique: true },
-        subject_code: { type: String, required: true },
-        chapter: { type: Number, required: true },
-        questions: { type: [mongoose.Schema.Types.Mixed], required: true },
-        players: [{ type: mongoose.Schema.Types.ObjectId, ref: "User", required: true }],
-        scores: { type: Map, of: Number, required: true },
-        players_answers: { type: mongoose.Schema.Types.Mixed, required: true },
-        winner: { type: String, required: true },
-        players_answers_durations: { type: mongoose.Schema.Types.Mixed, required: true },
-        player_results: { type: mongoose.Schema.Types.Mixed, required: true },
-        botuserid: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
-        isBot: { type: Boolean, default: false },
-        isForfeit: { type: Boolean, default: false },
-        forfeitedUserId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
-        finalizedAt: { type: Date, required: true }
+const auditLogSchema = new mongoose.Schema(
+  {
+    adminId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    action: { 
+      type: String, 
+      required: true, 
+      enum: [
+        "USER_BANNED", "USER_ACTIVATED", "USER_RESTRICTED", 
+        "ROLE_PROMOTED", "ROLE_DEMOTED", 
+        "BADGE_MANUAL_SET", "BADGE_EVALUATION_TRIGGERED",
+        "BADGE_CACHE_REVOKED", "DATABASE_CONNECTION_RETRY"
+      ],
+      index: true 
     },
-    {
-        timestamps: true,
-        autoIndex: serverConfig.env !== "production"
-    }
+    targetUserId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    metadata: { type: mongoose.Schema.Types.Mixed, default: {} },
+    ipAddress: { type: String, default: null },
+    userAgent: { type: String, default: null }
+  },
+  {
+    timestamps: true,
+    autoIndex: serverConfig.env !== "production"
+  }
 );
-// NEW: Compound index for Butcher Badge (evaluateButcherBadge)
-battleHistorySchema.index({ createdAt: 1, winner: 1 });
-// NEW: Compound index for DeadEye Badge (evaluateDeadEyeBadge)
-battleHistorySchema.index({ players: 1, createdAt: -1 });
-export const BattleHistory = mongoose.model("BattleHistory", battleHistorySchema);
-```
-
-## File: src/models/battleReport.model.js
-```javascript
-import mongoose from "mongoose";
-import { serverConfig } from "../config/env.js";
-const battleReportSchema = new mongoose.Schema(
-    {
-        user_id: {
-            type: mongoose.Schema.Types.ObjectId,
-            ref: "User",
-            required: true,
-            unique: true
-        },
-        battle_count: {
-            total: { type: Number, default: 0 },
-            draw: { type: Number, default: 0 },
-            losses: { type: Number, default: 0 },
-            win: { type: Number, default: 0 }
-        },
-        battle_points: { type: Number, default: 0 },
-        performance: {
-            answered_questions: { type: Number, default: 0 },
-            correct_answers: { type: Number, default: 0 },
-            wrong_answers: { type: Number, default: 0 },
-            timed_out_answers: { type: Number, default: 0 },
-            total_answer_time: { type: Number, default: 0 },
-            accuracy: { type: Number, default: 0 }
-        },
-        streak: {
-            currentStreak: { type: Number, default: 0 },
-            longest_streak: { type: Number, default: 0 },
-            lastMatchDate: { type: String, default: null },
-            timezone: { type: String, default: "Asia/Dhaka" }
-        }
-    },
-    {
-        timestamps: true,
-        autoIndex: serverConfig.env !== "production"
-    }
-);
-battleReportSchema.index({ battle_points: -1, user_id: 1 });
-battleReportSchema.index({ "streak.currentStreak": -1 });
-export const BattleReport = mongoose.model("BattleReport", battleReportSchema);
-```
-
-## File: src/models/chapterReport.model.js
-```javascript
-import mongoose from "mongoose";
-import { serverConfig } from "../config/env.js";
-const chapterReportSchema = new mongoose.Schema(
-    {
-        user_id: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
-        subject_code: { type: String, required: true },
-        chapter: { type: Number, required: true },
-        right_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Mcq" }], default: [] },
-        wrong_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Mcq" }], default: [] },
-        wrong_answers: { type: mongoose.Schema.Types.Mixed, default: {} },
-        total_right_answer: { type: Number, default: 0, min: 0 },
-        total_wrong_answer: { type: Number, default: 0, min: 0 }
-    },
-    {
-        timestamps: true,
-        autoIndex: serverConfig.env !== "production"
-    }
-);
-chapterReportSchema.index(
-    { user_id: 1, subject_code: 1, chapter: 1 },
-    { unique: true, name: "unique_user_subject_chapter_report" }
-);
-export const ChapterReport = mongoose.model("ChapterReport", chapterReportSchema);
+auditLogSchema.index({ createdAt: -1 });
+export const AuditLog = mongoose.model("AuditLog", auditLogSchema);
 ```
 
 ## File: src/models/chat.model.js
@@ -3538,63 +1204,180 @@ chatSchema.index({ chatKey: 1 }, { unique: true, sparse: true });
 export const Chat = mongoose.model("Chat", chatSchema);
 ```
 
-## File: src/models/mcq.model.js
+## File: src/models/cq.model.js
 ```javascript
 import mongoose from "mongoose";
-const questionSchema = new mongoose.Schema(
-    {
-        board: { type: String, default: null, uppercase: true },
-        college: { type: String, default: null, uppercase: true },
-        year: { type: Number, default: null },
-        question_number: { type: String, required: true },
-        context: { type: String, default: null },
-        question: { type: String, required: true },
-        options: {
-            type: [String],
-            required: true,
-            validate: {
-                validator: (v) => Array.isArray(v) && v.length > 0,
-                message: "Options must contain at least one string option."
-            }
-        },
-        sub_statements: { type: [String], default: undefined },
-        sub_question: { type: String, default: null },
-        has_image: { type: Boolean, default: false },
-        image: {
-            url: { type: String, default: null },
-            public_id: { type: String, default: null }
-        },
-        subject_code: { type: String, required: true },
-        chapter: { type: Number, required: true },
-        answer: { type: String, required: true }, // Expecting: "ক", "খ", "গ", or "ঘ"
-        // --- Verification tracking ---
-        verification: {
-            status: {
-                type: String,
-                enum: ["unverified", "verified", "flagged", "rejected"],
-                default: "unverified"
-            },
-            verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
-            verifiedAt: { type: Date, default: null },
-            note: { type: String, default: null }
-        },
-        explanation:{
-            type: String,
-            default:null
-        }
-    },
-    {
-        timestamps: true,
-        toJSON: { virtuals: true },
-        toObject: { virtuals: true }
-    }
+// UPDATED: Import the specific CQ connection
+import { cqConnection } from "../config/db.js";
+// Graceful fallback: If CQ DB is not configured, use the Main DB connection 
+// to prevent startup crashes.
+const connection = cqConnection || mongoose;
+const { Schema } = mongoose;
+const imageSchema = new Schema(
+  {
+    url: { type: String, default: null, trim: true },
+    public_id: { type: String, default: null, trim: true }
+  },
+  { _id: false }
 );
-// ==========================================
-//           PERFORMANCE INDEXES             
-// ==========================================
-// Primary query read path for battle logic loops
-questionSchema.index({ subject_code: 1, chapter: 1 });
-export const Mcq = mongoose.model("Mcq", questionSchema);
+const verificationSchema = new Schema(
+  {
+    status: {
+      type: String,
+      enum: ["unverified", "verified", "flagged", "rejected"],
+      default: "unverified",
+      index: true
+    },
+    verifiedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    verifiedAt: { type: Date, default: null },
+    note: { type: String, default: null, trim: true }
+  },
+  { _id: false }
+);
+const questionSchema = new Schema(
+  {
+    // Original exam/source metadata.
+    board: { type: String, default: null, trim: true, uppercase: true },
+    college: { type: String, default: null, trim: true },
+    year: { type: Number, default: null, min: 1900, max: 2200 },
+    exam_session: { type: String, default: null, trim: true, uppercase: true },
+    paper: { type: String, default: null, trim: true },
+    exam_id: { type: String, default: null, trim: true },
+    source_url: { type: String, default: null, trim: true },
+    question_number: { type: String, required: true, trim: true },
+    context: { type: String, default: null },
+    questions: {
+      type: [{ type: String, trim: true }],
+      required: true,
+      validate: {
+        validator: (value) => Array.isArray(value) && value.length > 0,
+        message: "A CQ must contain at least one question/sub-question."
+      }
+    },
+    has_image: { type: Boolean, default: false },
+    image: { type: imageSchema, default: () => ({}) },
+    subject_code: { type: String, required: true, trim: true, uppercase: true },
+    subject_name: { type: String, default: null, trim: true },
+    education_level: { type: String, enum: ["SSC", "HSC", "OTHER", null], default: null },
+    chapter: { type: Number, required: true, min: 0 },
+    answers: {
+      type: Map,
+      of: String,
+      default: null
+    },
+    // Practice-pattern classification
+    unique: { type: Boolean, default: false },
+    most_frequent: { type: Boolean, default: false },
+    practice_priority: {
+      type: String,
+      enum: [
+        "most_frequent_unique",
+        "unique",
+        "additional_practice",
+        "pending_review"
+      ],
+      default: "pending_review",
+      index: true
+    },
+    practice_pattern_id: { type: String, default: null, trim: true },
+    practice_pattern_label: { type: String, default: null, trim: true },
+    practice_pattern_signature: { type: String, default: null, trim: true },
+    practice_pattern_size: { type: Number, default: null, min: 1 },
+    practice_representative_id: {
+      type: Schema.Types.ObjectId,
+      ref: "Cq",
+      default: null
+    },
+    frequency_count: { type: Number, default: null, min: 0 },
+    frequency_record_count: { type: Number, default: null, min: 0 },
+    frequency_exam_count: { type: Number, default: null, min: 0 },
+    frequency_rank: { type: Number, default: null, min: 1 },
+    frequency_rate_percent: { type: Number, default: null, min: 0, max: 100 },
+    frequency_basis: {
+      type: String,
+      enum: ["distinct_exam_papers", "cq_record_count", null],
+      default: null
+    },
+    frequency_group_size: { type: Number, default: null, min: 1 },
+    frequency_representative_id: {
+      type: Schema.Types.ObjectId,
+      ref: "Cq",
+      default: null
+    },
+    frequency_topic: { type: String, default: null, trim: true },
+    classification_status: {
+      type: String,
+      enum: ["pending", "complete", "incomplete"],
+      default: "pending",
+      index: true
+    },
+    classification_version: { type: String, default: null, trim: true },
+    classified_at: { type: Date, default: null },
+    // --- Verification tracking ---
+    verification: {
+      type: verificationSchema,
+      default: () => ({})
+    }
+  },
+  {
+    timestamps: true,
+    toJSON: { virtuals: true, flattenMaps: true },
+    toObject: { virtuals: true, flattenMaps: true }
+  }
+);
+questionSchema.pre("validate", function (next) {
+  if (!this.exam_id && this.year && this.subject_code && (this.board || this.college)) {
+    const source = this.board
+      ? `BOARD:${String(this.board).trim().toUpperCase()}`
+      : `COLLEGE:${String(this.college).trim()}`;
+    const paper = this.paper ? String(this.paper).trim().toUpperCase() : "UNSPECIFIED_PAPER";
+    const session = this.exam_session
+      ? String(this.exam_session).trim().toUpperCase()
+      : "UNSPECIFIED_SESSION";
+    this.exam_id = [source, this.year, this.subject_code, paper, session].join("|");
+  }
+  next();
+});
+// PERFORMANCE INDEXES
+questionSchema.index({ subject_code: 1, chapter: 1, _id: 1 });
+questionSchema.index(
+  { subject_code: 1, chapter: 1, frequency_rank: 1 },
+  {
+    name: "chapter_frequent_representatives",
+    partialFilterExpression: { unique: true, most_frequent: true }
+  }
+);
+questionSchema.index(
+  { subject_code: 1, chapter: 1, _id: 1 },
+  {
+    name: "chapter_unique_representatives",
+    partialFilterExpression: { unique: true }
+  }
+);
+questionSchema.index(
+  { subject_code: 1, chapter: 1, practice_priority: 1, _id: 1 },
+  { name: "chapter_practice_priority" }
+);
+questionSchema.index(
+  { exam_id: 1 },
+  { name: "exam_paper_lookup", partialFilterExpression: { exam_id: { $type: "string" } } }
+);
+questionSchema.index({ board: 1, year: 1, subject_code: 1, paper: 1, exam_session: 1 });
+questionSchema.index({ college: 1, year: 1, subject_code: 1, paper: 1, exam_session: 1 });
+questionSchema.index({ subject_code: 1, year: 1, question_number: 1 });
+questionSchema.index(
+  { "verification.status": 1, subject_code: 1, chapter: 1 },
+  { name: "unverified_cq_backlog", partialFilterExpression: { "verification.status": "unverified" } }
+);
+questionSchema.index(
+  { questions: "text", context: "text" },
+  {
+    weights: { questions: 10, context: 3 },
+    name: "CqTextSearch"
+  }
+);
+// CRITICAL: Bind strictly to the CQ DB connection
+export const Cq = connection.model("Cq", questionSchema);
 ```
 
 ## File: src/models/notification.model.js
@@ -3612,7 +1395,7 @@ const notificationSchema = new mongoose.Schema({
 }, { versionKey: false, autoIndex: serverConfig.env !== "production" });
 notificationSchema.index({ recipient: 1, createdAt: -1 });
 notificationSchema.index({ recipient: 1, seen: 1, createdAt: -1 });
-notificationSchema.index({ seenAt: 1 }, { expireAfterSeconds: 3600, partialFilterExpression: { seenAt: { $type: "date" } } });
+notificationSchema.index({ recipient: 1, type: 1, createdAt: -1 });
 export const Notification = mongoose.model("Notification", notificationSchema);
 ```
 
@@ -3680,191 +1463,6 @@ sessionSchema.methods.isRefreshTokenCorrect = async function (plainToken) {
   return storedHash.length === hashedInput.length && crypto.timingSafeEqual(hashedInput, storedHash);
 };
 export const Session = mongoose.model("Session", sessionSchema);
-```
-
-## File: src/models/subjectReport.model.js
-```javascript
-import mongoose from "mongoose";
-import { serverConfig } from "../config/env.js";
-const subjectChapterSchema = new mongoose.Schema({
-    chapter: { type: Number, required: true },
-    chapter_report_id: {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: "ChapterReport",
-        required: true
-    }
-}, { _id: false });
-const subjectReportSchema = new mongoose.Schema(
-    {
-        user_id: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
-        subject_code: { type: String, required: true },
-        chapters_data: { type: [subjectChapterSchema], default: [] }
-    },
-    {
-        timestamps: true,
-        autoIndex: serverConfig.env !== "production"
-    }
-);
-subjectReportSchema.index(
-    { user_id: 1, subject_code: 1 },
-    { unique: true, name: "unique_user_subject_report" }
-);
-export const SubjectReport = mongoose.model("SubjectReport", subjectReportSchema);
-```
-
-## File: src/models/user.model.js
-```javascript
-import mongoose from "mongoose";
-import bcrypt from "bcryptjs";
-import {
-    VALID_USER_ROLES,
-    GET_USER_STATUS,
-    VALID_USER_STATUSES,
-    GET_USER_PROVIDER,
-    VALID_USER_PROVIDERS,
-    GET_USER_TIERS,
-    VALID_USER_TIERS,
-    GET_USER_ROLES
-} from "../constants/user.constants.js";
-import { securityConfig, serverConfig } from "../config/env.js";
-import { EncryptJWT } from "jose"; // High performance token encryption factory
-const ACCESS_TOKEN_EXPIRY = securityConfig.tokens.accessTokenExpiry;
-const REFRESH_TOKEN_EXPIRY = securityConfig.tokens.refreshTokenExpiry;
-const ACCESS_TOKEN_SECRET = securityConfig.tokens.accessTokenSecret;
-const REFRESH_TOKEN_SECRET = securityConfig.tokens.refreshTokenSecret;
-const userSchema = new mongoose.Schema(
-    {
-        username: {
-            type: String,
-            unique: true,
-            required: [true, "Username is required"],
-            trim: true,
-            lowercase: true,
-            minlength: [3, "Username must be at least 3 characters"],
-        },
-        usernameChangedAt: {
-            type: Date,
-            default: null
-        },
-        email: {
-            type: String,
-            unique: true,
-            required: [true, "Email is required"],
-            lowercase: true,
-            trim: true
-            // Redundant Mongoose regex matching stripped! Handled cleanly upfront by Zod.
-        },
-        password: {
-            type: String,
-            minlength: [4, "Password must be at least 4 characters"],
-            select: false
-        },
-        provider: {
-            type: String,
-            enum: VALID_USER_PROVIDERS,
-            default: GET_USER_PROVIDER.LOCAL,
-            required: true
-        },
-        oauthId: {
-            type: String,
-            unique: true,
-            sparse: true
-        },
-        role: {
-            type: String,
-            enum: {
-                values: VALID_USER_ROLES,
-                message: "{VALUE} is not a supported role"
-            },
-            default: GET_USER_ROLES.MEMBER
-        },
-        tier: {
-            type: String,
-            required: true,
-            enum: {
-                values: VALID_USER_TIERS,
-                message: "{VALUE} is not a supported role"
-            },
-            default: GET_USER_TIERS.FREE
-        },
-        avatar: {
-            publicId: { type: String, required: false },
-            url: { type: String, required: false },
-            mimeType: { type: String, required: false }
-        },
-        passwordResetToken: { type: String, select: false },
-        passwordResetExpires: { type: Date, select: false },
-        tokenVersion: { type: Number, default: 1, required: true },
-        isEmailVerified: { type: Boolean, default: false, required: true },
-        status: {
-            type: String,
-            enum: {
-                values: VALID_USER_STATUSES,
-                message: "{VALUE} is not a supported account state status"
-            },
-            default: GET_USER_STATUS.ACTIVE
-        },
-        profile: {
-            institution: { type: String, trim: true, maxlength: 160, default: null },
-            bio: { type: String, trim: true, maxlength: 500, default: null },
-            gender: { type: String, trim: true, maxlength: 32, default: null },
-            education_level: { type: String, enum: ["SSC", "HSC", "SCHOOL"], default: "HSC" },
-            education_year: { type: Number, min: 1, max: 8, default: 1 },
-            education_stream: { type: String, enum: ["SCIENCE", "ARTS", "COMMERCE"], default: "SCIENCE" }
-        },
-        friends: [{
-            user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
-            status: { type: String, enum: ["requested", "accepted", "rejected"], required: true },
-            requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
-            updatedAt: { type: Date, default: Date.now }
-        }],
-        activeBadgeStyle: {
-            type: String,
-            default: null,
-            trim: true,
-        },
-    },
-    {
-        timestamps: true,
-        autoIndex: serverConfig.env !== "production"
-    }
-);
-userSchema.index({ role: 1, createdAt: -1 });
-userSchema.pre("save", async function () {
-    if (!this.isModified("password")) return;
-    try {
-        this.password = await bcrypt.hash(this.password, 12);
-    } catch (err) {
-        throw err;
-    }
-});
-userSchema.methods.isPasswordCorrect = async function (password) {
-    if (!this.password) return false;
-    return bcrypt.compare(password, this.password);
-};
-userSchema.methods.generateAccessToken = async function (sessionId) {
-    return new EncryptJWT({
-        userId: this._id.toString(),
-        sessionId: sessionId.toString(),
-        role: this.role,
-        tokenVersion: this.tokenVersion,
-        tier: this.tier
-    })
-        .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
-        .setExpirationTime(`${ACCESS_TOKEN_EXPIRY}s`)
-        .encrypt(ACCESS_TOKEN_SECRET);
-};
-userSchema.methods.generateRefreshToken = async function (sessionIdText) {
-    return new EncryptJWT({
-        userId: this._id.toString(),
-        sessionId: sessionIdText.toString(),
-        tokenVersion: this.tokenVersion
-    })
-        .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
-        .setExpirationTime(`${REFRESH_TOKEN_EXPIRY}s`)
-        .encrypt(REFRESH_TOKEN_SECRET);
-};
-export const User = mongoose.model("User", userSchema);
 ```
 
 ## File: src/modules/academic/academic.constants.js
@@ -3951,7 +1549,35 @@ export const AcademicController = {
         userId: userIdFrom(req),
         subjectCode: req.body.subject_code,
         chapters: req.body.chapters
-    }), "Practice progress reset."))
+    }), "Practice progress reset.")),
+    // ==========================================
+    //           CQ CONTROLLERS
+    // ==========================================
+    cqChapterSummary: asyncHandler(async (req, res) => send(res, await AcademicService.getCqChapterSummary({
+        userId: userIdFrom(req),
+        subjectCode: req.query.subject_code,
+        chapter: req.query.chapter
+    }), "CQ chapter summary retrieved.")),
+    cqQuestions: asyncHandler(async (req, res) => send(res, await AcademicService.getCqQuestions({
+        userId: userIdFrom(req),
+        subjectCode: req.query.subject_code,
+        chapter: req.query.chapter,
+        topicId: req.query.topic_id,
+        unique: req.query.unique,
+        limit: req.query.limit,
+        cursor: req.query.cursor
+    }), "CQ questions retrieved.")),
+    cqMarkDone: asyncHandler(async (req, res) => send(res, await AcademicService.markCqDone({
+        userId: userIdFrom(req),
+        subjectCode: req.body.subject_code,
+        chapter: req.body.chapter,
+        questionIds: req.body.question_ids
+    }), "CQ questions marked as complete.")),
+    cqResetProgress: asyncHandler(async (req, res) => send(res, await AcademicService.resetCqProgress({
+        userId: userIdFrom(req),
+        subjectCode: req.body.subject_code,
+        chapter: req.body.chapter
+    }), "CQ chapter progress reset."))
 };
 ```
 
@@ -3964,6 +1590,7 @@ import { AcademicController } from "./academic.controller.js";
 import { AcademicValidator } from "./academic.validator.js";
 export const academicRouter = Router();
 academicRouter.use(authenticateUser);
+// MCQ Routes
 academicRouter.get("/remaining-questions", validate(AcademicValidator.remaining), AcademicController.remaining);
 academicRouter.get("/chapter-questions", validate(AcademicValidator.allQuestions), AcademicController.allQuestions);
 academicRouter.post("/submit-answer", validate(AcademicValidator.submit), AcademicController.submit);
@@ -3974,17 +1601,26 @@ academicRouter.delete("/delete", validate(AcademicValidator.restart), AcademicCo
 academicRouter.post("/reset", validate(AcademicValidator.restart), AcademicController.restart);
 academicRouter.get("/report/summary", validate(AcademicValidator.summary), AcademicController.dashboardSummary);
 academicRouter.get("/report", validate(AcademicValidator.report), AcademicController.report);
+// ==========================================
+//           CQ ROUTES
+// ==========================================
+academicRouter.get("/cq/chapter-summary", validate(AcademicValidator.cqChapterSummary), AcademicController.cqChapterSummary);
+academicRouter.get("/cq/questions", validate(AcademicValidator.cqQuestions), AcademicController.cqQuestions);
+academicRouter.post("/cq/mark-done", validate(AcademicValidator.cqMarkDone), AcademicController.cqMarkDone);
+academicRouter.post("/cq/reset-progress", validate(AcademicValidator.cqResetProgress), AcademicController.cqResetProgress);
 ```
 
 ## File: src/modules/academic/academic.service.js
 ```javascript
 import mongoose from "mongoose";
 import { ApiError } from "../../utils/ApiError.js";
-import { ChapterReport } from "../../models/chapterReport.model.js";
-import { SubjectReport } from "../../models/subjectReport.model.js";
+import { AcademicSubjectReport } from "../../models/academicSubjectReport.model.js";
 import { Mcq } from "../../models/mcq.model.js";
+import { Cq } from "../../models/cq.model.js";
 import { ACADEMIC_ELIGIBLE_QUESTION_FILTER } from "./academic.constants.js";
 import { StreakService } from "../../services/streak.service.js";
+const UNCLASSIFIED_TOPIC_ID = "unclassified";
+const UNCLASSIFIED_TOPIC_NAME = "Unclassified";
 const questionProjection = [
     "_id", "board", "college", "year", "question_number", "context", "question",
     "options", "sub_statements", "sub_question", "has_image", "image",
@@ -3993,12 +1629,17 @@ const questionProjection = [
 const questionProjectionObject = Object.fromEntries(
     questionProjection.split(" ").map((field) => [field, 1])
 );
+const cqQuestionProjection = [
+    "_id", "board", "college", "year", "question_number", "context",
+    "questions", "has_image", "image", "subject_code", "chapter",
+    "answers", "unique", "most_frequent", "practice_priority",
+    "practice_pattern_id", "practice_pattern_label",
+    "frequency_rank", "frequency_count"
+].join(" ");
 const roundPercent = (value) => Math.round(value * 100) / 100;
-const reportFilter = (userId, subjectCode, chapter) => ({
-    user_id: userId,
-    subject_code: subjectCode,
-    chapter
-});
+// ==========================================
+//           STAT HELPERS (unchanged API)
+// ==========================================
 export const academicSummaryStats = (summary = {}) => {
     const totalQuestions = summary.total_questions || 0;
     const completedQuestions = summary.completed_questions || 0;
@@ -4015,6 +1656,55 @@ export const academicSummaryStats = (summary = {}) => {
             ? roundPercent(Math.min(completedQuestions, totalQuestions) / totalQuestions * 100)
             : 0,
         accuracy: totalAttempts ? roundPercent(totalRightAnswer / totalAttempts * 100) : 0
+    };
+};
+export const academicCqSummary = ({ subjectCodes = [], catalog = [], progress = [] }) => {
+    const chaptersBySubject = new Map(
+        subjectCodes.map((subjectCode) => [subjectCode, new Map()])
+    );
+    for (const chapter of catalog) {
+        const subjectCode = chapter._id.subject_code;
+        if (!chaptersBySubject.has(subjectCode)) chaptersBySubject.set(subjectCode, new Map());
+        chaptersBySubject.get(subjectCode).set(chapter._id.chapter, {
+            chapter: chapter._id.chapter,
+            total_unique_questions: chapter.total_unique_questions,
+            completed_unique_questions: 0
+        });
+    }
+    for (const chapterProgress of progress) {
+        const subjectCode = chapterProgress._id.subject_code;
+        const subjectChapters = chaptersBySubject.get(subjectCode);
+        const chapter = subjectChapters?.get(chapterProgress._id.chapter);
+        if (chapter) {
+            chapter.completed_unique_questions = Math.min(
+                chapter.total_unique_questions,
+                chapterProgress.completed_unique_questions
+            );
+        }
+    }
+    const subjects = [...chaptersBySubject.entries()].map(([subjectCode, chapterMap]) => {
+        const chapters = [...chapterMap.values()]
+            .sort((left, right) => left.chapter - right.chapter)
+            .map((chapter) => ({
+                ...chapter,
+                completed: chapter.total_unique_questions > 0
+                    && chapter.completed_unique_questions >= chapter.total_unique_questions
+            }));
+        return {
+            subject_code: subjectCode,
+            total_unique_questions: chapters.reduce((total, chapter) => total + chapter.total_unique_questions, 0),
+            completed_unique_questions: chapters.reduce((total, chapter) => total + chapter.completed_unique_questions, 0),
+            completed_chapters_count: chapters.filter((chapter) => chapter.completed).length,
+            total_chapters_count: chapters.filter((chapter) => chapter.total_unique_questions > 0).length,
+            chapters
+        };
+    });
+    return {
+        total_unique_questions: subjects.reduce((total, subject) => total + subject.total_unique_questions, 0),
+        completed_unique_questions: subjects.reduce((total, subject) => total + subject.completed_unique_questions, 0),
+        completed_chapters_count: subjects.reduce((total, subject) => total + subject.completed_chapters_count, 0),
+        total_chapters_count: subjects.reduce((total, subject) => total + subject.total_chapters_count, 0),
+        subjects
     };
 };
 export const chapterStats = (report, totalQuestions) => {
@@ -4035,49 +1725,238 @@ export const chapterStats = (report, totalQuestions) => {
         accuracy: totalAttempts ? roundPercent(totalRightAnswer / totalAttempts * 100) : 0
     };
 };
-const ensureChapterReport = async (userId, subjectCode, chapter) => {
-    const filter = reportFilter(userId, subjectCode, chapter);
-    try {
-        await ChapterReport.updateOne(filter, {
-            $setOnInsert: {
-                ...filter,
-                right_pool: [],
-                wrong_pool: [],
-                wrong_answers: {},
-                total_right_answer: 0,
-                total_wrong_answer: 0
-            }
-        }, { upsert: true });
-    } catch (error) {
-        if (error?.code !== 11000) throw error;
-        if (!await ChapterReport.exists(filter)) throw error;
+// ==========================================
+//           CQ SUMMARY HELPER
+// ==========================================
+const buildCqChapterSummary = (cqChapter) => {
+    const completedCqsSet = new Set((cqChapter.completed_cqs_pool || []).map((id) => id.toString()));
+    const completedUniqueCqsSet = new Set((cqChapter.completed_unique_cqs_pool || []).map((id) => id.toString()));
+    const topics = [];
+    for (const [topicId, topic] of Object.entries(cqChapter.topics || {})) {
+        const completedIds = new Set((topic.completed_questions_pool || []).map((id) => id.toString()));
+        const uniqueIds = (topic.unique_question_ids || []).map((id) => id.toString());
+        const completedUniqueCount = uniqueIds.filter((id) => completedIds.has(id)).length;
+        topics.push({
+            topic_id: topic.topic_id,
+            topic_name: topic.topic_name,
+            total_questions: topic.total_questions,
+            total_unique_questions: topic.total_unique_questions,
+            completed_questions_count: completedIds.size,
+            completed_unique_questions_count: completedUniqueCount,
+            remaining_questions: Math.max(0, topic.total_questions - completedIds.size),
+            remaining_unique_questions: Math.max(0, topic.total_unique_questions - completedUniqueCount),
+            frequency_rank: topic.frequency_rank,
+            frequency_count: topic.frequency_count,
+            most_frequent: topic.most_frequent
+        });
     }
-    const report = await ChapterReport.findOne(filter).select("_id").lean();
-    if (!report) throw new Error("Chapter report upsert completed without a report document.");
-    const subjectFilter = { user_id: userId, subject_code: subjectCode };
-    try {
-        await SubjectReport.updateOne(subjectFilter, { $setOnInsert: subjectFilter }, { upsert: true });
-    } catch (error) {
-        if (error?.code !== 11000) throw error;
-        if (!await SubjectReport.exists(subjectFilter)) throw error;
-    }
-    await SubjectReport.updateOne(subjectFilter, {
-        $addToSet: { chapters_data: { chapter, chapter_report_id: report._id } }
+    topics.sort((a, b) => {
+        if (a.frequency_rank !== b.frequency_rank) {
+            if (a.frequency_rank === null) return 1;
+            if (b.frequency_rank === null) return -1;
+            return a.frequency_rank - b.frequency_rank;
+        }
+        return b.total_questions - a.total_questions;
     });
+    return {
+        chapter: cqChapter.chapter,
+        total_cqs: cqChapter.total_cqs,
+        total_unique_cqs: cqChapter.total_unique_cqs,
+        completed_cqs_count: completedCqsSet.size,
+        completed_unique_cqs_count: completedUniqueCqsSet.size,
+        remaining_cqs: Math.max(0, cqChapter.total_cqs - completedCqsSet.size),
+        remaining_unique_cqs: Math.max(0, cqChapter.total_unique_cqs - completedUniqueCqsSet.size),
+        topics
+    };
+};
+// ==========================================
+//           CATALOG BUILDER (Questions DB)
+// ==========================================
+const buildSubjectCatalog = async (subjectCode) => {
+    const [mcqTotals, cqTopicTotals, cqUniqueDocs] = await Promise.all([
+        Mcq.aggregate([
+            { $match: { subject_code: subjectCode, ...ACADEMIC_ELIGIBLE_QUESTION_FILTER } },
+            { $group: { _id: "$chapter", total_questions: { $sum: 1 } } },
+            { $sort: { _id: 1 } }
+        ]),
+        Cq.aggregate([
+            { $match: { subject_code: subjectCode, ...ACADEMIC_ELIGIBLE_QUESTION_FILTER } },
+            {
+                $group: {
+                    _id: {
+                        chapter: "$chapter",
+                        topic_id: { $ifNull: ["$practice_pattern_id", UNCLASSIFIED_TOPIC_ID] }
+                    },
+                    total_questions: { $sum: 1 },
+                    total_unique_questions: {
+                        $sum: { $cond: [{ $eq: ["$unique", true] }, 1, 0] }
+                    },
+                    topic_name: {
+                        $first: { $ifNull: ["$practice_pattern_label", UNCLASSIFIED_TOPIC_NAME] }
+                    },
+                    frequency_rank: { $min: "$frequency_rank" },
+                    frequency_count: { $max: "$frequency_count" },
+                    most_frequent: {
+                        $max: { $cond: [{ $eq: ["$most_frequent", true] }, true, false] }
+                    }
+                }
+            },
+            { $sort: { "_id.chapter": 1, frequency_rank: 1, total_questions: -1 } }
+        ]),
+        Cq.find({ subject_code: subjectCode, unique: true, ...ACADEMIC_ELIGIBLE_QUESTION_FILTER })
+            .select("_id chapter practice_pattern_id")
+            .sort({ _id: 1 })
+            .lean()
+    ]);
+    const mcqChapters = mcqTotals.map(({ _id: chapter, total_questions }) => ({
+        chapter,
+        total_questions,
+        right_pool: [],
+        wrong_pool: [],
+        wrong_answers: {},
+        total_right_answer: 0,
+        total_wrong_answer: 0
+    }));
+    const cqChapterMap = new Map();
+    for (const row of cqTopicTotals) {
+        const chapterNumber = row._id.chapter;
+        const topicId = row._id.topic_id;
+        if (!cqChapterMap.has(chapterNumber)) {
+            cqChapterMap.set(chapterNumber, {
+                chapter: chapterNumber,
+                total_cqs: 0,
+                total_unique_cqs: 0,
+                unique_cqs_pool: [],
+                completed_cqs_pool: [],
+                completed_unique_cqs_pool: [],
+                topics: {}
+            });
+        }
+        const chapterEntry = cqChapterMap.get(chapterNumber);
+        chapterEntry.total_cqs += row.total_questions;
+        chapterEntry.total_unique_cqs += row.total_unique_questions;
+        chapterEntry.topics[topicId] = {
+            topic_id: topicId,
+            topic_name: row.topic_name || UNCLASSIFIED_TOPIC_NAME,
+            total_questions: row.total_questions,
+            total_unique_questions: row.total_unique_questions,
+            unique_question_ids: [],
+            frequency_rank: Number.isFinite(row.frequency_rank) ? row.frequency_rank : null,
+            frequency_count: Number.isFinite(row.frequency_count) ? row.frequency_count : null,
+            most_frequent: row.most_frequent === true,
+            completed_questions_pool: []
+        };
+    }
+    for (const doc of cqUniqueDocs) {
+        const chapterEntry = cqChapterMap.get(doc.chapter);
+        if (!chapterEntry) continue;
+        chapterEntry.unique_cqs_pool.push(doc._id);
+        const topicId = doc.practice_pattern_id || UNCLASSIFIED_TOPIC_ID;
+        const topic = chapterEntry.topics[topicId];
+        if (topic) topic.unique_question_ids.push(doc._id);
+    }
+    const cqChapters = [...cqChapterMap.values()].sort((a, b) => a.chapter - b.chapter);
+    return { mcq: { chapters: mcqChapters }, cq: { chapters: cqChapters } };
+};
+const mergeCatalogWithProgress = (catalog, existing) => {
+    const existingMcq = new Map((existing?.mcq?.chapters || []).map((c) => [c.chapter, c]));
+    for (const chapter of catalog.mcq.chapters) {
+        const previous = existingMcq.get(chapter.chapter);
+        if (!previous) continue;
+        chapter.right_pool = previous.right_pool || [];
+        chapter.wrong_pool = previous.wrong_pool || [];
+        chapter.wrong_answers = previous.wrong_answers || {};
+        chapter.total_right_answer = previous.total_right_answer || 0;
+        chapter.total_wrong_answer = previous.total_wrong_answer || 0;
+    }
+    const existingCq = new Map((existing?.cq?.chapters || []).map((c) => [c.chapter, c]));
+    for (const chapter of catalog.cq.chapters) {
+        const previous = existingCq.get(chapter.chapter);
+        if (!previous) continue;
+        chapter.completed_cqs_pool = previous.completed_cqs_pool || [];
+        chapter.completed_unique_cqs_pool = previous.completed_unique_cqs_pool || [];
+        for (const [topicId, topic] of Object.entries(chapter.topics)) {
+            const previousTopic = previous.topics?.[topicId];
+            if (previousTopic) {
+                topic.completed_questions_pool = previousTopic.completed_questions_pool || [];
+            }
+        }
+    }
+    return catalog;
+};
+// ==========================================
+//           EAGER REPORT INITIALIZATION
+// ==========================================
+const ensureSubjectReport = async (userId, subjectCode) => {
+    const filter = { user_id: userId, subject_code: subjectCode };
+    const existing = await AcademicSubjectReport.findOne(filter).lean();
+    if (existing?.initialized_at) return existing;
+    const catalog = await buildSubjectCatalog(subjectCode);
+    if (!catalog.mcq.chapters.length && !catalog.cq.chapters.length) {
+        throw new ApiError(404, "No academic questions are available for this subject.");
+    }
+    if (!existing) {
+        try {
+            await AcademicSubjectReport.updateOne(
+                filter,
+                { $setOnInsert: { ...filter, ...catalog, initialized_at: new Date() } },
+                { upsert: true }
+            );
+        } catch (error) {
+            if (error?.code !== 11000) throw error;
+        }
+    } else {
+        const merged = mergeCatalogWithProgress(catalog, existing);
+        await AcademicSubjectReport.updateOne(filter, {
+            $set: { ...merged, initialized_at: new Date() }
+        });
+    }
+    const report = await AcademicSubjectReport.findOne(filter).lean();
+    if (!report) throw new Error("Academic report initialization completed without a document.");
+    return report;
+};
+const findMcqChapter = (report, chapter) =>
+    (report?.mcq?.chapters || []).find((entry) => entry.chapter === chapter);
+const requireMcqChapter = (report, subjectCode, chapter) => {
+    const entry = findMcqChapter(report, chapter);
+    if (!entry || !entry.total_questions) {
+        throw new ApiError(404, "No practice questions are available for this subject and chapter.");
+    }
+    return {
+        totalQuestions: entry.total_questions,
+        chapterReport: entry,
+        filter: { subject_code: subjectCode, chapter, ...ACADEMIC_ELIGIBLE_QUESTION_FILTER }
+    };
+};
+const getCqChapterData = (report, chapter) =>
+    (report?.cq?.chapters || []).find((entry) => entry.chapter === chapter);
+const buildCqQueryFilter = ({ subjectCode, chapter, topicId, unique }) => {
+    const filter = {
+        subject_code: subjectCode,
+        chapter,
+        ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
+    };
+    if (topicId) {
+        if (topicId === UNCLASSIFIED_TOPIC_ID) {
+            filter.practice_pattern_id = null;
+        } else {
+            filter.practice_pattern_id = topicId;
+        }
+    }
+    if (unique === true || unique === "true") {
+        filter.unique = true;
+    }
     return filter;
 };
-const requireChapterQuestions = async (subjectCode, chapter) => {
-    const filter = { subject_code: subjectCode, chapter, ...ACADEMIC_ELIGIBLE_QUESTION_FILTER };
-    const totalQuestions = await Mcq.countDocuments(filter);
-    if (!totalQuestions) throw new ApiError(404, "No practice questions are available for this subject and chapter.");
-    return { filter, totalQuestions };
-};
+// ==========================================
+//           MCQ PAGINATION
+// ==========================================
 const getPage = async ({ userId, subjectCode, chapter, limit, cursor, pool, randomize = false, excludeIds = [] }) => {
-    const { filter, totalQuestions } = await requireChapterQuestions(subjectCode, chapter);
-    const report = await ChapterReport.findOne(reportFilter(userId, subjectCode, chapter))
-        .select("right_pool wrong_pool wrong_answers total_right_answer total_wrong_answer").lean();
-    const rightPool = report?.right_pool || [];
-    const wrongPool = report?.wrong_pool || [];
+    const report = await ensureSubjectReport(userId, subjectCode);
+    const { filter, totalQuestions, chapterReport } = requireMcqChapter(report, subjectCode, chapter);
+    const rightPool = chapterReport.right_pool || [];
+    const wrongPool = chapterReport.wrong_pool || [];
+    const wrongAnswers = chapterReport.wrong_answers || {};
     const selectedPool = pool === "right" ? rightPool : pool === "wrong" ? wrongPool : null;
     const excludedIds = excludeIds.map((id) => new mongoose.Types.ObjectId(id));
     const idFilter = selectedPool ? { $in: selectedPool } : { $nin: rightPool };
@@ -4123,7 +2002,7 @@ const getPage = async ({ userId, subjectCode, chapter, limit, cursor, pool, rand
             ...question,
             _id: id,
             ...(pool === "wrong" ? {
-                selected_answer: report?.wrong_answers?.[id] || null,
+                selected_answer: wrongAnswers[id] || null,
                 correct_answer: question.answer
             } : {})
         };
@@ -4132,15 +2011,11 @@ const getPage = async ({ userId, subjectCode, chapter, limit, cursor, pool, rand
         questions: page,
         next_cursor: hasMore ? page.at(-1)?._id || null : null,
         has_more: hasMore,
-        progress: chapterStats(report, totalQuestions)
+        progress: chapterStats(chapterReport, totalQuestions)
     };
 };
 const getAllQuestions = async ({ subjectCode, chapter, limit, cursor }) => {
-    const filter = {
-        subject_code: subjectCode,
-        chapter,
-        ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
-    };
+    const filter = { subject_code: subjectCode, chapter, ...ACADEMIC_ELIGIBLE_QUESTION_FILTER };
     const query = cursor
         ? { ...filter, _id: { $gt: new mongoose.Types.ObjectId(cursor) } }
         : filter;
@@ -4157,121 +2032,202 @@ const getAllQuestions = async ({ subjectCode, chapter, limit, cursor }) => {
     return {
         questions: page.map((question) => ({ ...question, _id: question._id.toString() })),
         has_more: hasMore,
-        next_cursor: hasMore ? page.at(-1)?._id || null : null
+        next_cursor: hasMore ? page.at(-1)?._id?.toString() || null : null
     };
 };
 const getChapterReport = async (userId, subjectCode, chapter) => {
-    const { totalQuestions } = await requireChapterQuestions(subjectCode, chapter);
-    const report = await ChapterReport.findOne(reportFilter(userId, subjectCode, chapter))
-        .select("right_pool wrong_pool").lean();
-    return chapterStats(report, totalQuestions);
+    const report = await ensureSubjectReport(userId, subjectCode);
+    const { totalQuestions, chapterReport } = requireMcqChapter(report, subjectCode, chapter);
+    return chapterStats(chapterReport, totalQuestions);
 };
-const safeBulkWrite = async (operations) =>
-    operations.length ? ChapterReport.bulkWrite(operations, { ordered: true }) : { modifiedCount: 0 };
+// ==========================================
+//           MAIN SERVICE
+// ==========================================
 export const AcademicService = {
     async dashboardSummary({ userId, subjectCodes }) {
         const scopedToSubjects = Array.isArray(subjectCodes);
-        const reportPipeline = [
-            { $match: { user_id: new mongoose.Types.ObjectId(userId) } },
-            ...(!scopedToSubjects ? [{
-                $lookup: {
-                    from: Mcq.collection.name,
-                    let: { reportSubject: "$subject_code", reportChapter: "$chapter" },
-                    pipeline: [
+        const requestedSubjectCodes = scopedToSubjects ? [...new Set(subjectCodes)] : null;
+        const userObjectId = new mongoose.Types.ObjectId(userId);
+        const attemptedCondition = {
+            $or: [
+                { $gt: [{ $size: { $ifNull: ["$$c.right_pool", []] } }, 0] },
+                { $gt: [{ $size: { $ifNull: ["$$c.wrong_pool", []] } }, 0] },
+                { $gt: [{ $ifNull: ["$$c.total_right_answer", 0] }, 0] },
+                { $gt: [{ $ifNull: ["$$c.total_wrong_answer", 0] }, 0] }
+            ]
+        };
+        const progressPipeline = [
+            {
+                $match: {
+                    user_id: userObjectId,
+                    ...(scopedToSubjects ? { subject_code: { $in: requestedSubjectCodes } } : {})
+                }
+            },
+            {
+                $facet: {
+                    mcq: [
                         {
-                            $match: {
-                                ...ACADEMIC_ELIGIBLE_QUESTION_FILTER,
-                                $expr: {
-                                    $and: [
-                                        { $eq: ["$subject_code", "$$reportSubject"] },
-                                        { $eq: ["$chapter", "$$reportChapter"] }
-                                    ]
+                            $project: {
+                                chapters: {
+                                    $filter: {
+                                        input: { $ifNull: ["$mcq.chapters", []] },
+                                        as: "c",
+                                        cond: scopedToSubjects ? true : attemptedCondition
+                                    }
                                 }
                             }
                         },
-                        { $count: "total" }
+                        { $unwind: "$chapters" },
+                        {
+                            $group: {
+                                _id: null,
+                                total_questions: { $sum: { $ifNull: ["$chapters.total_questions", 0] } },
+                                completed_questions: { $sum: { $size: { $ifNull: ["$chapters.right_pool", []] } } },
+                                total_right_answer: { $sum: { $ifNull: ["$chapters.total_right_answer", 0] } },
+                                total_wrong_answer: { $sum: { $ifNull: ["$chapters.total_wrong_answer", 0] } }
+                            }
+                        }
                     ],
-                    as: "question_count"
+                    cq: [
+                        { $unwind: "$cq.chapters" },
+                        {
+                            $project: {
+                                subject_code: 1,
+                                chapter: "$cq.chapters.chapter",
+                                completed_unique_questions: {
+                                    $size: {
+                                        $setIntersection: [
+                                            { $ifNull: ["$cq.chapters.unique_cqs_pool", []] },
+                                            { $ifNull: ["$cq.chapters.completed_unique_cqs_pool", []] }
+                                        ]
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            $group: {
+                                _id: { subject_code: "$subject_code", chapter: "$chapter" },
+                                completed_unique_questions: { $sum: "$completed_unique_questions" }
+                            }
+                        }
+                    ],
+                    subject_codes: [{ $group: { _id: "$subject_code" } }]
                 }
-            }] : []),
+            }
+        ];
+        const progressPromise = AcademicSubjectReport.aggregate(progressPipeline);
+        const totalMcqQuestionsPromise = scopedToSubjects
+            ? Mcq.countDocuments({
+                subject_code: { $in: requestedSubjectCodes },
+                ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
+            })
+            : Promise.resolve(null);
+        const cqCatalogPromise = scopedToSubjects
+            ? Cq.aggregate([
+                {
+                    $match: {
+                        subject_code: { $in: requestedSubjectCodes },
+                        unique: true,
+                        ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
+                    }
+                },
+                {
+                    $group: {
+                        _id: { subject_code: "$subject_code", chapter: "$chapter" },
+                        total_unique_questions: { $sum: 1 }
+                    }
+                }
+            ])
+            : Promise.resolve(null);
+        const [progressResult, totalMcqQuestions, initialCqCatalog] = await Promise.all([
+            progressPromise,
+            totalMcqQuestionsPromise,
+            cqCatalogPromise
+        ]);
+        const progress = progressResult[0] || { mcq: [], cq: [], subject_codes: [] };
+        const cqSubjectCodes = scopedToSubjects
+            ? requestedSubjectCodes
+            : progress.subject_codes.map(({ _id: subjectCode }) => subjectCode);
+        const cqCatalog = initialCqCatalog || (cqSubjectCodes.length ? await Cq.aggregate([
             {
-                $project: {
-                    ...(!scopedToSubjects ? {
-                        total_questions: {
-                            $ifNull: [{ $arrayElemAt: ["$question_count.total", 0] }, 0]
-                        }
-                    } : {}),
-                    completed_questions: scopedToSubjects
-                        ? {
-                            $cond: [
-                                { $in: ["$subject_code", subjectCodes] },
-                                { $size: { $ifNull: ["$right_pool", []] } },
-                                0
-                            ]
-                        }
-                        : { $size: { $ifNull: ["$right_pool", []] } },
-                    total_right_answer: { $ifNull: ["$total_right_answer", 0] },
-                    total_wrong_answer: { $ifNull: ["$total_wrong_answer", 0] }
+                $match: {
+                    subject_code: { $in: cqSubjectCodes },
+                    unique: true,
+                    ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
                 }
             },
             {
                 $group: {
-                    _id: null,
-                    ...(!scopedToSubjects ? { total_questions: { $sum: "$total_questions" } } : {}),
-                    completed_questions: { $sum: "$completed_questions" },
-                    total_right_answer: { $sum: "$total_right_answer" },
-                    total_wrong_answer: { $sum: "$total_wrong_answer" }
+                    _id: { subject_code: "$subject_code", chapter: "$chapter" },
+                    total_unique_questions: { $sum: 1 }
                 }
             }
-        ];
-        const [summary, totalQuestions] = await Promise.all([
-            ChapterReport.aggregate(reportPipeline).then(([result]) => result),
-            scopedToSubjects
-                ? Mcq.countDocuments({
-                    subject_code: { $in: subjectCodes },
-                    ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
-                })
-                : Promise.resolve(undefined)
-        ]);
-        return academicSummaryStats({
-            ...summary,
-            ...(scopedToSubjects ? { total_questions: totalQuestions } : {})
-        });
+        ]) : []);
+        const mcqProgress = progress.mcq[0] || {};
+        const totalQuestions = scopedToSubjects
+            ? totalMcqQuestions
+            : mcqProgress.total_questions || 0;
+        return {
+            mcq: academicSummaryStats({
+                total_questions: totalQuestions,
+                completed_questions: mcqProgress.completed_questions || 0,
+                total_right_answer: mcqProgress.total_right_answer || 0,
+                total_wrong_answer: mcqProgress.total_wrong_answer || 0
+            }),
+            cq: academicCqSummary({
+                subjectCodes: cqSubjectCodes,
+                catalog: cqCatalog,
+                progress: progress.cq
+            })
+        };
     },
     remaining: ({ userId, ...query }) => getPage({ userId, ...query }),
     allQuestions: (query) => getAllQuestions(query),
     wrong: ({ userId, ...query }) => getPage({ userId, ...query, pool: "wrong" }),
     right: ({ userId, ...query }) => getPage({ userId, ...query, pool: "right" }),
     async submitAnswers({ userId, subjectCode, chapter, answers }) {
-        const { filter, totalQuestions } = await requireChapterQuestions(subjectCode, chapter);
+        await ensureSubjectReport(userId, subjectCode);
         const questionIds = answers.map(({ question_id }) => new mongoose.Types.ObjectId(question_id));
-        const questions = await Mcq.find({ ...filter, _id: { $in: questionIds } }).select("_id answer").lean();
+        const questions = await Mcq.find({
+            subject_code: subjectCode,
+            chapter,
+            ...ACADEMIC_ELIGIBLE_QUESTION_FILTER,
+            _id: { $in: questionIds }
+        }).select("_id answer").lean();
         if (questions.length !== answers.length) {
             throw new ApiError(400, "One or more question IDs do not belong to this subject and chapter.");
         }
         const questionsById = new Map(questions.map((question) => [question._id.toString(), question]));
-        const reportFilterForUser = await ensureChapterReport(userId, subjectCode, chapter);
-        const operations = answers.map(({ question_id, answer }) => {
+        const report = await AcademicSubjectReport.findOne({ user_id: userId, subject_code: subjectCode });
+        if (!report) throw new ApiError(404, "Academic report is unavailable for this subject.");
+        const chapterIndex = report.mcq.chapters.findIndex((entry) => entry.chapter === chapter);
+        if (chapterIndex === -1) {
+            throw new ApiError(404, "No practice questions are available for this subject and chapter.");
+        }
+        const mcqChapter = report.mcq.chapters[chapterIndex];
+        if (!mcqChapter.wrong_answers) mcqChapter.wrong_answers = new Map();
+        for (const { question_id, answer } of answers) {
             const correct = questionsById.get(question_id).answer === answer;
-            const update = correct
-                ? {
-                    $addToSet: { right_pool: new mongoose.Types.ObjectId(question_id) },
-                    $pull: { wrong_pool: new mongoose.Types.ObjectId(question_id) },
-                    $unset: { [`wrong_answers.${question_id}`]: "" },
-                    $inc: { total_right_answer: 1 }
+            const qid = new mongoose.Types.ObjectId(question_id);
+            if (correct) {
+                if (!mcqChapter.right_pool.some((id) => id.toString() === question_id)) {
+                    mcqChapter.right_pool.push(qid);
                 }
-                : {
-                    $addToSet: { wrong_pool: new mongoose.Types.ObjectId(question_id) },
-                    $pull: { right_pool: new mongoose.Types.ObjectId(question_id) },
-                    $set: { [`wrong_answers.${question_id}`]: answer },
-                    $inc: { total_wrong_answer: 1 }
-                };
-            return { updateOne: { filter: reportFilterForUser, update } };
-        });
-        await safeBulkWrite(operations);
+                mcqChapter.wrong_pool = mcqChapter.wrong_pool.filter((id) => id.toString() !== question_id);
+                mcqChapter.wrong_answers.delete(question_id);
+                mcqChapter.total_right_answer += 1;
+            } else {
+                if (!mcqChapter.wrong_pool.some((id) => id.toString() === question_id)) {
+                    mcqChapter.wrong_pool.push(qid);
+                }
+                mcqChapter.right_pool = mcqChapter.right_pool.filter((id) => id.toString() !== question_id);
+                mcqChapter.wrong_answers.set(question_id, answer);
+                mcqChapter.total_wrong_answer += 1;
+            }
+        }
+        report.markModified(`mcq.chapters.${chapterIndex}`);
+        await report.save();
         if (answers.length > 0) await StreakService.recordActivity(userId);
-        const report = await ChapterReport.findOne(reportFilterForUser)
-            .select("right_pool wrong_pool total_right_answer total_wrong_answer").lean();
         return {
             results: answers.map(({ question_id, answer }) => ({
                 question_id,
@@ -4279,56 +2235,70 @@ export const AcademicService = {
                 correct_answer: questionsById.get(question_id).answer,
                 correct: questionsById.get(question_id).answer === answer
             })),
-            progress: chapterStats(report, totalQuestions)
+            progress: chapterStats(mcqChapter, mcqChapter.total_questions)
         };
     },
     async markDone({ userId, subjectCode, chapter, questionIds }) {
-        const filter = reportFilter(userId, subjectCode, chapter);
-        const report = await ChapterReport.findOne(filter).select("wrong_pool").lean();
-        if (!report) return { marked_count: 0, progress: await getChapterReport(userId, subjectCode, chapter) };
+        const report = await AcademicSubjectReport.findOne({ user_id: userId, subject_code: subjectCode });
+        const chapterIndex = report
+            ? report.mcq.chapters.findIndex((entry) => entry.chapter === chapter)
+            : -1;
+        if (chapterIndex === -1) {
+            return { marked_count: 0, progress: await getChapterReport(userId, subjectCode, chapter) };
+        }
+        const mcqChapter = report.mcq.chapters[chapterIndex];
         const requested = new Set(questionIds);
-        const idsToMark = (report.wrong_pool || []).map(String).filter((id) => requested.has(id));
-        const operations = idsToMark.map((id) => ({
-            updateOne: {
-                filter: { ...filter, wrong_pool: new mongoose.Types.ObjectId(id) },
-                update: {
-                    $pull: { wrong_pool: new mongoose.Types.ObjectId(id) },
-                    $addToSet: { right_pool: new mongoose.Types.ObjectId(id) },
-                    $unset: { [`wrong_answers.${id}`]: "" }
-                }
+        const idsToMove = [];
+        mcqChapter.wrong_pool = mcqChapter.wrong_pool.filter((id) => {
+            const idStr = id.toString();
+            if (!requested.has(idStr)) return true;
+            idsToMove.push(id);
+            mcqChapter.wrong_answers?.delete(idStr);
+            return false;
+        });
+        for (const id of idsToMove) {
+            if (!mcqChapter.right_pool.some((existing) => existing.toString() === id.toString())) {
+                mcqChapter.right_pool.push(id);
             }
-        }));
-        const result = await safeBulkWrite(operations);
+        }
+        if (idsToMove.length > 0) {
+            report.markModified(`mcq.chapters.${chapterIndex}`);
+            await report.save();
+        }
         return {
-            marked_count: result.modifiedCount,
+            marked_count: idsToMove.length,
             progress: await getChapterReport(userId, subjectCode, chapter)
         };
     },
     async restart({ userId, subjectCode, chapters }) {
-        const subjectFilter = { user_id: userId, subject_code: subjectCode };
-        const result = await ChapterReport.deleteMany({ ...subjectFilter, chapter: { $in: chapters } });
-        await SubjectReport.updateOne(subjectFilter, {
-            $pull: { chapters_data: { chapter: { $in: chapters } } }
+        const report = await AcademicSubjectReport.findOne({ user_id: userId, subject_code: subjectCode });
+        if (!report) return { reset_chapters: chapters, deleted_chapters: 0 };
+        const targets = new Set(chapters);
+        let resetCount = 0;
+        report.mcq.chapters.forEach((entry, index) => {
+            if (!targets.has(entry.chapter)) return;
+            entry.right_pool = [];
+            entry.wrong_pool = [];
+            entry.wrong_answers = new Map();
+            entry.total_right_answer = 0;
+            entry.total_wrong_answer = 0;
+            resetCount += 1;
+            report.markModified(`mcq.chapters.${index}`);
         });
-        await SubjectReport.deleteMany({ ...subjectFilter, "chapters_data.0": { $exists: false } });
-        return { reset_chapters: chapters, deleted_chapters: result.deletedCount };
+        if (resetCount > 0) await report.save();
+        return { reset_chapters: chapters, deleted_chapters: resetCount };
     },
     async subjectReport({ userId, subjectCode }) {
-        const [chapterTotals, reports] = await Promise.all([
-            Mcq.aggregate([
-                { $match: { subject_code: subjectCode, ...ACADEMIC_ELIGIBLE_QUESTION_FILTER } },
-                { $group: { _id: "$chapter", total_questions: { $sum: 1 } } },
-                { $sort: { _id: 1 } }
-            ]),
-            ChapterReport.find({ user_id: userId, subject_code: subjectCode })
-                .select("chapter right_pool wrong_pool total_right_answer total_wrong_answer").lean()
-        ]);
-        if (!chapterTotals.length) throw new ApiError(404, "No academic questions are available for this subject.");
-        const reportsByChapter = new Map(reports.map((report) => [report.chapter, report]));
-        const chapters = chapterTotals.map(({ _id: chapter, total_questions: totalQuestions }) => ({
-            chapter, ...chapterStats(reportsByChapter.get(chapter), totalQuestions)
+        const report = await ensureSubjectReport(userId, subjectCode);
+        // ==========================================
+        // MCQ PROCESSING
+        // ==========================================
+        const mcqChapters = [...(report.mcq?.chapters || [])].sort((a, b) => a.chapter - b.chapter);
+        const mcqChapterStats = mcqChapters.map((entry) => ({
+            chapter: entry.chapter,
+            ...chapterStats(entry, entry.total_questions)
         }));
-        const totals = chapters.reduce((summary, item) => {
+        const mcqTotals = mcqChapterStats.reduce((summary, item) => {
             summary.total_questions += item.total_questions;
             summary.completed_questions += item.completed_questions;
             summary.wrong_questions += item.wrong_questions;
@@ -4346,11 +2316,236 @@ export const AcademicService = {
             total_wrong_answer: 0,
             total_attempts: 0
         });
-        totals.completion_percentage = totals.total_questions
-            ? roundPercent(totals.completed_questions / totals.total_questions * 100) : 0;
-        totals.accuracy = totals.total_attempts
-            ? roundPercent(totals.total_right_answer / totals.total_attempts * 100) : 0;
-        return { subject_code: subjectCode, chapters, totals };
+        mcqTotals.completion_percentage = mcqTotals.total_questions
+            ? roundPercent(mcqTotals.completed_questions / mcqTotals.total_questions * 100) : 0;
+        mcqTotals.accuracy = mcqTotals.total_attempts
+            ? roundPercent(mcqTotals.total_right_answer / mcqTotals.total_attempts * 100) : 0;
+        // ==========================================
+        // CQ PROCESSING
+        // ==========================================
+        const cqChapters = [...(report.cq?.chapters || [])].sort((a, b) => a.chapter - b.chapter);
+        const cqChapterStats = cqChapters.map((entry) => {
+            const completedCqsSet = new Set((entry.completed_cqs_pool || []).map(id => id.toString()));
+            const completedUniqueCqsSet = new Set((entry.completed_unique_cqs_pool || []).map(id => id.toString()));
+            const topics = [];
+            for (const [topicId, topic] of Object.entries(entry.topics || {})) {
+                const completedIds = new Set((topic.completed_questions_pool || []).map(id => id.toString()));
+                const uniqueIds = (topic.unique_question_ids || []).map(id => id.toString());
+                const completedUniqueCount = uniqueIds.filter(id => completedIds.has(id)).length;
+                topics.push({
+                    topic_id: topic.topic_id,
+                    topic_name: topic.topic_name,
+                    total_questions: topic.total_questions,
+                    total_unique_questions: topic.total_unique_questions,
+                    completed_questions_count: completedIds.size,
+                    completed_unique_questions_count: completedUniqueCount,
+                    remaining_questions: Math.max(0, topic.total_questions - completedIds.size),
+                    remaining_unique_questions: Math.max(0, topic.total_unique_questions - completedUniqueCount),
+                    frequency_rank: topic.frequency_rank,
+                    frequency_count: topic.frequency_count,
+                    most_frequent: topic.most_frequent
+                });
+            }
+            // Sort topics by frequency_rank (most frequent first)
+            topics.sort((a, b) => {
+                if (a.frequency_rank !== b.frequency_rank) {
+                    if (a.frequency_rank === null) return 1;
+                    if (b.frequency_rank === null) return -1;
+                    return a.frequency_rank - b.frequency_rank;
+                }
+                return b.total_questions - a.total_questions;
+            });
+            return {
+                chapter: entry.chapter,
+                total_cqs: entry.total_cqs,
+                total_unique_cqs: entry.total_unique_cqs,
+                completed_cqs_count: completedCqsSet.size,
+                completed_unique_cqs_count: completedUniqueCqsSet.size,
+                remaining_cqs: Math.max(0, entry.total_cqs - completedCqsSet.size),
+                remaining_unique_cqs: Math.max(0, entry.total_unique_cqs - completedUniqueCqsSet.size),
+                topics
+            };
+        });
+        const cqTotals = cqChapterStats.reduce((summary, item) => {
+            summary.total_cqs += item.total_cqs;
+            summary.total_unique_cqs += item.total_unique_cqs;
+            summary.completed_cqs_count += item.completed_cqs_count;
+            summary.completed_unique_cqs_count += item.completed_unique_cqs_count;
+            summary.remaining_cqs += item.remaining_cqs;
+            summary.remaining_unique_cqs += item.remaining_unique_cqs;
+            return summary;
+        }, {
+            total_cqs: 0,
+            total_unique_cqs: 0,
+            completed_cqs_count: 0,
+            completed_unique_cqs_count: 0,
+            remaining_cqs: 0,
+            remaining_unique_cqs: 0
+        });
+        // ==========================================
+        // VALIDATION & RESPONSE
+        // ==========================================
+        if (!mcqChapters.length && !cqChapters.length) {
+            throw new ApiError(404, "No academic questions are available for this subject.");
+        }
+        return {
+            subject_code: subjectCode,
+            mcq: {
+                chapters: mcqChapterStats,
+                totals: mcqTotals
+            },
+            cq: {
+                chapters: cqChapterStats,
+                totals: cqTotals
+            }
+        };
+    },
+    // ==========================================
+    //           CQ: CHAPTER SUMMARY
+    // ==========================================
+    async getCqChapterSummary({ userId, subjectCode, chapter }) {
+        const report = await ensureSubjectReport(userId, subjectCode);
+        const cqChapter = getCqChapterData(report, chapter);
+        if (!cqChapter) {
+            throw new ApiError(404, "No CQ practice questions are available for this subject and chapter.");
+        }
+        return buildCqChapterSummary(cqChapter);
+    },
+    // ==========================================
+    //           CQ: QUESTIONS FETCHING
+    // ==========================================
+    async getCqQuestions({ userId, subjectCode, chapter, topicId, unique, limit, cursor }) {
+        const filter = buildCqQueryFilter({ subjectCode, chapter, topicId, unique });
+        const query = cursor
+            ? { ...filter, _id: { $gt: new mongoose.Types.ObjectId(cursor) } }
+            : filter;
+        const [questions, progressReport] = await Promise.all([
+            Cq.find(query)
+                .select(cqQuestionProjection)
+                .sort({ _id: 1 })
+                .limit(limit + 1)
+                .lean(),
+            AcademicSubjectReport.findOne({
+                user_id: userId,
+                subject_code: subjectCode,
+                "cq.chapters.chapter": chapter
+            })
+                .select({ "cq.chapters.$": 1 })
+                .lean()
+        ]);
+        if (!cursor && questions.length === 0) {
+            throw new ApiError(404, "No CQ practice questions are available for the specified criteria.");
+        }
+        const progressChapter = progressReport?.cq?.chapters?.[0];
+        const progressTopics = progressChapter?.topics instanceof Map
+            ? [...progressChapter.topics.values()]
+            : Object.values(progressChapter?.topics || {});
+        const completedIds = new Set([
+            ...(progressChapter?.completed_cqs_pool || []),
+            ...(progressChapter?.completed_unique_cqs_pool || []),
+            ...progressTopics.flatMap((topic) => topic.completed_questions_pool || [])
+        ].map((id) => id.toString()));
+        const hasMore = questions.length > limit;
+        const page = questions.slice(0, limit);
+        return {
+            questions: page.map((q) => ({
+                ...q,
+                _id: q._id.toString(),
+                completed: completedIds.has(q._id.toString()),
+                answers: q.answers instanceof Map ? Object.fromEntries(q.answers) : q.answers
+            })),
+            has_more: hasMore,
+            next_cursor: hasMore ? page.at(-1)?._id?.toString() || null : null
+        };
+    },
+    // ==========================================
+    //           CQ: MARK AS DONE
+    // ==========================================
+    async markCqDone({ userId, subjectCode, chapter, questionIds }) {
+        const report = await AcademicSubjectReport.findOne({
+            user_id: userId,
+            subject_code: subjectCode,
+            "cq.chapters.chapter": chapter
+        }).select({ "cq.chapters.$": 1 });
+        if (!report) {
+            throw new ApiError(404, "Academic report not found for this subject.");
+        }
+        const objectIds = questionIds.map((id) => new mongoose.Types.ObjectId(id));
+        const questions = await Cq.find({
+            _id: { $in: objectIds },
+            subject_code: subjectCode,
+            chapter: chapter,
+            ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
+        }).select("_id unique practice_pattern_id").lean();
+        if (questions.length !== questionIds.length) {
+            throw new ApiError(400, "One or more question IDs do not belong to this subject and chapter.");
+        }
+        const completedByTopic = new Map();
+        const completedUniqueIds = [];
+        for (const q of questions) {
+            const topicId = q.practice_pattern_id || UNCLASSIFIED_TOPIC_ID;
+            if (!completedByTopic.has(topicId)) completedByTopic.set(topicId, []);
+            completedByTopic.get(topicId).push(q._id);
+            if (q.unique) completedUniqueIds.push(q._id);
+        }
+        const addToSet = {
+            "cq.chapters.$[chapter].completed_cqs_pool": { $each: questions.map((q) => q._id) }
+        };
+        if (completedUniqueIds.length) {
+            addToSet["cq.chapters.$[chapter].completed_unique_cqs_pool"] = { $each: completedUniqueIds };
+        }
+        for (const [topicId, ids] of completedByTopic) {
+            addToSet[`cq.chapters.$[chapter].topics.${topicId}.completed_questions_pool`] = { $each: ids };
+        }
+        const updateResult = await AcademicSubjectReport.updateOne(
+            { user_id: userId, subject_code: subjectCode, "cq.chapters.chapter": chapter },
+            { $addToSet: addToSet },
+            { arrayFilters: [{ "chapter.chapter": chapter }] }
+        );
+        if (updateResult.matchedCount !== 1) {
+            throw new ApiError(404, "CQ chapter progress could not be saved.");
+        }
+        const updatedReport = await AcademicSubjectReport.findOne({
+            user_id: userId,
+            subject_code: subjectCode,
+            "cq.chapters.chapter": chapter
+        }).select({ "cq.chapters.$": 1 }).lean();
+        const updatedChapter = updatedReport?.cq?.chapters?.[0];
+        if (!updatedChapter) {
+            throw new Error("CQ progress was saved but could not be reloaded.");
+        }
+        const persistedIds = new Set((updatedChapter.completed_cqs_pool || []).map((id) => id.toString()));
+        if (questions.some((question) => !persistedIds.has(question._id.toString()))) {
+            throw new Error("CQ progress update did not persist every requested question.");
+        }
+        return buildCqChapterSummary(updatedChapter);
+    },
+    async resetCqProgress({ userId, subjectCode, chapter }) {
+        const report = await AcademicSubjectReport.findOne({
+            user_id: userId,
+            subject_code: subjectCode
+        });
+        if (!report) {
+            throw new ApiError(404, "Academic report not found for this subject.");
+        }
+        const cqChapter = getCqChapterData(report, chapter);
+        if (!cqChapter) {
+            throw new ApiError(404, "No CQ practice questions are available for this subject and chapter.");
+        }
+        const topics = cqChapter.topics instanceof Map
+            ? [...cqChapter.topics.values()]
+            : Object.values(cqChapter.topics || {});
+        const hasProgress = (cqChapter.completed_cqs_pool || []).length > 0
+            || (cqChapter.completed_unique_cqs_pool || []).length > 0
+            || topics.some((topic) => (topic.completed_questions_pool || []).length > 0);
+        if (hasProgress) {
+            cqChapter.completed_cqs_pool = [];
+            cqChapter.completed_unique_cqs_pool = [];
+            for (const topic of topics) topic.completed_questions_pool = [];
+            report.markModified("cq.chapters");
+            await report.save();
+        }
+        return buildCqChapterSummary(cqChapter);
     }
 };
 ```
@@ -4392,6 +2587,30 @@ const chapterPageQuery = chapterQuery.extend({
     limit: z.coerce.number().int().positive().max(ACADEMIC_LIMITS.MAX_CHAPTER_READ_PAGE_SIZE)
         .default(ACADEMIC_LIMITS.CHAPTER_READ_PAGE_SIZE),
     cursor: questionId.optional()
+});
+const topicId = z.string().trim().min(1).max(64);
+const cqChapterSummaryQuery = z.object({
+    subject_code: subjectCode,
+    chapter
+});
+const cqChapterBody = z.object({
+    subject_code: subjectCode,
+    chapter
+});
+const cqQuestionsQuery = z.object({
+    subject_code: subjectCode,
+    chapter,
+    topic_id: topicId.optional(),
+    unique: z.enum(["true", "false"]).transform((value) => value === "true").default("false"),
+    limit: z.coerce.number().int().positive().max(ACADEMIC_LIMITS.MAX_CHAPTER_READ_PAGE_SIZE)
+        .default(ACADEMIC_LIMITS.CHAPTER_READ_PAGE_SIZE),
+    cursor: questionId.optional()
+});
+const cqMarkDoneBody = z.object({
+    subject_code: subjectCode,
+    chapter,
+    question_ids: z.array(questionId).min(1).max(ACADEMIC_LIMITS.MAX_BATCH_SIZE)
+        .refine(uniqueQuestionIds, { message: "Question IDs must be unique." })
 });
 export const AcademicValidator = {
     summary: z.object({
@@ -4457,810 +2676,693 @@ export const AcademicValidator = {
         }),
         query: z.object({}),
         params: z.object({})
+    }),
+    // ==========================================
+    //           CQ VALIDATORS
+    // ==========================================
+    cqChapterSummary: z.object({
+        body: z.object({}),
+        query: cqChapterSummaryQuery,
+        params: z.object({})
+    }),
+    cqQuestions: z.object({
+        body: z.object({}),
+        query: cqQuestionsQuery,
+        params: z.object({})
+    }),
+    cqMarkDone: z.object({
+        body: cqMarkDoneBody,
+        query: z.object({}),
+        params: z.object({})
+    }),
+    cqResetProgress: z.object({
+        body: cqChapterBody,
+        query: z.object({}),
+        params: z.object({})
     })
 };
 ```
 
-## File: src/modules/auth/auth.controller.js
+## File: src/modules/admin/admin.announcement.js
 ```javascript
-import { AuthService } from "./auth.service.js";
+// src/modules/admin/admin.announcement.js
+import { getBattleNamespace, getChatNamespace, getNotificationNamespace } from "../../socket/index.js";
+export const broadcastAnnouncement = (message) => {
+  const payload = { message, timestamp: new Date().toISOString() };
+  const results = {};
+  try { getBattleNamespace().emit("admin:announcement", payload); results.battle = "sent"; } 
+  catch { results.battle = "namespace_unavailable"; }
+  try { getChatNamespace().emit("admin:announcement", payload); results.chat = "sent"; } 
+  catch { results.chat = "namespace_unavailable"; }
+  try { getNotificationNamespace().emit("admin:announcement", payload); results.notification = "sent"; } 
+  catch { results.notification = "namespace_unavailable"; }
+  return results;
+};
+```
+
+## File: src/modules/admin/admin.battle.service.js
+```javascript
+import { redis } from "../../config/redis.js";
+import { BATTLE_KEYS } from "../battle/battle.redis.js";
+import { AppLogger } from "../../utils/logger.js";
+export const AdminBattleService = {
+    // NEW CODE:
+    async getActiveBattles() {
+        const battles = [];
+        let cursor = "0";
+        const allKeys = [];
+        // 1. Collect all keys first using SCAN (Fast, non-blocking)
+        do {
+            const reply = await redis.scan(cursor, "MATCH", "battle:*:payload", "COUNT", 100);
+            cursor = reply[0];
+            allKeys.push(...reply[1]);
+        } while (cursor !== "0");
+        if (allKeys.length === 0) return battles;
+        // 2. FIX: Fetch all values in a single MGET command (1 network trip instead of N)
+        const rawBatch = await redis.mget(allKeys);
+        // 3. Parse the results in memory
+        for (let i = 0; i < allKeys.length; i++) {
+            const raw = rawBatch[i];
+            if (!raw) continue;
+            try {
+                const state = JSON.parse(raw);
+                battles.push({
+                    battleId: state.battleId,
+                    phase: state.phase,
+                    players: state.players,
+                    isBot: state.isBot,
+                    isFriendBattle: state.isFriendBattle,
+                    currentIndex: state.current_index,
+                    totalQuestions: state.total_questions
+                });
+            } catch (e) {
+                AppLogger.warn("Failed to parse active battle state in admin scan", { key: allKeys[i] });
+            }
+        }
+        return battles;
+    },
+    async forceCancelBattle(battleId) {
+        const payloadKey = `battle:${battleId}:payload`;
+        const raw = await redis.get(payloadKey);
+        if (!raw) return { cancelled: false, reason: "Battle not found or already finished." };
+        let state;
+        try { state = JSON.parse(raw); } catch { return { cancelled: false, reason: "Corrupt state." }; }
+        // 1. Mark as cancelled so any pending worker jobs abort
+        await redis.set(`battle:${battleId}:cancelled`, "admin_force_cancel", "EX", 60);
+        // 2. Clear player locks so they can queue again
+        for (const playerId of state.players) {
+            await redis.del(BATTLE_KEYS.inBattle(playerId));
+            await redis.del(BATTLE_KEYS.forfeitJob(playerId));
+        }
+        // 3. Wipe the battle state
+        await redis.del(payloadKey);
+        return { cancelled: true, battleId };
+    },
+    async clearUserBattleLock(userId) {
+        const keys = [
+            BATTLE_KEYS.inBattle(userId),
+            BATTLE_KEYS.waiting(userId),
+            BATTLE_KEYS.searchRequest(userId),
+            BATTLE_KEYS.socket(userId),
+            BATTLE_KEYS.socketLock(userId),
+            BATTLE_KEYS.profile(userId),
+            BATTLE_KEYS.forfeitJob(userId),
+            BATTLE_KEYS.matchupWithBotJob(userId),
+            BATTLE_KEYS.noOpponentJob(userId)
+        ];
+        const deleted = await redis.del(...keys);
+        return { userId, clearedKeys: deleted };
+    }
+};
+```
+
+## File: src/modules/admin/admin.content.service.js
+```javascript
+import mongoose from "mongoose";
+import { Mcq } from "../../models/mcq.model.js";
+import { Cq } from "../../models/cq.model.js";
+import { ApiError } from "../../utils/ApiError.js";
+export const AdminContentService = {
+    async getUnverifiedQuestions({ type = "mcq", page = 1, limit = 20, subjectCode, chapter }) {
+        const Model = type === "cq" ? Cq : Mcq;
+        const filter = { "verification.status": "unverified" };
+        if (subjectCode) filter.subject_code = subjectCode;
+        if (chapter) filter.chapter = Number(chapter);
+        const [items, total] = await Promise.all([
+            Model.find(filter)
+                .select("subject_code chapter question question_number verification createdAt")
+                .sort({ createdAt: 1 })
+                .skip((page - 1) * limit)
+                .limit(limit)
+                .lean(),
+            Model.countDocuments(filter)
+        ]);
+        return {
+            items,
+            pagination: { total, page, limit, totalPages: Math.ceil(total / limit) }
+        };
+    },
+    async bulkUpdateVerification({ type = "mcq", questionIds, status, note, adminId }) {
+        if (!["verified", "rejected", "flagged"].includes(status)) {
+            throw new ApiError(400, "Invalid verification status.");
+        }
+        const Model = type === "cq" ? Cq : Mcq;
+        const ids = questionIds.map(id => new mongoose.Types.ObjectId(id));
+        const result = await Model.updateMany(
+            { _id: { $in: ids } },
+            {
+                $set: {
+                    "verification.status": status,
+                    "verification.verifiedBy": adminId,
+                    "verification.verifiedAt": new Date(),
+                    "verification.note": note || null
+                }
+            }
+        );
+        return { modifiedCount: result.modifiedCount };
+    }
+};
+```
+
+## File: src/modules/admin/admin.controller.js
+```javascript
+import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
+import { ApiResponse } from "../../utils/ApiResponse.js";
+import { AdminService } from "./admin.service.js";
+import { AuditLog } from "../../models/auditLog.model.js";
+import { setManualBadgeHolders } from "../profile/badges/badge.service.js";
+import { runDailyBadgeEvaluation } from "../profile/badges/badge.cron.js";
+import { AdminHealthService } from "./admin.health.service.js";
+import { AdminBattleService } from "./admin.battle.service.js";
+import { AdminContentService } from "./admin.content.service.js";
+import { AdminSupportService } from "./admin.support.service.js";
+import { broadcastAnnouncement } from "./admin.announcement.js";
+export const AdminController = {
+    listUsers: asyncHandler(async (req, res) => {
+        const result = await AdminService.listUsers(req.query);
+        return res.status(200).json(new ApiResponse(200, result, "Users fetched successfully."));
+    }),
+    updateUserStatus: asyncHandler(async (req, res) => {
+        const result = await AdminService.updateUserStatus(req.user._id, req.params.userId, req.body.status, req);
+        return res.status(200).json(new ApiResponse(200, result, `User status updated to ${req.body.status}.`));
+    }),
+    updateUserRole: asyncHandler(async (req, res) => {
+        const result = await AdminService.updateUserRole(req.user._id, req.params.userId, req.body.role, req);
+        return res.status(200).json(new ApiResponse(200, result, `User role updated to ${req.body.role}.`));
+    }),
+    setManualBadge: asyncHandler(async (req, res) => {
+        const { badgeSlug } = req.params;
+        const { userIds, maxHolders, metricValue } = req.body;
+        const result = await setManualBadgeHolders({ badgeSlug, userIds, maxHolders, metricValue });
+        await AuditLog.create({
+            adminId: req.user._id,
+            action: "BADGE_MANUAL_SET",
+            metadata: { badgeSlug, userIds, maxHolders, metricValue },
+            ipAddress: req.ip || req.socket?.remoteAddress,
+            userAgent: req.headers["user-agent"]
+        });
+        return res.status(200).json(new ApiResponse(200, result, `Badge '${badgeSlug}' manually updated.`));
+    }),
+    triggerBadgeEvaluation: asyncHandler(async (req, res) => {
+        const force = Boolean(req.body?.force);
+        const result = await runDailyBadgeEvaluation({ force });
+        await AuditLog.create({
+            adminId: req.user._id,
+            action: "BADGE_EVALUATION_TRIGGERED",
+            metadata: { force },
+            ipAddress: req.ip || req.socket?.remoteAddress,
+            userAgent: req.headers["user-agent"]
+        });
+        return res.status(200).json(new ApiResponse(200, result, "Badge evaluation executed."));
+    }),
+    listAuditLogs: asyncHandler(async (req, res) => {
+        const result = await AdminService.listAuditLogs(req.query);
+        return res.status(200).json(new ApiResponse(200, result, "Audit logs fetched successfully."));
+    }),
+    getSystemHealth: asyncHandler(async (req, res) => {
+        const health = await AdminHealthService.getSystemHealth();
+        return res.status(200).json(new ApiResponse(200, health, "System health retrieved."));
+    }),
+    getDatabaseHealth: asyncHandler(async (req, res) => {
+        const databases = await AdminHealthService.getDatabaseHealth();
+        return res.status(200).json(new ApiResponse(200, { databases }, "Database health retrieved."));
+    }),
+    retryDatabaseConnection: asyncHandler(async (req, res) => {
+        const { database } = req.params;
+        const result = await AdminHealthService.retryDatabaseConnection(database);
+        const statusCode = result.status === "connected"
+            ? 200
+            : result.status === "connecting"
+                ? 202
+                : 503;
+        await AuditLog.create({
+            adminId: req.user._id,
+            action: "DATABASE_CONNECTION_RETRY",
+            metadata: { database, status: result.status },
+            ipAddress: req.ip || req.socket?.remoteAddress,
+            userAgent: req.headers["user-agent"]
+        });
+        const message = result.status === "connected"
+            ? `${database.toUpperCase()} database connection is healthy.`
+            : result.status === "connecting"
+                ? `${database.toUpperCase()} database retry started.`
+                : `${database.toUpperCase()} database is still unavailable. Automatic retries will continue.`;
+        return res.status(statusCode).json(new ApiResponse(statusCode, result, message));
+    }),
+    getActiveBattles: asyncHandler(async (req, res) => {
+        const battles = await AdminBattleService.getActiveBattles();
+        return res.status(200).json(new ApiResponse(200, battles, "Active battles retrieved."));
+    }),
+    forceCancelBattle: asyncHandler(async (req, res) => {
+        const result = await AdminBattleService.forceCancelBattle(req.params.battleId);
+        await AuditLog.create({ adminId: req.user._id, action: "BATTLE_FORCE_CANCELLED", metadata: req.params, ipAddress: req.ip, userAgent: req.headers["user-agent"] });
+        return res.status(200).json(new ApiResponse(200, result, "Battle force cancel executed."));
+    }),
+    clearUserBattleLock: asyncHandler(async (req, res) => {
+        const result = await AdminBattleService.clearUserBattleLock(req.params.userId);
+        await AuditLog.create({ adminId: req.user._id, action: "USER_BATTLE_LOCK_CLEARED", targetUserId: req.params.userId, ipAddress: req.ip, userAgent: req.headers["user-agent"] });
+        return res.status(200).json(new ApiResponse(200, result, "User battle lock cleared."));
+    }),
+    getUnverifiedQuestions: asyncHandler(async (req, res) => {
+        const result = await AdminContentService.getUnverifiedQuestions(req.query);
+        return res.status(200).json(new ApiResponse(200, result, "Unverified questions retrieved."));
+    }),
+    bulkUpdateVerification: asyncHandler(async (req, res) => {
+        const { type, question_ids, status, note } = req.body;
+        const result = await AdminContentService.bulkUpdateVerification({ type, questionIds: question_ids, status, note, adminId: req.user._id });
+        await AuditLog.create({ adminId: req.user._id, action: "CONTENT_BULK_VERIFIED", metadata: { type, count: question_ids.length, status }, ipAddress: req.ip, userAgent: req.headers["user-agent"] });
+        return res.status(200).json(new ApiResponse(200, result, "Questions verification updated."));
+    }),
+    getUserSupportData: asyncHandler(async (req, res) => {
+        const data = await AdminSupportService.getUserSupportData(req.params.userId);
+        return res.status(200).json(new ApiResponse(200, data, "User support data retrieved."));
+    }),
+    broadcastAnnouncement: asyncHandler(async (req, res) => {
+        const { message } = req.body;
+        const result = broadcastAnnouncement(message);
+        await AuditLog.create({ adminId: req.user._id, action: "ANNOUNCEMENT_BROADCASTED", metadata: { message }, ipAddress: req.ip, userAgent: req.headers["user-agent"] });
+        return res.status(200).json(new ApiResponse(200, result, "Announcement broadcasted."));
+    })
+};
+```
+
+## File: src/modules/admin/admin.health.service.js
+```javascript
+import mongoose from "mongoose";
+import { redis } from "../../config/redis.js";
+import { mainQueue } from "../../queues/main.queue.js";
+import { getBattleSocketConnections } from "../../config/metrics.js";
+import { getMongoConnectionHealth, retryMongoConnection } from "../../config/db.js";
+export const AdminHealthService = {
+  getDatabaseHealth() {
+    return getMongoConnectionHealth();
+  },
+  async getSystemHealth() {
+    // 1. Node.js & Socket Metrics
+    const mem = process.memoryUsage();
+    const nodeMetrics = {
+      uptimeSeconds: Math.floor(process.uptime()),
+      memory: {
+        rss: `${Math.round(mem.rss / 1024 / 1024)} MB`,
+        heapTotal: `${Math.round(mem.heapTotal / 1024 / 1024)} MB`,
+        heapUsed: `${Math.round(mem.heapUsed / 1024 / 1024)} MB`,
+        external: `${Math.round(mem.external / 1024 / 1024)} MB`
+      },
+      connectedBattleSockets: getBattleSocketConnections()
+    };
+    // 2. Redis Metrics
+    let redisMetrics = { status: "error", memory: null, keys: null, connectedClients: null };
+    try {
+      const [info, dbsize, clients] = await Promise.all([
+        redis.info("memory"),
+        redis.dbsize(),
+        redis.clientList()
+      ]);
+      const usedMemMatch = info.match(/used_memory_human:([^\r\n]+)/);
+      redisMetrics = {
+        status: "ok",
+        memory: usedMemMatch ? usedMemMatch[1] : "unknown",
+        keys: dbsize,
+        connectedClients: clients ? clients.length : 0
+      };
+    } catch (e) { /* Redis might be temporarily unreachable */ }
+    // 3. BullMQ Metrics
+    let queueMetrics = { status: "error", counts: {} };
+    try {
+      const counts = await mainQueue.getJobCounts();
+      queueMetrics = { status: "ok", counts };
+    } catch (e) { /* ignore */ }
+    // 4. MongoDB Metrics
+    const databases = await getMongoConnectionHealth();
+    const mainDatabase = databases.find((database) => database.name === "main");
+    let mongoMetrics = {
+      status: mainDatabase?.status === "connected" ? "ok" : "error",
+      dataSize: null,
+      collections: {},
+      databases
+    };
+    try {
+      if (mainDatabase?.status !== "connected") {
+        throw new Error("Main database is not connected.");
+      }
+      const db = mongoose.connection.db;
+      const stats = await db.stats();
+      const collections = await db.listCollections().toArray();
+      const collStatsArray = await Promise.all(
+        collections.map(async (coll) => {
+          const cStats = await db.collection(coll.name).stats();
+          return [
+            coll.name,
+            {
+              count: cStats.count,
+              size: `${Math.round(cStats.size / 1024 / 1024)} MB`,
+              avgObjSize: cStats.avgObjSize
+            }
+          ];
+        })
+      );
+      const collStats = Object.fromEntries(collStatsArray);
+      mongoMetrics = {
+        status: "ok",
+        dataSize: `${Math.round(stats.dataSize / 1024 / 1024)} MB`,
+        storageSize: `${Math.round(stats.storageSize / 1024 / 1024)} MB`,
+        collections: collStats,
+        databases
+      };
+    } catch (error) {
+      mongoMetrics.error = error?.name || "MongoDB health metrics unavailable";
+    }
+    return { node: nodeMetrics, redis: redisMetrics, queue: queueMetrics, mongo: mongoMetrics };
+  },
+  retryDatabaseConnection(name) {
+    return retryMongoConnection(name);
+  },
+};
+```
+
+## File: src/modules/admin/admin.routes.js
+```javascript
+import { Router } from "express";
+import { authenticateUser } from "../../middlewares/auth.middleware.js";
+import { verifyAdmin } from "../../middlewares/admin.middleware.js";
+import { validate } from "../../middlewares/validate.middleware.js";
+import { AdminController } from "./admin.controller.js";
+import { AdminValidator } from "./admin.validator.js";
+const router = Router();
+router.use(authenticateUser, verifyAdmin);
+// --- Pillar A: User Management ---
+router.get("/users", validate(AdminValidator.listUsers), AdminController.listUsers);
+router.patch("/users/:userId/status", validate(AdminValidator.updateUserStatus), AdminController.updateUserStatus);
+router.patch("/users/:userId/role", validate(AdminValidator.updateUserRole), AdminController.updateUserRole);
+router.get("/users/:userId/support", validate(AdminValidator.getUserSupportData), AdminController.getUserSupportData); // TIER 2
+// --- Pillar B: Badge & Economy Control ---
+router.put("/badges/:badgeSlug", validate(AdminValidator.setManualBadge), AdminController.setManualBadge);
+router.post("/badges/evaluate", AdminController.triggerBadgeEvaluation);
+// --- Pillar C: Content Moderation (TIER 1) ---
+router.get("/content/unverified", validate(AdminValidator.getUnverifiedQuestions), AdminController.getUnverifiedQuestions);
+router.post("/content/verify", validate(AdminValidator.bulkUpdateVerification), AdminController.bulkUpdateVerification);
+// --- Pillar D: System Health & Battle Oversight (TIER 1) ---
+router.get("/system/health", AdminController.getSystemHealth);
+router.get("/system/databases", AdminController.getDatabaseHealth);
+router.post("/system/databases/:database/retry", validate(AdminValidator.retryDatabaseConnection), AdminController.retryDatabaseConnection);
+router.get("/battles/active", AdminController.getActiveBattles);
+router.post("/battles/:battleId/cancel", validate(AdminValidator.forceCancelBattle), AdminController.forceCancelBattle);
+router.post("/battles/users/:userId/clear-lock", validate(AdminValidator.clearUserBattleLock), AdminController.clearUserBattleLock);
+// --- Tier 2: System Announcements ---
+router.post("/announcements/broadcast", validate(AdminValidator.broadcastAnnouncement), AdminController.broadcastAnnouncement);
+// --- Audit Logs ---
+router.get("/audit-logs", validate(AdminValidator.listAuditLogs), AdminController.listAuditLogs);
+export default router;
+```
+
+## File: src/modules/admin/admin.service.js
+```javascript
+import mongoose from "mongoose";
+import { ApiError } from "../../utils/ApiError.js";
+import { User } from "../../models/user.model.js";
+import { AuditLog } from "../../models/auditLog.model.js";
+import { Session } from "../../models/session.model.js";
+import { GET_USER_ROLES, GET_USER_STATUS } from "../../constants/user.constants.js";
+import { revokeUserBadgeCache } from "../profile/badges/badge.redis.js";
+const logAction = async (adminId, action, targetUserId, metadata, req) => {
+    await AuditLog.create({
+        adminId,
+        action,
+        targetUserId,
+        metadata,
+        ipAddress: req.ip || req.socket?.remoteAddress || null,
+        userAgent: req.headers["user-agent"] || null
+    });
+};
+export const AdminService = {
+    async listUsers({ page = 1, limit = 20, search, role, status }) {
+        const filter = {};
+        if (role) filter.role = role;
+        if (status) filter.status = status;
+        if (search) {
+            const regex = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+            filter.$or = [{ username: regex }, { email: regex }];
+        }
+        const [users, total] = await Promise.all([
+            User.find(filter)
+                .select("_id username email role status tier avatar createdAt")
+                .sort({ createdAt: -1 })
+                .skip((page - 1) * limit)
+                .limit(limit)
+                .lean(),
+            User.countDocuments(filter)
+        ]);
+        return {
+            users,
+            pagination: { total, page, limit, totalPages: Math.ceil(total / limit) }
+        };
+    },
+    async updateUserStatus(adminId, targetUserId, newStatus, req) {
+        if (String(adminId) === String(targetUserId)) {
+            throw new ApiError(400, "You cannot change your own status.").asWarn();
+        }
+        const targetUser = await User.findById(targetUserId).select("_id role status");
+        if (!targetUser) throw new ApiError(404, "Target user not found.");
+        // Security: Prevent admins from banning other admins
+        if (targetUser.role === GET_USER_ROLES.ADMIN && newStatus !== GET_USER_STATUS.ACTIVE) {
+            throw new ApiError(403, "Cannot restrict or ban another admin account.").asWarn();
+        }
+        const previousStatus = targetUser.status;
+        targetUser.status = newStatus;
+        await targetUser.save();
+        // If banned or restricted, instantly wipe their badge from Redis
+        if (newStatus === GET_USER_STATUS.BANNED || newStatus === GET_USER_STATUS.RESTRICTED) {
+            await revokeUserBadgeCache(targetUserId);
+        }
+        // If BANNED, forcefully destroy all their active sessions and invalidate access tokens
+        if (newStatus === GET_USER_STATUS.BANNED) {
+            await Session.updateMany({ user: targetUserId, isValid: true }, { $set: { isValid: false } });
+            await User.updateOne({ _id: targetUserId }, { $inc: { tokenVersion: 1 } });
+        }
+        await logAction(adminId, `USER_${newStatus}`, targetUserId, { previousStatus }, req);
+        return { userId: targetUserId, status: newStatus };
+    },
+    async updateUserRole(adminId, targetUserId, newRole, req) {
+        if (String(adminId) === String(targetUserId)) {
+            throw new ApiError(400, "You cannot change your own role.").asWarn();
+        }
+        const targetUser = await User.findById(targetUserId).select("_id role");
+        if (!targetUser) throw new ApiError(404, "Target user not found.");
+        const previousRole = targetUser.role;
+        if (previousRole === newRole) {
+            throw new ApiError(400, "User already has this role.").asWarn();
+        }
+        targetUser.role = newRole;
+        await targetUser.save();
+        const actionType = newRole === GET_USER_ROLES.ADMIN ? "ROLE_PROMOTED" : "ROLE_DEMOTED";
+        await logAction(adminId, actionType, targetUserId, { previousRole }, req);
+        return { userId: targetUserId, role: newRole };
+    },
+    // ... (keep all other functions exactly as they are) ...
+    async listAuditLogs({ page = 1, limit = 50, action, adminId, targetUserId, startDate, endDate }) {
+        const filter = {};
+        if (action) filter.action = action;
+        if (adminId) filter.adminId = adminId;
+        if (targetUserId) filter.targetUserId = targetUserId;
+        if (startDate || endDate) {
+            filter.createdAt = {};
+            if (startDate) filter.createdAt.$gte = new Date(startDate);
+            if (endDate) filter.createdAt.$lte = new Date(endDate);
+        }
+        const [logs, total] = await Promise.all([
+            AuditLog.find(filter)
+                .populate("adminId", "username")
+                .populate("targetUserId", "username")
+                .sort({ createdAt: -1 })
+                .skip((page - 1) * limit)
+                .limit(limit)
+                .lean(),
+            AuditLog.countDocuments(filter)
+        ]);
+        return {
+            logs,
+            pagination: { total, page, limit, totalPages: Math.ceil(total / limit) }
+        };
+    }
+}
+```
+
+## File: src/modules/admin/admin.support.service.js
+```javascript
+// src/modules/admin/admin.support.service.js
+import mongoose from "mongoose";
+import { User } from "../../models/user.model.js";
+import { BattleReport } from "../../models/battleReport.model.js";
+import { BattleHistory } from "../../models/battleHistory.model.js";
+import { ApiError } from "../../utils/ApiError.js";
+import { getUserBadges } from "../profile/badges/badge.redis.js";
+export const AdminSupportService = {
+  async getUserSupportData(userId) {
+    if (!mongoose.isValidObjectId(userId)) throw new ApiError(400, "Invalid user ID.");
+    const [user, report, badges, recentBattles] = await Promise.all([
+      User.findById(userId).select("-password").lean(),
+      BattleReport.findOne({ user_id: userId }).lean(),
+      getUserBadges(userId),
+      BattleHistory.find({ players: userId })
+        .sort({ createdAt: -1 })
+        .limit(10)
+        .select("battleId subject_code chapter winner scores finalizedAt isBot")
+        .lean()
+    ]);
+    if (!user) throw new ApiError(404, "User not found.");
+    return { user, battleReport: report, badges, recentBattles };
+  }
+};
+```
+
+## File: src/modules/admin/admin.validator.js
+```javascript
+import { z } from "zod";
+import { VALID_USER_ROLES, VALID_USER_STATUSES } from "../../constants/user.constants.js";
+import { BADGE_SLUGS } from "../profile/badges/badge.config.js";
+const objectId = z.string().regex(/^[a-f\d]{24}$/i, "Invalid MongoDB ObjectId");
+const subjectCode = z.string().trim().min(1).max(32);
+const chapter = z.coerce.number().int().positive();
+export const AdminValidator = {
+  listUsers: z.object({
+    body: z.object({}),
+    query: z.object({
+      page: z.coerce.number().int().positive().default(1),
+      limit: z.coerce.number().int().positive().max(100).default(20),
+      search: z.string().trim().max(50).optional(),
+      role: z.enum(VALID_USER_ROLES).optional(),
+      status: z.enum(VALID_USER_STATUSES).optional()
+    }),
+    params: z.object({})
+  }),
+  updateUserStatus: z.object({
+    body: z.object({ status: z.enum(VALID_USER_STATUSES) }),
+    query: z.object({}),
+    params: z.object({ userId: objectId })
+  }),
+  updateUserRole: z.object({
+    body: z.object({ role: z.enum(VALID_USER_ROLES) }),
+    query: z.object({}),
+    params: z.object({ userId: objectId })
+  }),
+  setManualBadge: z.object({
+    body: z.object({
+      userIds: z.array(objectId).min(1).max(10),
+      maxHolders: z.coerce.number().int().positive().optional(),
+      metricValue: z.coerce.number().optional()
+    }),
+    query: z.object({}),
+    params: z.object({ badgeSlug: z.enum(Object.values(BADGE_SLUGS)) })
+  }),
+  // UPDATED: Added advanced filters for audit logs
+  listAuditLogs: z.object({
+    body: z.object({}),
+    query: z.object({
+      page: z.coerce.number().int().positive().default(1),
+      limit: z.coerce.number().int().positive().max(100).default(50),
+      action: z.string().optional(),
+      adminId: objectId.optional(),
+      targetUserId: objectId.optional(),
+      startDate: z.string().datetime().optional(),
+      endDate: z.string().datetime().optional()
+    }),
+    params: z.object({})
+  }),
+  // NEW TIER 1 & 2 VALIDATORS
+  forceCancelBattle: z.object({ body: z.object({}), query: z.object({}), params: z.object({ battleId: z.string().min(1) }) }),
+  clearUserBattleLock: z.object({ body: z.object({}), query: z.object({}), params: z.object({ userId: objectId }) }),
+  getUnverifiedQuestions: z.object({
+    body: z.object({}),
+    query: z.object({
+      type: z.enum(["mcq", "cq"]).default("mcq"),
+      page: z.coerce.number().int().positive().default(1),
+      limit: z.coerce.number().int().positive().max(100).default(20),
+      subject_code: subjectCode.optional(),
+      chapter: chapter.optional()
+    }),
+    params: z.object({})
+  }),
+  bulkUpdateVerification: z.object({
+    body: z.object({
+      type: z.enum(["mcq", "cq"]).default("mcq"),
+      question_ids: z.array(objectId).min(1).max(100),
+      status: z.enum(["verified", "rejected", "flagged"]),
+      note: z.string().trim().max(500).optional()
+    }),
+    query: z.object({}),
+    params: z.object({})
+  }),
+  getUserSupportData: z.object({ body: z.object({}), query: z.object({}), params: z.object({ userId: objectId }) }),
+  broadcastAnnouncement: z.object({ body: z.object({ message: z.string().trim().min(1).max(500) }), query: z.object({}), params: z.object({}) }),
+  retryDatabaseConnection: z.object({
+    body: z.object({}),
+    query: z.object({}),
+    params: z.object({ database: z.enum(["main", "mcq", "cq"]) })
+  })
+};
+```
+
+## File: src/modules/auth/auth.mobile.controller.js
+```javascript
 import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { ApiError } from "../../utils/ApiError.js";
-import { cookieOptions, clearCookieOptions } from "../../utils/cookieOptions.js";
-import { isValidRefreshToken } from "../../utils/isValidRefreshToken.js"
-import { Session } from "../../models/session.model.js";
-import { serverConfig } from "../../config/env.js";
-import { GET_JOB_NAME } from "../../constants/jobs.constants.js";
-import { mainQueue } from "../../queues/main.queue.js";
-import { encryptQueuePayload } from "../../utils/queuePayload.js";
-import { isMobilePlatform } from "../../utils/mobileGoogleAuth.js";
-const clearAuthCookies = (res) => {
-    res.clearCookie("refreshToken", clearCookieOptions);
-    res.clearCookie("accessToken", clearCookieOptions);
-};
-export const AuthController = {
-    register: asyncHandler(async (req, res) => {
-        const { username, email, password } = req.body;
-        const userAgent = req.headers["user-agent"] || "unknown";
-        const ipAddress = req.ip || req.socket.remoteAddress || "unknown";
-        const { userProfile } = await AuthService.register({
-            username,
-            email,
-            password,
-            userAgent,
-            ipAddress,
-            uploadContext: req.avatar
-        });
-        return res
-            .status(201)
-            .json(
-                new ApiResponse(
-                    201,
-                    userProfile,
-                    "Registration successful. Please verify your email. Verification code has been sent."
-                )
-            );
-    }),
-    // Update googleLoginCallback
-    googleLoginCallback: asyncHandler(async (req, res) => {
-        const user = req.user;
+import { AuthService } from "./auth.service.js";
+import { User } from "../../models/user.model.js";
+import { consumeMobileGoogleCode, isAllowedMobileRedirect } from "../../utils/mobileGoogleAuth.js";
+export const AuthMobileController = {
+    googleExchange: asyncHandler(async (req, res) => {
+        const { code, redirect } = req.body || {};
+        const userId = await consumeMobileGoogleCode({ code, redirect });
+        if (!userId) {
+            throw new ApiError(400, "লগইন কোডের মেয়াদ শেষ বা কোডটি সঠিক নয়। আবার চেষ্টা করুন.");
+        }
+        if (!isAllowedMobileRedirect(redirect)) {
+            throw new ApiError(400, "Invalid mobile redirect.");
+        }
+        const user = await User.findById(userId);
         if (!user) {
-            return res.redirect(`${serverConfig.frontendUrl}/login?error=Unauthorized`);
+            throw new ApiError(400, "ব্যবহারকারী পাওয়া যায়নি.");
         }
         const sessionDetails = {
             userAgent: req.headers["user-agent"] || "unknown",
             ipAddress: req.ip || req.socket.remoteAddress || "unknown"
         };
         const result = await AuthService.handleGoogleSession(user, sessionDetails);
-        // NEW: Redirect to set password page if mandatory
+        // NEW: Handle mandatory password setup for mobile
         if (result.requiresPasswordSetup) {
-            return res.redirect(`${serverConfig.frontendUrl}/set-password#token=${encodeURIComponent(result.setupToken)}&email=${encodeURIComponent(result.email)}`); // NOTE : This user may need to be updated
-        }
-        res.clearCookie("accessToken", clearCookieOptions);
-        res.cookie("refreshToken", result.rawRefreshToken, cookieOptions);
-        res.redirect(`${serverConfig.frontendUrl}/auth/google/callback#token=${encodeURIComponent(result.accessToken)}`);
-    }),
-    // ADD THIS NEW CONTROLLER METHOD
-    // In src/modules/auth/auth.controller.js
-    setPassword: asyncHandler(async (req, res) => {
-        const { token, password } = req.body;
-        const userAgent = req.headers["user-agent"] || "unknown";
-        const ipAddress = req.ip || req.socket.remoteAddress || "unknown";
-        // 1. Set the password and generate new tokens
-        const data = await AuthService.setPassword(token, password, userAgent, ipAddress);
-        // 2. Set ONLY the refresh token in the HTTP-only cookie
-        res.cookie("refreshToken", data.rawRefreshToken, cookieOptions);
-        const responseData = {
-            accessToken: data.accessToken,
-            userProfile: data.userProfile
-        };
-        // 3. If mobile, also send RT in the JSON body
-        if (isMobilePlatform(req)) {
-            responseData.refreshToken = data.rawRefreshToken;
-        }
-        return res.status(200).json(
-            new ApiResponse(200, responseData, "Password set successfully. You are now logged in.")
-        );
-    }),
-    login: asyncHandler(async (req, res) => {
-        const existingCookieToken = req.cookies?.refreshToken;
-        clearAuthCookies(res);
-        const { email, password } = req.body;
-        const userAgent = req.headers["user-agent"] || "unknown";
-        const ipAddress = req.ip || req.socket.remoteAddress || "unknown";
-        const data = await AuthService.login({ email, password, userAgent, ipAddress });
-        if (existingCookieToken) {
-            try {
-                const decoded = await isValidRefreshToken(existingCookieToken);
-                if (decoded?.sessionId) {
-                    await Session.updateOne(
-                        { _id: decoded.sessionId, user: decoded.userId },
-                        { $set: { isValid: false } }
-                    );
-                }
-            } catch (error) {
-                if (!(error instanceof ApiError) || error.statusCode >= 500) throw error;
-            }
-        }
-        res.cookie("refreshToken", data.rawRefreshToken, cookieOptions);
-        const responseData = {
-            accessToken: data.accessToken,
-            userProfile: data.userProfile
-        };
-        if (isMobilePlatform(req)) {
-            responseData.refreshToken = data.rawRefreshToken;
-        }
-        return res
-            .status(200)
-            .json(new ApiResponse(200, responseData, "User logged in successfully."));
-    }),
-    refreshSession: asyncHandler(async (req, res) => {
-        res.clearCookie("accessToken", clearCookieOptions);
-        const incomingRefreshToken = req.cookies?.refreshToken || req.body?.refreshToken;
-        if (!incomingRefreshToken) {
-            clearAuthCookies(res);
-            throw new ApiError(401, "Session renewal failed. Refresh token cookie missing.").asWarn();
-        }
-        let tokens;
-        try {
-            tokens = await AuthService.rotateTokens(incomingRefreshToken);
-        } catch (error) {
-            if (error instanceof ApiError && error.statusCode === 401) {
-                clearAuthCookies(res);
-            }
-            throw error;
-        }
-        const { newAccessToken, newRawRefreshToken, userProfile } = tokens;
-        res.clearCookie("accessToken", clearCookieOptions);
-        res.cookie("refreshToken", newRawRefreshToken, cookieOptions);
-        const responseData = {
-            user: userProfile,
-            accessToken: newAccessToken
-        };
-        if (isMobilePlatform(req)) {
-            responseData.refreshToken = newRawRefreshToken;
-        }
-        return res.json(
-            new ApiResponse(
-                200,
-                responseData,
-                "Session tokens rotated successfully!"
-            )
-        );
-    }),
-    logout: asyncHandler(async (req, res) => {
-        const incomingRefreshToken = req.cookies?.refreshToken || req.body?.refreshToken;
-        const authHeader = req.headers.authorization;
-        const bearerMatch = typeof authHeader === "string" && /^Bearer\s+(\S+)$/i.exec(authHeader);
-        const currentAccessToken = bearerMatch ? bearerMatch[1] : authHeader?.trim() || req.cookies?.accessToken;
-        clearAuthCookies(res);
-        await AuthService.logout(incomingRefreshToken, currentAccessToken);
-        return res
-            .status(200)
-            .json(new ApiResponse(200, null, "User logged out successfully. Access terminated instantly."));
-    }),
-    logoutAll: asyncHandler(async (req, res) => {
-        const userId = req.user?._id;
-        if (!userId) {
-            throw new ApiError(401, "Authentication required.");
-        }
-        clearAuthCookies(res);
-        await AuthService.logoutAll(userId);
-        return res
-            .status(200)
-            .json(new ApiResponse(200, null, "Global forced logout successful. All terminal access keys revoked instantly."));
-    }),
-    forgotPassword: asyncHandler(async (req, res) => {
-        const { email } = req.body;
-        const rawResetToken = await AuthService.generatePasswordResetToken(email);
-        if (rawResetToken) {
-            const resetUrl = `${serverConfig.frontendUrl}/reset-password?token=${rawResetToken}`;
-            await mainQueue.add(
-                GET_JOB_NAME.sendPasswordResetEmail,
-                { encryptedPayload: await encryptQueuePayload({ email: email.toLowerCase().trim(), resetUrl }) }
-            );
-        }
-        return res
-            .status(200)
-            .json(new ApiResponse(200, null, "If an account matches that email and if user registered locally, a secure reset link has been dispatched."));
-    }),
-    resetPassword: asyncHandler(async (req, res) => {
-        const { token } = req.params;
-        const { password } = req.body;
-        await AuthService.resetPassword(token, password);
-        return res
-            .status(200)
-            .json(new ApiResponse(200, null, "Password updated successfully. All multi-device tokens invalidated."));
-    }),
-    changePassword: asyncHandler(async (req, res) => {
-        const userId = req.user?._id;
-        const { currentPassword, newPassword } = req.body;
-        await AuthService.changePassword(userId, currentPassword, newPassword);
-        return res
-            .status(200)
-            .json(new ApiResponse(200, null, "Password modified successfully. Other terminal sessions terminated."));
-    }),
-    verifyEmail: asyncHandler(async (req, res) => {
-        const { token } = req.params;
-        const userAgent = req.headers["user-agent"] || "unknown";
-        const ipAddress = req.ip || req.socket.remoteAddress || "unknown";
-        const data = await AuthService.verifyEmail(token, userAgent, ipAddress);
-        res.cookie("refreshToken", data.rawRefreshToken, cookieOptions);
-        return res
-            .status(200)
-            .json(new ApiResponse(200, {
-                accessToken: data.accessToken,
-                userProfile: data.userProfile
-            }, "User logged in successfully."));
-    }),
-    sendEmailVerificationToken: asyncHandler(async (req, res) => {
-        const { email } = req.body;
-        await AuthService.sendEmailVerificationToken(email);
-        return res
-            .status(200)
-            .json(
-                new ApiResponse(
-                    200,
-                    null,
-                    "Email dispatched to your email address."
-                )
-            );
-    }),
-};
-```
-
-## File: src/modules/auth/auth.routes.js
-```javascript
-import { Router } from "express";
-import { AuthController } from "./auth.controller.js";
-import { AuthValidator } from "../../validators/auth.validator.js";
-import { validate } from "../../middlewares/validate.middleware.js";
-import { handleImageUpload } from "../../middlewares/upload.middleware.js";
-import { authenticateUser } from "../../middlewares/auth.middleware.js";
-import passport from "passport";
-import { AuthMobileController } from "./auth.mobile.controller.js";
-import {
-    buildAppRedirect,
-    isAllowedMobileRedirect,
-    issueMobileGoogleCode,
-    signMobileState,
-    verifyMobileState
-} from "../../utils/mobileGoogleAuth.js";
-import { serverConfig } from "../../config/env.js";
-export const authRouter = Router();
-authRouter.use((req, res, next) => {
-    res.set("Cache-Control", "no-store");
-    next();
-});
-authRouter.route("/register").post(handleImageUpload, validate(AuthValidator.registerSchema), AuthController.register);
-authRouter.route("/login").post(validate(AuthValidator.loginSchema), AuthController.login);
-authRouter.route("/refresh").post(AuthController.refreshSession);
-authRouter.route("/logout").post(AuthController.logout);
-authRouter.route("/logout-all").post(authenticateUser, AuthController.logoutAll);
-authRouter.route("/forgot-password").post(validate(AuthValidator.forgotPasswordSchema), AuthController.forgotPassword);
-authRouter.route("/reset-password/:token").post(validate(AuthValidator.resetPasswordSchema), AuthController.resetPassword);
-authRouter.route("/change-password").post(authenticateUser, validate(AuthValidator.changePasswordSchema), AuthController.changePassword);
-authRouter.route("/verify-email/:token").post(validate(AuthValidator.verifyEmailSchema), AuthController.verifyEmail);
-authRouter.route("/send-verification-email").post(validate(AuthValidator.emailSchema), AuthController.sendEmailVerificationToken);
-authRouter.get("/google", (req, res, next) => {
-    if (req.query.client === "mobile") {
-        const redirect = String(req.query.redirect || "");
-        const state = String(req.query.state || "");
-        if (!isAllowedMobileRedirect(redirect) || !/^[A-Za-z0-9_-]{16,128}$/.test(state)) {
-            return res.status(400).send("Invalid mobile redirect");
-        }
-        const signedState = signMobileState({ redirect, state });
-        return passport.authenticate("google", {
-            scope: ["profile", "email"],
-            session: false,
-            state: signedState
-        })(req, res, next);
-    }
-    return passport.authenticate("google", { scope: ["profile", "email"], session: false })(req, res, next);
-});
-authRouter.get("/google/callback", (req, res, next) => {
-    const mobile = verifyMobileState(String(req.query.state || ""));
-    if (mobile) {
-        return passport.authenticate("google", { session: false }, async (error, user) => {
-            if (error || !user) {
-                return res.redirect(buildAppRedirect(mobile.redirect, {
-                    error: "access_denied",
-                    state: mobile.state
-                }));
-            }
-            try {
-                const code = await issueMobileGoogleCode({
-                    userId: user._id,
-                    redirect: mobile.redirect
-                });
-                return res.redirect(buildAppRedirect(mobile.redirect, {
-                    code,
-                    state: mobile.state
-                }));
-            } catch (callbackError) {
-                return next(callbackError);
-            }
-        })(req, res, next);
-    }
-    return passport.authenticate("google", { failureRedirect: "/login", session: false }, (error, user) => {
-        if (error || !user) {
-            return res.redirect(`${serverConfig.frontendUrl}/login?error=Unauthorized`);
-        }
-        req.user = user;
-        return AuthController.googleLoginCallback(req, res, next);
-    })(req, res, next);
-});
-authRouter.post("/google/exchange", AuthMobileController.googleExchange);
-authRouter.route("/set-password").post(validate(AuthValidator.setPasswordSchema), AuthController.setPassword);
-```
-
-## File: src/modules/auth/auth.service.js
-```javascript
-import mongoose from "mongoose";
-import { User } from "../../models/user.model.js";
-import { Session } from "../../models/session.model.js";
-import { ApiError } from "../../utils/ApiError.js";
-import crypto from "crypto";
-import { CACHE_KEYS, CACHE_TTL } from "../../constants/cache.constants.js";
-import { isValidRefreshToken } from "../../utils/isValidRefreshToken.js";
-import { runInTransaction } from "../../utils/transaction.js";
-import { AppLogger } from "../../utils/logger.js";
-import { serverConfig, securityConfig } from "../../config/env.js";
-import { CacheService } from "../../services/cache.service.js";
-import { GET_USER_PROVIDER } from "../../constants/user.constants.js";
-import { GET_JOB_NAME } from "../../constants/jobs.constants.js";
-import { mainQueue } from "../../queues/main.queue.js";
-import { jwtDecrypt } from "jose";
-import { encryptQueuePayload } from "../../utils/queuePayload.js";
-import { EncryptJWT, SignJWT, jwtVerify } from "jose";
-const MAX_ALLOWED_SESSIONS = securityConfig.maxSessions;
-const enforceSessionCap = async (userId) => {
-    const activeSessions = await Session.find({
-        user: userId,
-        expiresAt: { $gt: new Date() },
-        isValid: true
-    }).sort({ createdAt: 1 });
-    if (activeSessions.length >= MAX_ALLOWED_SESSIONS) {
-        const sessionsToRevoke = activeSessions.slice(0, activeSessions.length - MAX_ALLOWED_SESSIONS + 1);
-        await Session.updateMany(
-            { _id: { $in: sessionsToRevoke.map(({ _id }) => _id) } },
-            { $set: { isValid: false } }
-        );
-    }
-};
-const hashRefreshToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
-const educationProfile = (user) => ({
-    education_level: user.profile?.education_level || "HSC",
-    education_year: user.profile?.education_year || 1,
-    education_stream: user.profile?.education_stream || "SCIENCE"
-});
-const authUserProfile = (user) => ({
-    _id: user._id,
-    id: user._id,
-    username: user.username,
-    email: user.email,
-    role: user.role,
-    tier: user.tier,
-    avatar: user.avatar,
-    profile: educationProfile(user)
-});
-export const AuthService = {
-    async register({ username, email, password, uploadContext }) {
-        const normalizedEmail = email.toLowerCase().trim();
-        const normalizedUsername = username.toLowerCase().trim();
-        const existingUser = await User.findOne({
-            $or: [
-                { email: normalizedEmail },
-                { username: normalizedUsername }
-            ]
-        }).select("_id");
-        if (existingUser) {
-            throw new ApiError(
-                400,
-                "An account with this username or email already exists."
-            );
-        }
-        const newUser = await User.create({
-            username: normalizedUsername,
-            email: normalizedEmail,
-            password,
-            provider: GET_USER_PROVIDER.LOCAL,
-            isEmailVerified: false,
-            avatar: {
-                publicId: uploadContext.publicId,
-                url: uploadContext.url,
-                mimeType: uploadContext.mimeType
-            }
-        });
-        const rawVerificationToken = crypto.randomBytes(32).toString("hex");
-        const hashedToken = crypto
-            .createHash("sha256")
-            .update(rawVerificationToken)
-            .digest("hex");
-        await CacheService.set(CACHE_KEYS.EMAIL_VERIFICATION_TOKEN(hashedToken), newUser._id.toString(), CACHE_TTL.EMAIL_VERIFICATION_TOKEN);
-        const verificationUrl = `${serverConfig.frontendUrl}/verify-email?token=${rawVerificationToken}`;
-        await mainQueue.add(
-            GET_JOB_NAME.sendVerificationEmail,
-            { encryptedPayload: await encryptQueuePayload({ email: normalizedEmail, verificationUrl }) }
-        );
-        return {
-            userProfile: {
-                id: newUser._id,
-                username: newUser.username,
-                email: newUser.email,
-                avatar: newUser.avatar.url,
-                isEmailVerified: false,
-                profile: educationProfile(newUser)
-            }
-        };
-    },
-    async login({ email, password, userAgent, ipAddress }) {
-        const normalizedEmail = email.toLowerCase().trim();
-        const user = await User.findOne({ email: normalizedEmail }).select("+password");
-        if (!user) {
-            throw new ApiError(401, "Invalid email or password credentials provided.");
-        }
-        if (user.status !== "ACTIVE") {
-            throw new ApiError(403, "This account is not active.");
-        }
-        if (!user.isEmailVerified) {
-            throw new ApiError(403, "Your email address is not verified. Please verify your email first.");
-        }
-        // REMOVED: The strict provider === LOCAL check
-        // ADDED: Check if password exists
-        if (!user.password) {
-            throw new ApiError(400, "This account does not have a password set. Please use Google login or set a password first.");
-        }
-        const isPasswordMatch = await user.isPasswordCorrect(password);
-        if (!isPasswordMatch) {
-            throw new ApiError(401, "Invalid email or password credentials provided.");
-        }
-        await enforceSessionCap(user._id);
-        const sessionObjectId = new mongoose.Types.ObjectId();
-        const sessionIdString = sessionObjectId.toString();
-        const accessToken = await user.generateAccessToken(sessionIdString);
-        const rawRefreshToken = await user.generateRefreshToken(sessionIdString);
-        const expiryMs = securityConfig.tokens.refreshTokenExpiry * 1000;
-        const expiresAt = new Date(Date.now() + expiryMs);
-        await Session.create({
-            _id: sessionObjectId,
-            user: user._id,
-            hashedRefreshToken: rawRefreshToken,
-            userAgent: userAgent || "unknown",
-            ipAddress: ipAddress || "unknown",
-            expiresAt: expiresAt
-        });
-        return {
-            accessToken,
-            rawRefreshToken,
-            userProfile: authUserProfile(user)
-        };
-    },
-    async handleGoogleSession(user, { userAgent, ipAddress }) {
-        // Fetch user with password field to check if it's set
-        const fullUser = await User.findById(user._id).select("+password");
-        if (!fullUser) {
-            throw new ApiError(404, "User not found.");
-        }
-        if (fullUser.status !== "ACTIVE") {
-            throw new ApiError(403, "This account is not active.");
-        }
-        // If no password is set, mandate password setup before granting full session
-        if (!fullUser.password) {
-            const setupToken = await new SignJWT({ email: fullUser.email.toLowerCase().trim() })
-                .setProtectedHeader({ alg: "HS256" })
-                .setExpirationTime("15m") // Token valid for 15 minutes
-                .sign(securityConfig.tokens.accessTokenSecret);
-            return {
+            return res.status(200).json(new ApiResponse(200, {
                 requiresPasswordSetup: true,
-                setupToken,
-                email: fullUser.email
-            };
+                setupToken: result.setupToken,
+                email: result.email
+            }, "Password setup required."));
         }
-        await enforceSessionCap(fullUser._id);
-        const sessionObjectId = new mongoose.Types.ObjectId();
-        const sessionIdString = sessionObjectId.toString();
-        const accessToken = await fullUser.generateAccessToken(sessionIdString);
-        const rawRefreshToken = await fullUser.generateRefreshToken(sessionIdString);
-        const expiryMs = securityConfig.tokens.refreshTokenExpiry * 1000;
-        const expiresAt = new Date(Date.now() + expiryMs);
-        await Session.create({
-            _id: sessionObjectId,
-            user: fullUser._id,
-            hashedRefreshToken: rawRefreshToken,
-            userAgent: userAgent || "unknown",
-            ipAddress: ipAddress || "unknown",
-            expiresAt: expiresAt
-        });
-        return {
-            accessToken,
-            rawRefreshToken,
-            userProfile: authUserProfile(fullUser)
-        };
-    },
-    // ADD THIS NEW METHOD to handle the actual password setting
-    async setPassword(token, newPassword, userAgent, ipAddress) {
-        if (!token || typeof token !== 'string') {
-            throw new ApiError(400, "Invalid setup token.").asWarn();
-        }
-        let payload;
-        try {
-            const { payload: verifiedPayload } = await jwtVerify(
-                token,
-                securityConfig.tokens.accessTokenSecret
-            );
-            payload = verifiedPayload;
-        } catch (error) {
-            throw new ApiError(400, "Setup token is invalid or has expired.").asWarn();
-        }
-        if (!payload.email || typeof payload.email !== 'string') {
-            throw new ApiError(400, "Invalid setup token payload.").asWarn();
-        }
-        const normalizedEmail = payload.email.toLowerCase().trim();
-        const user = await User.findOne({ email: normalizedEmail }).select("+password");
-        if (!user) {
-            throw new ApiError(404, "User account no longer exists.").asError();
-        }
-        if (user.password) {
-            throw new ApiError(400, "Password is already set for this account. Please use the change password feature.").asWarn();
-        }
-        // Set the new password
-        user.password = newPassword;
-        await user.save();
-        // Automatically log the user in after setting the password
-        await enforceSessionCap(user._id);
-        const sessionObjectId = new mongoose.Types.ObjectId();
-        const sessionIdString = sessionObjectId.toString();
-        const accessToken = await user.generateAccessToken(sessionIdString);
-        const rawRefreshToken = await user.generateRefreshToken(sessionIdString);
-        const expiryMs = securityConfig.tokens.refreshTokenExpiry * 1000;
-        const expiresAt = new Date(Date.now() + expiryMs);
-        await Session.create({
-            _id: sessionObjectId,
-            user: user._id,
-            hashedRefreshToken: rawRefreshToken,
-            userAgent: userAgent || "password-setup",
-            ipAddress: ipAddress || "unknown",
-            expiresAt: expiresAt
-        });
-        return {
-            accessToken,
-            rawRefreshToken,
-            userProfile: authUserProfile(user)
-        };
-    },
-    async rotateTokens(rawRefreshToken) {
-        const decodedToken = await isValidRefreshToken(rawRefreshToken);
-        const { userId, sessionId } = decodedToken;
-        const user = await User.findById(userId).select("_id username email role tier tokenVersion status avatar profile.education_level profile.education_year profile.education_stream");
-        if (!user || user.status !== "ACTIVE") {
-            throw new ApiError(401, "User account is no longer active.");
-        }
-        const newAccessToken = await user.generateAccessToken(sessionId);
-        const newRawRefreshToken = await user.generateRefreshToken(sessionId);
-        const rotated = await Session.findOneAndUpdate(
-            {
-                _id: sessionId,
-                user: userId,
-                isValid: true,
-                expiresAt: { $gt: new Date() },
-                hashedRefreshToken: hashRefreshToken(rawRefreshToken)
-            },
-            { $set: { hashedRefreshToken: hashRefreshToken(newRawRefreshToken) } },
-            { returnDocument: 'after' }
-        );
-        if (!rotated) {
-            throw new ApiError(409, "Refresh token was already used. Please retry with the latest session token.").asInfo();
-        }
-        return {
-            newAccessToken,
-            newRawRefreshToken,
-            userProfile: authUserProfile(user)
-        };
-    },
-    async logout(refreshToken, accessToken) {
-        if (refreshToken) {
-            try {
-                const decodedRefresh = await isValidRefreshToken(refreshToken);
-                await Session.updateOne(
-                    { _id: decodedRefresh.sessionId, user: decodedRefresh.userId },
-                    { $set: { isValid: false } }
-                );
-            } catch (error) {
-                if (!(error instanceof ApiError) || error.statusCode >= 500) {
-                    throw error;
-                }
-                if (error.statusCode === 409) {
-                    const { payload } = await jwtDecrypt(refreshToken, securityConfig.tokens.refreshTokenSecret);
-                    await Session.updateOne(
-                        { _id: payload.sessionId, user: payload.userId },
-                        { $set: { isValid: false } }
-                    );
-                }
-                AppLogger.warn("Ignoring invalid or expired refresh token during logout", { component: "auth-service", service: "logout" });
-            }
-        }
-        if (accessToken) {
-            let decodedAccess;
-            try {
-                ({ payload: decodedAccess } = await jwtDecrypt(accessToken, securityConfig.tokens.accessTokenSecret));
-            } catch {
-                decodedAccess = null;
-            }
-            if (
-                typeof decodedAccess?.userId === "string" &&
-                mongoose.isValidObjectId(decodedAccess.userId) &&
-                typeof decodedAccess?.sessionId === "string" &&
-                mongoose.isValidObjectId(decodedAccess.sessionId)
-            ) {
-                await Session.updateOne(
-                    { _id: decodedAccess.sessionId, user: decodedAccess.userId },
-                    { $set: { isValid: false } }
-                );
-            }
-            const remainingSeconds = Number(decodedAccess?.exp) - Math.floor(Date.now() / 1000);
-            if (remainingSeconds > 0) {
-                await CacheService.set(
-                    CACHE_KEYS.BLACKLIST_TOKEN(accessToken),
-                    "true",
-                    Math.ceil(remainingSeconds)
-                );
-            }
-        }
-    },
-    async logoutAll(userId) {
-        if (!userId) {
-            throw new ApiError(400, "User context identifier is required for global logout request.").asWarn();
-        }
-        const userIdString = userId.toString();
-        await runInTransaction(async (dbSession) => {
-            const user = await User.findById(userIdString).session(dbSession);
-            if (!user) {
-                throw new ApiError(404, "User account no longer exists.");
-            }
-            user.tokenVersion += 1;
-            await user.save({ session: dbSession });
-            await Session.updateMany({ user: userIdString }, { $set: { isValid: false } }).session(dbSession);
-        });
-    },
-    async generatePasswordResetToken(email) {
-        if (!email || typeof email !== 'string') return null;
-        const normalizedEmail = email.toLocaleLowerCase().trim();
-        const user = await User.findOne({ email: normalizedEmail }).select("_id provider");
-        if (!user || user.provider !== GET_USER_PROVIDER.LOCAL) {
-            return null;
-        }
-        const userIdString = user._id.toString();
-        const rateLimitKey = CACHE_KEYS.PASSWORD_RESET_RATE_LIMIT(userIdString);
-        const accepted = await CacheService.setIfAbsent(
-            rateLimitKey,
-            "1",
-            CACHE_TTL.PASSWORD_RESET_RATE_LIMIT
-        );
-        if (!accepted) {
-            throw new ApiError(429, "Too many password reset attempts. Please wait a minute before requesting another link.").asWarn();
-        }
-        const rawResetToken = crypto.randomBytes(32).toString("hex");
-        const hashedToken = crypto.createHash("sha256").update(rawResetToken).digest("hex");
-        await CacheService.set(CACHE_KEYS.PASSWORD_RESET_TOKEN(hashedToken), userIdString, CACHE_TTL.PASSWORD_RESET_TOKEN);
-        return rawResetToken;
-    },
-    async resetPassword(rawToken, newPassword) {
-        if (!rawToken || typeof rawToken !== 'string') {
-            throw new ApiError(400, "Invalid token format.").asWarn();
-        }
-        const hashedToken = crypto.createHash("sha256").update(rawToken).digest("hex");
-        const tokenKey = CACHE_KEYS.PASSWORD_RESET_TOKEN(hashedToken);
-        const userId = await CacheService.get(tokenKey);
-        if (!userId) {
-            throw new ApiError(400, "Password reset token is invalid or has expired.").asWarn();
-        }
-        const OldTTL = await CacheService.getTTL(tokenKey);
-        const claimedUserId = await CacheService.getDel(tokenKey);
-        if (!claimedUserId || claimedUserId !== userId) {
-            throw new ApiError(400, "Password reset token is invalid or has expired.").asWarn();
-        }
-        try {
-            await runInTransaction(async (dbSession) => {
-                const user = await User.findById(userId).select("+password").session(dbSession);
-                if (!user) {
-                    throw new ApiError(404, "User account no longer exists.");
-                }
-                user.password = newPassword;
-                user.tokenVersion += 1;
-                await user.save({ session: dbSession });
-                await Session.updateMany({ user: userId }, { isValid: false }).session(dbSession);
-            });
-        } catch (error) {
-            if (OldTTL !== null) {
-                await CacheService.set(tokenKey, userId, Math.max(1, OldTTL));
-            }
-            if (error instanceof ApiError) throw error;
-            const dbFault = new ApiError(500, "Failed to update user's credentials due to an internal server issue.");
-            dbFault.cause = error;
-            throw dbFault;
-        }
-    },
-    async changePassword(userId, currentPassword, newPassword) {
-        if (!userId || !currentPassword || !newPassword) {
-            throw new ApiError(400, "All fields are required.").asWarn();
-        }
-        const userIdString = userId.toString();
-        const userPreCheck = await User.findById(userIdString).select("+password");
-        if (!userPreCheck) {
-            throw new ApiError(404, "User account not found.");
-        }
-        const isMatch = await userPreCheck.isPasswordCorrect(currentPassword);
-        if (!isMatch) {
-            throw new ApiError(401, "The current password provided is incorrect.").asWarn();
-        }
-        const isSamePassword = await userPreCheck.isPasswordCorrect(newPassword);
-        if (isSamePassword) {
-            throw new ApiError(400, "New password cannot be the same as your current password.").asWarn();
-        }
-        await runInTransaction(async (dbSession) => {
-            const user = await User.findById(userIdString).session(dbSession);
-            if (!user) {
-                throw new ApiError(404, "User account no longer exists.");
-            }
-            user.password = newPassword;
-            user.tokenVersion += 1;
-            await user.save({ session: dbSession });
-            await Session.updateMany({ user: user._id }, { isValid: false }).session(dbSession);
-        });
-    },
-    async verifyEmail(rawToken, userAgent, ipAddress) {
-        if (!rawToken || typeof rawToken !== "string") {
-            throw new ApiError(400, "Invalid or missing verification token.").asWarn();
-        }
-        const hashedToken = crypto.createHash("sha256").update(rawToken).digest("hex");
-        const tokenKey = CACHE_KEYS.EMAIL_VERIFICATION_TOKEN(hashedToken);
-        const userId = await CacheService.getDel(tokenKey);
-        if (!userId) {
-            throw new ApiError(400, "Verification token is invalid or has expired.").asWarn();
-        }
-        const user = await User.findById(userId);
-        if (!user) {
-            throw new ApiError(404, "User account no longer exists.").asError();
-        }
-        if (user.isEmailVerified) {
-            throw new ApiError(400, "This email address has already been verified.").asWarn();
-        }
-        user.isEmailVerified = true;
-        await user.save();
-        await enforceSessionCap(user._id);
-        const preGeneratedSessionId = new mongoose.Types.ObjectId();
-        const accessToken = await user.generateAccessToken(preGeneratedSessionId);
-        const rawRefreshToken = await user.generateRefreshToken(preGeneratedSessionId);
-        const expiryMs = securityConfig.tokens.refreshTokenExpiry * 1000;
-        const expiresAt = new Date(Date.now() + expiryMs);
-        await Session.create({
-            _id: preGeneratedSessionId,
-            user: user._id,
-            hashedRefreshToken: rawRefreshToken,
-            userAgent: userAgent || "unknown",
-            ipAddress: ipAddress || "unknown",
-            expiresAt: expiresAt
-        });
-        return {
-            accessToken,
-            rawRefreshToken,
-            userProfile: authUserProfile(user)
-        };
-    },
-    async sendEmailVerificationToken(email) {
-        if (!email || typeof email !== 'string') {
-            throw new ApiError(400, "Invalid email address.").asWarn();
-        }
-        const normalizedEmail = email.toLocaleLowerCase().trim();
-        const user = await User.findOne({ email: normalizedEmail }).select("_id provider isEmailVerified");
-        if (!user) {
-            throw new ApiError(404, "User account with email no longer exist.");
-        }
-        if (user.provider !== GET_USER_PROVIDER.LOCAL || user.isEmailVerified) {
-            throw new ApiError(403, "User email is already verified.").asWarn();
-        }
-        const rateLimitKey = CACHE_KEYS.EMAIL_VERIFICATION_RATE_LIMIT(normalizedEmail);
-        const accepted = await CacheService.setIfAbsent(
-            rateLimitKey,
-            "1",
-            CACHE_TTL.EMAIL_VERIFICATION_RATE_LIMIT
-        );
-        if (!accepted) {
-            throw new ApiError(429, "Too many email verification attempts. Please wait a minute before requesting another link.").asWarn();
-        }
-        const userIdString = user._id.toString();
-        const rawVerificationToken = crypto.randomBytes(32).toString("hex");
-        const hashedToken = crypto.createHash("sha256").update(rawVerificationToken).digest("hex");
-        await CacheService.set(CACHE_KEYS.EMAIL_VERIFICATION_TOKEN(hashedToken), userIdString, CACHE_TTL.EMAIL_VERIFICATION_TOKEN);
-        const verificationUrl = `${serverConfig.frontendUrl}/verify-email?token=${rawVerificationToken}`;
-        await mainQueue.add(
-            GET_JOB_NAME.sendVerificationEmail,
-            { encryptedPayload: await encryptQueuePayload({ email: normalizedEmail, verificationUrl }) }
-        );
-        return null;
-    },
+        return res.status(200).json(new ApiResponse(200, {
+            accessToken: result.accessToken,
+            refreshToken: result.rawRefreshToken,
+            userProfile: result.userProfile
+        }, "Google login successful."));
+    })
 };
 ```
 
@@ -5301,7 +3403,7 @@ export const authenticateAccessToken = async (accessToken) => {
         throw new ApiError(401, "Access token is invalid.").asWarn();
     }
     const [user, session] = await Promise.all([
-        User.findById(userId).select("_id username avatar role tier tokenVersion status"),
+        User.findById(userId).select("_id username avatar role tier tokenVersion status profile.education_level profile.education_year profile.education_stream"),
         Session.findOne({
             _id: sessionId,
             user: userId,
@@ -5320,7 +3422,12 @@ export const authenticateAccessToken = async (accessToken) => {
             avatar_url: user.avatar?.url || null,
             role: user.role,
             tier: user.tier,
-            tokenVersion: user.tokenVersion
+            tokenVersion: user.tokenVersion,
+            profile: {
+                education_level: user.profile?.education_level || "HSC",
+                education_year: user.profile?.education_year || 1,
+                education_stream: user.profile?.education_stream || "SCIENCE"
+            }
         }
     };
 };
@@ -6311,20 +4418,25 @@ export const BATTLE_CHAT = Object.freeze({
     HISTORY_LIMIT: 100
 });
 export const BATTLE_BOT_CHAT = Object.freeze({
-    TALKATIVE_CHANCE_PERCENT: 15,
+    // REDUCED: Only 10% of bots will even have the "talkative" personality trait
+    TALKATIVE_CHANCE_PERCENT: 10, 
     MAX_REPLY_LENGTH: 80,
     MIN_REPLY_WORDS: 1,
     MAX_REPLY_WORDS: 4,
-    REACTIVE_REPLY_CHANCES_PERCENT: Object.freeze([90, 84, 78, 72, 67, 62, 57, 52, 48, 44, 40, 36]),
-    REACTIVE_REPLY_FLOOR_PERCENT: 35,
+    // SLASHED: If user spams, bot shuts up completely.
+    // Turn 1: 40%, Turn 2: 20%, Turn 3: 10%, Turn 4+: 0%
+    REACTIVE_REPLY_CHANCES_PERCENT: Object.freeze([30, 20, 10, 5, 1, 1, 1, 1, 0, 0, 0, 0]),
+    // REDUCED: Absolute floor is 0. If they message 12+ times, bot will NEVER reply.
+    REACTIVE_REPLY_FLOOR_PERCENT: 0, 
     REACTIVE_DELAY_MIN_INCREASE_PER_TURN_MS: 250,
     REACTIVE_DELAY_MAX_INCREASE_PER_TURN_MS: 700,
     REACTIVE_DELAY_MAX_ADDITIONAL_MS: 7000,
+    // SLASHED: Reduced proactive chat chances (bot talking on its own)
     PROACTIVE_CHANCES_PERCENT: Object.freeze({
-        opening: 8,
-        "mid-game": 5,
-        "final-question": 8,
-        "round-result": 35
+        opening: 5,         // Was 8
+        "mid-game": 2,      // Was 5
+        "final-question": 5, // Was 8
+        "round-result": 15  // Was 35 -> slashed to 15
     }),
     READ_DELAY_MIN_MS: 1500,
     READ_DELAY_MAX_MS: 3000,
@@ -7233,6 +5345,83 @@ export const redisCall = async (script, keys, args) =>
     redis.eval(script, keys.length, ...keys, ...args);
 ```
 
+## File: src/modules/battle/battle.retention.js
+```javascript
+import mongoose from "mongoose";
+import { BattleHistory } from "../../models/battleHistory.model.js";
+/**
+ * Ensures `userId` retains at most `maxKeep` (default 100) most recent BattleHistory records.
+ * Deletes any older history records for that user.
+ * Note: Because a battle has 2 players, only delete a document if BOTH players have > maxKeep
+ * records OR if you store per-user history; if BattleHistory is shared between two players,
+ * we check whether the other player still needs that battle within their latest `maxKeep`.
+ */
+const BATTLE_RETENTION_LIMIT = 100;
+export async function pruneOldBattlesForUser(
+  userId,
+  maxKeep = BATTLE_RETENTION_LIMIT
+) {
+  if (!userId || !mongoose.Types.ObjectId.isValid(String(userId))) {
+    return { deletedCount: 0 };
+  }
+  const uid = new mongoose.Types.ObjectId(String(userId));
+  // Find battles beyond the newest `maxKeep` for this user
+  const overflowBattles = await BattleHistory.find({ players: uid })
+    .sort({ createdAt: -1, _id: -1 })
+    .skip(maxKeep)
+    .select("_id players")
+    .lean();
+  if (overflowBattles.length === 0) {
+    return { deletedCount: 0 };
+  }
+  // Since BattleHistory is shared by 2 players, keep a battle if the opponent still has it
+  // in their top `maxKeep` newest battles; delete only when no participant needs it anymore.
+  const opponentIds = new Set();
+  for (const b of overflowBattles) {
+    for (const p of b.players || []) {
+      if (String(p) !== String(uid)) {
+        opponentIds.add(String(p));
+      }
+    }
+  }
+  const protectedBattleIds = new Set();
+  for (const oppIdStr of opponentIds) {
+    const oppTopIds = await BattleHistory.find({
+      players: new mongoose.Types.ObjectId(oppIdStr),
+    })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(maxKeep)
+      .select("_id")
+      .lean();
+    for (const doc of oppTopIds) {
+      protectedBattleIds.add(String(doc._id));
+    }
+  }
+  const deletableIds = overflowBattles
+    .map((b) => b._id)
+    .filter((id) => !protectedBattleIds.has(String(id)));
+  if (deletableIds.length === 0) {
+    return { deletedCount: 0 };
+  }
+  const res = await BattleHistory.deleteMany({ _id: { $in: deletableIds } });
+  return { deletedCount: res.deletedCount || 0 };
+}
+/**
+ * Convenience helper to prune for all players right after a battle is finalized.
+ */
+export async function pruneOldBattlesForPlayers(
+  playerIds = [],
+  maxKeep = BATTLE_RETENTION_LIMIT
+) {
+  let totalDeleted = 0;
+  for (const pid of playerIds) {
+    const { deletedCount } = await pruneOldBattlesForUser(pid, maxKeep);
+    totalDeleted += deletedCount;
+  }
+  return { deletedCount: totalDeleted };
+}
+```
+
 ## File: src/modules/battle/battle.rounds.js
 ```javascript
 import { redis } from "../../config/redis.js";
@@ -7400,6 +5589,4977 @@ export const calculateBattleResult = (state, forcedWinnerId = null) => {
 const BATTLE_ROUND_TIMEOUT_SECONDS = BATTLE_TTL_SECONDS.ROUND_TIMEOUT;
 ```
 
+## File: src/modules/battle/battle.validator.js
+```javascript
+import { z } from "zod";
+import { BATTLE_ANSWER_KEYS, BATTLE_CHAT, BATTLE_QUESTION_COUNT } from "./battle.constants.js";
+const subjectCode = z.string().trim().min(1).max(32);
+const matchmakingRequestId = z.string().regex(/^[A-Za-z0-9_-]{8,96}$/);
+const answerKey = z.enum(BATTLE_ANSWER_KEYS);
+const chatMessage = z.string().trim().min(1).max(BATTLE_CHAT.MAX_MESSAGE_LENGTH);
+export const cancelSearchPayloadSchema = z.object({
+    request_id: matchmakingRequestId
+});
+export const BattleValidator = {
+    startSchema: z.object({
+        body: z.object({
+            subject_code: subjectCode,
+            chapter: z.number().int().positive(),
+            request_id: matchmakingRequestId.optional()
+        })
+    }),
+    cancelSearchSchema: z.object({
+        body: cancelSearchPayloadSchema
+    }),
+    submitAnswerSchema: z.object({
+        question_index: z.number().int().min(0).max(BATTLE_QUESTION_COUNT - 1),
+        answer: answerKey
+    }),
+    chatMessageSchema: z.object({
+        message: chatMessage,
+        client_message_id: z.string().trim().min(8).max(96).optional()
+    })
+};
+```
+
+## File: src/modules/battle-friend/battle-friend.controller.js
+```javascript
+import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
+import { ApiResponse } from "../../utils/ApiResponse.js";
+import { ApiError } from "../../utils/ApiError.js";
+import { FriendBattleService } from "./battle-friend.service.js";
+export const FriendBattleController = {
+    create: asyncHandler(async (req, res) => {
+        const { user_id: targetId, subject_code: subjectCode, chapter } = req.body;
+        if (!targetId || !subjectCode || chapter === undefined || chapter === null) {
+            throw new ApiError(400, "Battle request details are required.");
+        }
+        return res.status(201).json(new ApiResponse(201, await FriendBattleService.create(req.user._id, targetId, subjectCode, chapter), "Battle request sent."));
+    }),
+    cancel: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await FriendBattleService.cancel(req.user._id, req.params.requestId), "Battle request cancelled."))),
+    accept: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await FriendBattleService.accept(req.user._id, req.params.requestId), "Battle started."))),
+    reject: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await FriendBattleService.reject(req.user._id, req.params.requestId), "Battle request rejected.")))
+};
+```
+
+## File: src/modules/battle-friend/battle-friend.routes.js
+```javascript
+import { Router } from "express";
+import { authenticateUser } from "../../middlewares/auth.middleware.js";
+import { FriendBattleController } from "./battle-friend.controller.js";
+export const friendBattleRouter = Router();
+friendBattleRouter.use(authenticateUser);
+friendBattleRouter.post("/", FriendBattleController.create);
+friendBattleRouter.post("/:requestId/accept", FriendBattleController.accept);
+friendBattleRouter.post("/:requestId/reject", FriendBattleController.reject);
+friendBattleRouter.post("/:requestId/cancel", FriendBattleController.cancel);
+friendBattleRouter.delete("/:requestId", FriendBattleController.cancel);
+```
+
+## File: src/modules/chat/chat.constants.js
+```javascript
+export const CHAT_CONFIG = Object.freeze({
+    MAX_MESSAGE_LENGTH: 500,
+    RATE_LIMIT: 50,
+    RATE_WINDOW_SECONDS: 60,
+    HISTORY_LIMIT: 100
+});
+```
+
+## File: src/modules/chat/chat.controller.js
+```javascript
+import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
+import { ApiResponse } from "../../utils/ApiResponse.js";
+import { ChatService } from "./chat.service.js";
+export const ChatController = {
+    list: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await ChatService.list(req.user._id, req.params.userId), "Chat loaded."))),
+    send: asyncHandler(async (req, res) => res.status(201).json(new ApiResponse(201, await ChatService.send(req.user._id, req.params.userId, req.body.text), "Message sent.")))
+};
+```
+
+## File: src/modules/chat/chat.routes.js
+```javascript
+import { Router } from "express";
+import { authenticateUser } from "../../middlewares/auth.middleware.js";
+import { ChatController } from "./chat.controller.js";
+export const chatRouter = Router();
+chatRouter.use(authenticateUser);
+chatRouter.get("/:userId", ChatController.list);
+chatRouter.post("/:userId", ChatController.send);
+```
+
+## File: src/modules/leaderboard/leaderboard.controller.js
+```javascript
+import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
+import { ApiResponse } from "../../utils/ApiResponse.js";
+import { LeaderboardService } from "./leaderboard.service.js";
+export const LeaderboardController = {
+    top: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await LeaderboardService.top(), "Leaderboard loaded."))),
+    me: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await LeaderboardService.me(req.user._id), "Leaderboard position loaded.")))
+};
+```
+
+## File: src/modules/leaderboard/leaderboard.routes.js
+```javascript
+import { Router } from "express";
+import { authenticateUser } from "../../middlewares/auth.middleware.js";
+import { LeaderboardController } from "./leaderboard.controller.js";
+export const leaderboardRouter = Router();
+leaderboardRouter.get("/", LeaderboardController.top);
+leaderboardRouter.get("/me", authenticateUser, LeaderboardController.me);
+```
+
+## File: src/modules/notification/notification.controller.js
+```javascript
+import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
+import { ApiResponse } from "../../utils/ApiResponse.js";
+import { NotificationService } from "./notification.service.js";
+export const NotificationController = {
+    list: asyncHandler(async (req, res) => res.json(new ApiResponse(200,
+        await NotificationService.list(req.user._id), "Notifications loaded."))),
+    markSeen: asyncHandler(async (req, res) => res.json(new ApiResponse(200,
+        await NotificationService.markSeen(req.user._id, req.body?.ids), "Notifications marked as seen.")))
+};
+```
+
+## File: src/modules/notification/notification.routes.js
+```javascript
+import { Router } from "express";
+import { authenticateUser } from "../../middlewares/auth.middleware.js";
+import { NotificationController } from "./notification.controller.js";
+export const notificationRouter = Router();
+notificationRouter.use(authenticateUser);
+notificationRouter.get("/", NotificationController.list);
+notificationRouter.post("/seen", NotificationController.markSeen);
+```
+
+## File: src/modules/profile/badges/badge.config.js
+```javascript
+export const BADGE_SLUGS = Object.freeze({
+  ARCHITECT: "Architect",
+  KING: "King",
+  BUTCHER: "Butcher",
+  TITAN: "Titan",
+  DEADEYE: "DeadEye",
+});
+export const EVALUATION_METRICS = Object.freeze({
+  SYSTEM: "system",
+  SCORE: "score",
+  WIN: "win",
+  STREAK: "streak",
+  ACCURACY: "accuracy",
+});
+export const BADGE_HISTORY_EVENTS = Object.freeze({
+  AWARDED: "AWARDED",
+  DETHRONED: "DETHRONED",
+  VACATED: "VACATED",
+  MANUAL_SET: "MANUAL_SET",
+});
+export const BADGE_TIMEZONE = "Asia/Dhaka";
+export const BATTLE_RETENTION_LIMIT = 100;
+export const BUTCHER_WINDOW_DAYS = 7;
+export const DEADEYE_MIN_BATTLES = 50;
+export const PREVIOUS_HOLDERS_LIMIT = 20;
+export const DEFAULT_BADGE_DEFINITIONS = Object.freeze([
+  {
+    badgeSlug: BADGE_SLUGS.ARCHITECT,
+    maxHolders: 1,
+    evaluationMetric: EVALUATION_METRICS.SYSTEM,
+    evaluationProcess:
+      "Manually set and managed by the creator/system. Does not auto-change during daily cron evaluation.",
+  },
+  {
+    badgeSlug: BADGE_SLUGS.KING,
+    maxHolders: 1,
+    evaluationMetric: EVALUATION_METRICS.SCORE,
+    evaluationProcess:
+      "Highest all-time lifetime battle_points across active users.",
+  },
+  {
+    badgeSlug: BADGE_SLUGS.BUTCHER,
+    maxHolders: 1,
+    evaluationMetric: EVALUATION_METRICS.WIN,
+    evaluationProcess:
+      "Most match wins within the rolling last 7 days (Asia/Dhaka).",
+  },
+  {
+    badgeSlug: BADGE_SLUGS.TITAN,
+    maxHolders: 1,
+    evaluationMetric: EVALUATION_METRICS.STREAK,
+    evaluationProcess:
+      "Highest active currentStreak from BattleReport.",
+  },
+  {
+    badgeSlug: BADGE_SLUGS.DEADEYE,
+    maxHolders: 1,
+    evaluationMetric: EVALUATION_METRICS.ACCURACY,
+    evaluationProcess:
+      "Highest battle accuracy across the latest 50 battles; eligible only if the player has played at least 50 battles.",
+  },
+]);
+/**
+ * Returns "YYYY-MM-DD" in Asia/Dhaka for a given Date (defaults to now).
+ */
+export function getDhakaDateKey(date = new Date()) {
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: BADGE_TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  return formatter.format(date);
+}
+/**
+ * Returns a Date representing 00:00:00 Asia/Dhaka for `daysAgo` days before `date`
+ * (0 = start of today in Asia/Dhaka, 6 = start of 6 days ago so [start, now] covers 7 Dhaka days).
+ */
+export function getDhakaDayStartUtc(daysAgo = 0, date = new Date()) {
+  const baseKey = getDhakaDateKey(date);
+  const [year, month, day] = baseKey.split("-").map(Number);
+  // Asia/Dhaka is UTC+6 (no DST). Midnight Dhaka = previous day 18:00:00 UTC.
+  const utcMidnightOfDhakaDay = Date.UTC(year, month - 1, day, -6, 0, 0, 0);
+  return new Date(utcMidnightOfDhakaDay - daysAgo * 24 * 60 * 60 * 1000);
+}
+```
+
+## File: src/modules/profile/badges/badge.controller.js
+```javascript
+import { ApiResponse } from "../../../utils/ApiResponse.js";
+import { asyncHandler } from "../../../middlewares/asyncHandler.middleware.js";
+import {
+  getUserBadgeProfile,
+  updateEquippedBadgeStyle,
+  getChampionsShowcase,
+  getRecentBadgeHistory,
+  setManualBadgeHolders,
+} from "./badge.service.js";
+import { runDailyBadgeEvaluation } from "./badge.cron.js";
+export const getChampionsHandler = asyncHandler(async (req, res) => {
+  const champions = await getChampionsShowcase();
+  return res
+    .status(200)
+    .json(new ApiResponse(200, champions, "Champions list fetched successfully."));
+});
+export const getBadgeHistoryHandler = asyncHandler(async (req, res) => {
+  const { limit, badgeSlug } = req.query;
+  const history = await getRecentBadgeHistory({ limit, badgeSlug });
+  return res
+    .status(200)
+    .json(new ApiResponse(200, history, "Badge history fetched successfully."));
+});
+export const getMyBadgesHandler = asyncHandler(async (req, res) => {
+  const userId = req.user?._id || req.user?.id;
+  const badgeProfile = await getUserBadgeProfile(userId);
+  return res
+    .status(200)
+    .json(new ApiResponse(200, badgeProfile, "User badges fetched successfully."));
+});
+export const updateMyBadgeStyleHandler = asyncHandler(async (req, res) => {
+  const userId = req.user?._id || req.user?.id;
+  const { activeBadgeStyle } = req.body;
+  const updated = await updateEquippedBadgeStyle(userId, activeBadgeStyle);
+  return res
+    .status(200)
+    .json(new ApiResponse(200, updated, "Active badge style updated."));
+});
+export const setManualBadgeHandler = asyncHandler(async (req, res) => {
+  const { badgeSlug } = req.params;
+  const { userIds, maxHolders, metricValue } = req.body;
+  const updated = await setManualBadgeHolders({
+    badgeSlug,
+    userIds,
+    maxHolders,
+    metricValue,
+  });
+  return res
+    .status(200)
+    .json(new ApiResponse(200, updated, `Badge '${badgeSlug}' updated.`));
+});
+export const triggerBadgeEvaluationHandler = asyncHandler(async (req, res) => {
+  const force = Boolean(req.body?.force);
+  const result = await runDailyBadgeEvaluation({ force });
+  return res
+    .status(200)
+    .json(new ApiResponse(200, result, "Badge evaluation executed."));
+});
+```
+
+## File: src/modules/profile/badges/badge.cron.js
+```javascript
+import cron from "node-cron";
+import { AppLogger } from "../../../utils/logger.js";
+import { BadgeState } from "./badgeState.model.js";
+import {
+  BADGE_SLUGS,
+  BADGE_TIMEZONE,
+  getDhakaDateKey,
+} from "./badge.config.js";
+import {
+  ensureDefaultBadgeStates,
+  evaluateAllAutomaticBadges,
+} from "./badge.evaluator.js";
+import { syncBadgesToRedis } from "./badge.redis.js";
+let scheduledTask = null;
+let isEvaluating = false;
+export async function runDailyBadgeEvaluation({ force = false } = {}) {
+  if (isEvaluating) {
+    AppLogger.warn("[Badges] Evaluation already in progress, skipping duplicate trigger.");
+    return { skipped: true, reason: "already_running" };
+  }
+  isEvaluating = true;
+  try {
+    const now = new Date();
+    const todayKey = getDhakaDateKey(now);
+    if (!force) {
+      const autoStates = await BadgeState.find({
+        badgeSlug: { $ne: BADGE_SLUGS.ARCHITECT },
+      })
+        .select("lastEvaluatedDateKey")
+        .lean();
+      const allAlreadyEvaluatedToday =
+        autoStates.length > 0 &&
+        autoStates.every((s) => s.lastEvaluatedDateKey === todayKey);
+      if (allAlreadyEvaluatedToday) {
+        await syncBadgesToRedis();
+        return {
+          skipped: true,
+          reason: "already_evaluated_today",
+          dateKey: todayKey,
+        };
+      }
+    }
+    const result = await evaluateAllAutomaticBadges(now);
+    const redisSummary = await syncBadgesToRedis();
+    AppLogger.info("[Badges] Daily evaluation complete", {
+      dateKey: result.dateKey,
+      badgedUsersCount: redisSummary.badgedUsersCount,
+      summary: result.summary,
+    });
+    return {
+      skipped: false,
+      ...result,
+      redisSummary,
+    };
+  } finally {
+    isEvaluating = false;
+  }
+}
+export async function initBadgeScheduler({ cronExpression = "5 0 * * *" } = {}) {
+  await ensureDefaultBadgeStates();
+  await syncBadgesToRedis();
+  const autoStates = await BadgeState.find({
+    badgeSlug: { $ne: BADGE_SLUGS.ARCHITECT },
+  })
+    .select("badgeSlug holders lastEvaluatedDateKey")
+    .lean();
+  const hasAnyThronedPlayer = autoStates.some(
+    (s) => Array.isArray(s.holders) && s.holders.length > 0
+  );
+  const hasAnyPriorEvaluation = autoStates.some((s) =>
+    Boolean(s.lastEvaluatedDateKey)
+  );
+  if (!hasAnyThronedPlayer && !hasAnyPriorEvaluation) {
+    AppLogger.info("[Badges] No throned holders found on boot. Running initial evaluation...");
+    await runDailyBadgeEvaluation({ force: true });
+  } else {
+    AppLogger.info("[Badges] Existing throned holders/state found. Skipping startup evaluation.");
+  }
+  if (scheduledTask) {
+    scheduledTask.stop();
+  }
+  scheduledTask = cron.schedule(
+    cronExpression,
+    async () => {
+      try {
+        await runDailyBadgeEvaluation({ force: false });
+      } catch (err) {
+        AppLogger.error("[Badges] Scheduled daily evaluation failed", err);
+      }
+    },
+    {
+      timezone: BADGE_TIMEZONE,
+    }
+  );
+  AppLogger.info(`[Badges] Daily cron scheduled (${cronExpression} ${BADGE_TIMEZONE}).`);
+  return scheduledTask;
+}
+```
+
+## File: src/modules/profile/badges/badge.evaluator.js
+```javascript
+import mongoose from "mongoose";
+import { BadgeState } from "./badgeState.model.js";
+import { BadgeHistory } from "./badgeHistory.model.js";
+import { User } from "../../../models/user.model.js";
+import { BattleReport } from "../../../models/battleReport.model.js";
+import { BattleHistory } from "../../../models/battleHistory.model.js";
+import {
+  BADGE_SLUGS,
+  BADGE_HISTORY_EVENTS,
+  DEFAULT_BADGE_DEFINITIONS,
+  BUTCHER_WINDOW_DAYS,
+  DEADEYE_MIN_BATTLES,
+  PREVIOUS_HOLDERS_LIMIT,
+  getDhakaDateKey,
+  getDhakaDayStartUtc,
+} from "./badge.config.js";
+/**
+ * Ensures all 5 default BadgeState documents exist in MongoDB.
+ */
+export async function ensureDefaultBadgeStates() {
+  for (const def of DEFAULT_BADGE_DEFINITIONS) {
+    await BadgeState.updateOne(
+      { badgeSlug: def.badgeSlug },
+      {
+        $setOnInsert: {
+          badgeSlug: def.badgeSlug,
+          maxHolders: def.maxHolders,
+          evaluationMetric: def.evaluationMetric,
+          evaluationProcess: def.evaluationProcess,
+          holders: [],
+          previousHolders: [],
+          lastEvaluatedDateKey: null,
+        },
+      },
+      { upsert: true }
+    );
+  }
+}
+/**
+ * Returns a Set of valid ACTIVE userId strings so banned/restricted accounts
+ * don't hold crowns. (User model uses `status`, not `isDeleted`.)
+ */
+async function getActiveUserIdSet(candidateIds) {
+  const uniqueIds = Array.from(
+    new Set(
+      (candidateIds || [])
+        .filter((id) => id && mongoose.Types.ObjectId.isValid(String(id)))
+        .map((id) => String(id))
+    )
+  );
+  if (uniqueIds.length === 0) return new Set();
+  const users = await User.find({
+    _id: { $in: uniqueIds },
+    status: "ACTIVE",
+  })
+    .select("_id")
+    .lean();
+  return new Set(users.map((u) => String(u._id)));
+}
+/**
+ * Sorts candidates deterministically and returns top `maxHolders` entries.
+ * Tie-break: primaryMetric desc -> secondaryMetric desc -> userId lexicographic asc.
+ */
+function selectTopHolders(candidates, maxHolders, dateKey, now = new Date()) {
+  const sorted = [...candidates].sort((a, b) => {
+    if (b.primaryMetric !== a.primaryMetric) return b.primaryMetric - a.primaryMetric;
+    const secA = a.secondaryMetric ?? 0;
+    const secB = b.secondaryMetric ?? 0;
+    if (secB !== secA) return secB - secA;
+    return String(a.userId).localeCompare(String(b.userId));
+  });
+  return sorted.slice(0, maxHolders).map((item, idx) => ({
+    userId: new mongoose.Types.ObjectId(String(item.userId)),
+    rank: idx + 1,
+    metricValue: item.primaryMetric,
+    sampleSize: item.sampleSize ?? null,
+    assignedDateKey: dateKey,
+    assignedAt: now,
+  }));
+}
+/**
+ * KING: Highest all-time lifetime battle_points from BattleReport.
+ */
+export async function evaluateKingBadge(maxHolders, dateKey, now = new Date()) {
+  const reports = await BattleReport.aggregate([
+    { $match: { battle_points: { $gt: 0 } } },
+    { $sort: { battle_points: -1, "battle_count.win": -1 } },
+    { $limit: maxHolders * 10 },
+  ]);
+  const activeSet = await getActiveUserIdSet(reports.map((r) => r.user_id));
+  const candidates = reports
+    .filter((r) => activeSet.has(String(r.user_id)))
+    .map((r) => ({
+      userId: String(r.user_id),
+      primaryMetric: Number(r.battle_points) || 0,
+      secondaryMetric: Number(r.battle_count?.win) || 0,
+      sampleSize: null,
+    }));
+  return selectTopHolders(candidates, maxHolders, dateKey, now);
+}
+/**
+ * BUTCHER: Most match wins in the rolling last 7 days (Asia/Dhaka).
+ * Draws and forfeits are excluded.
+ */
+export async function evaluateButcherBadge(maxHolders, dateKey, now = new Date()) {
+  const windowStartUtc = getDhakaDayStartUtc(BUTCHER_WINDOW_DAYS - 1, now);
+  const winAgg = await BattleHistory.aggregate([
+    {
+      $match: {
+        createdAt: { $gte: windowStartUtc, $lte: now },
+        winner: { $nin: [null, "DRAW"] },
+        isForfeit: { $ne: true },
+      },
+    },
+    { $group: { _id: "$winner", winsCount: { $sum: 1 } } },
+    { $sort: { winsCount: -1 } },
+    { $limit: maxHolders * 10 },
+  ]);
+  const activeSet = await getActiveUserIdSet(winAgg.map((w) => w._id));
+  const eligibleIds = winAgg.map((w) => String(w._id)).filter((id) => activeSet.has(id));
+  if (eligibleIds.length === 0) return [];
+  const reports = await BattleReport.find({ user_id: { $in: eligibleIds } })
+    .select("user_id battle_points")
+    .lean();
+  const pointsByUser = new Map(
+    reports.map((r) => [String(r.user_id), Number(r.battle_points) || 0])
+  );
+  const candidates = winAgg
+    .filter((w) => activeSet.has(String(w._id)))
+    .map((w) => {
+      const uid = String(w._id);
+      return {
+        userId: uid,
+        primaryMetric: Number(w.winsCount) || 0,
+        secondaryMetric: pointsByUser.get(uid) ?? 0,
+        sampleSize: Number(w.winsCount) || 0,
+      };
+    });
+  return selectTopHolders(candidates, maxHolders, dateKey, now);
+}
+/**
+ * TITAN: Highest currentStreak directly from BattleReport.
+ */
+export async function evaluateTitanBadge(maxHolders, dateKey, now = new Date()) {
+  const reports = await BattleReport.aggregate([
+    { $match: { "streak.currentStreak": { $gt: 0 } } },
+    { $sort: { "streak.currentStreak": -1, battle_points: -1 } },
+    { $limit: maxHolders * 10 },
+  ]);
+  const activeSet = await getActiveUserIdSet(reports.map((r) => r.user_id));
+  const candidates = reports
+    .filter((r) => activeSet.has(String(r.user_id)))
+    .map((r) => ({
+      userId: String(r.user_id),
+      primaryMetric: Number(r.streak?.currentStreak) || 0,
+      secondaryMetric: Number(r.battle_points) || 0,
+      sampleSize: null,
+    }));
+  return selectTopHolders(candidates, maxHolders, dateKey, now);
+}
+/**
+ * DEADEYE: Highest accuracy across the latest 50 battles (>= 50 battles required).
+ * Only the top 100 most-active players are evaluated to prevent an N+1 explosion.
+ * NOTE: player_results is stored as an OBJECT keyed by userId (not an array).
+ */
+export async function evaluateDeadEyeBadge(maxHolders, dateKey, now = new Date()) {
+  const countsAgg = await BattleHistory.aggregate([
+    { $unwind: "$players" },
+    { $group: { _id: "$players", battleCount: { $sum: 1 } } },
+    { $match: { battleCount: { $gte: DEADEYE_MIN_BATTLES } } },
+    { $sort: { battleCount: -1 } },
+    { $limit: 100 },
+  ]);
+  if (countsAgg.length === 0) return [];
+  const activeSet = await getActiveUserIdSet(countsAgg.map((c) => c._id));
+  const eligibleIds = countsAgg.map((c) => String(c._id)).filter((id) => activeSet.has(id));
+  if (eligibleIds.length === 0) return [];
+  const reports = await BattleReport.find({ user_id: { $in: eligibleIds } })
+    .select("user_id battle_points")
+    .lean();
+  const pointsByUser = new Map(
+    reports.map((r) => [String(r.user_id), Number(r.battle_points) || 0])
+  );
+  const candidates = [];
+  // NEW CODE:
+  // 1. Fetch all users' battles in PARALLEL using Promise.all
+  const battleQueries = eligibleIds.map(async (uidStr) => {
+    const uidObj = new mongoose.Types.ObjectId(uidStr);
+    const recentBattles = await BattleHistory.find({ players: uidObj })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(DEADEYE_MIN_BATTLES)
+      .select("player_results")
+      .lean();
+    return { uidStr, recentBattles };
+  });
+  const results = await Promise.all(battleQueries);
+  // 2. Process the results in memory
+  for (const { uidStr, recentBattles } of results) {
+    if (recentBattles.length < DEADEYE_MIN_BATTLES) continue;
+    // ... (keep the rest of the calculation logic exactly the same)
+    let totalCorrect = 0;
+    let totalAnswered = 0;
+    for (const battle of recentBattles) {
+      const playerResultsObj = battle.player_results || {};
+      const myResult = playerResultsObj[uidStr];
+      if (!myResult) continue;
+      const correct = Number(myResult.correctAnswers ?? 0);
+      const answered = Number(
+        myResult.answeredQuestions ?? (correct + Number(myResult.wrongAnswers ?? 0))
+      );
+      totalCorrect += correct;
+      totalAnswered += answered;
+    }
+    const accuracyPct =
+      totalAnswered > 0 ? Number(((totalCorrect / totalAnswered) * 100).toFixed(2)) : 0;
+    candidates.push({
+      userId: uidStr,
+      primaryMetric: accuracyPct,
+      secondaryMetric: pointsByUser.get(uidStr) ?? 0,
+      sampleSize: DEADEYE_MIN_BATTLES,
+    });
+  }
+  return selectTopHolders(candidates, maxHolders, dateKey, now);
+}
+/**
+ * Compares existing holders vs newly computed holders, updates BadgeState,
+ * and writes BadgeHistory only if the holder lineup changed.
+ */
+export async function applyBadgeDiff(badgeStateDoc, nextHolders, dateKey, now = new Date()) {
+  const prevHolders = Array.isArray(badgeStateDoc.holders) ? badgeStateDoc.holders : [];
+  const prevIds = prevHolders.map((h) => String(h.userId));
+  const nextIds = nextHolders.map((h) => String(h.userId));
+  const lineupChanged =
+    prevIds.length !== nextIds.length || prevIds.some((id, idx) => id !== nextIds[idx]);
+  if (!lineupChanged) {
+    badgeStateDoc.holders = nextHolders;
+    badgeStateDoc.lastEvaluatedDateKey = dateKey;
+    await badgeStateDoc.save();
+    return { changed: false, eventType: null };
+  }
+  const nextIdSet = new Set(nextIds);
+  const removedHolders = prevHolders.filter((h) => !nextIdSet.has(String(h.userId)));
+  const primaryNewHolderId = nextHolders.length > 0 ? nextHolders[0].userId : null;
+  if (removedHolders.length > 0) {
+    const newPreviousEntries = removedHolders.map((oldH) => ({
+      userId: oldH.userId,
+      dethronedBy: primaryNewHolderId,
+      metricValue: oldH.metricValue,
+      heldFromDateKey: oldH.assignedDateKey || null,
+      lostOnDateKey: dateKey,
+      lostAt: now,
+    }));
+    badgeStateDoc.previousHolders = [
+      ...(badgeStateDoc.previousHolders || []),
+      ...newPreviousEntries,
+    ].slice(-PREVIOUS_HOLDERS_LIMIT);
+  }
+  let eventType = BADGE_HISTORY_EVENTS.AWARDED;
+  if (nextHolders.length === 0 && prevHolders.length > 0) {
+    eventType = BADGE_HISTORY_EVENTS.VACATED;
+  } else if (prevHolders.length > 0 && nextHolders.length > 0) {
+    eventType = BADGE_HISTORY_EVENTS.DETHRONED;
+  }
+  badgeStateDoc.holders = nextHolders;
+  badgeStateDoc.lastEvaluatedDateKey = dateKey;
+  await badgeStateDoc.save();
+  await BadgeHistory.create({
+    badgeSlug: badgeStateDoc.badgeSlug,
+    dateKey,
+    eventType,
+    toUserIds: nextHolders.map((h) => h.userId),
+    fromUserIds: removedHolders.map((h) => h.userId),
+    metricSnapshot:
+      nextHolders.length > 0
+        ? {
+          metricValue: nextHolders[0].metricValue,
+          sampleSize: nextHolders[0].sampleSize ?? null,
+        }
+        : null,
+  });
+  return { changed: true, eventType };
+}
+/**
+ * Evaluates all automatic badges (King, Butcher, Titan, DeadEye).
+ * Skips Architect (manual/system-controlled).
+ */
+export async function evaluateAllAutomaticBadges(now = new Date()) {
+  await ensureDefaultBadgeStates();
+  const dateKey = getDhakaDateKey(now);
+  const states = await BadgeState.find({ badgeSlug: { $ne: BADGE_SLUGS.ARCHITECT } });
+  const summary = {};
+  for (const state of states) {
+    let nextHolders = [];
+    switch (state.badgeSlug) {
+      case BADGE_SLUGS.KING:
+        nextHolders = await evaluateKingBadge(state.maxHolders, dateKey, now);
+        break;
+      case BADGE_SLUGS.BUTCHER:
+        nextHolders = await evaluateButcherBadge(state.maxHolders, dateKey, now);
+        break;
+      case BADGE_SLUGS.TITAN:
+        nextHolders = await evaluateTitanBadge(state.maxHolders, dateKey, now);
+        break;
+      case BADGE_SLUGS.DEADEYE:
+        nextHolders = await evaluateDeadEyeBadge(state.maxHolders, dateKey, now);
+        break;
+      default:
+        continue;
+    }
+    const diffResult = await applyBadgeDiff(state, nextHolders, dateKey, now);
+    summary[state.badgeSlug] = { ...diffResult, holdersCount: nextHolders.length };
+  }
+  return { dateKey, summary };
+}
+```
+
+## File: src/modules/profile/badges/badge.redis.js
+```javascript
+import { redis } from "../../../config/redis.js";
+import { BadgeState } from "./badgeState.model.js";
+import { User } from "../../../models/user.model.js";
+import { BADGE_SLUGS, DEFAULT_BADGE_DEFINITIONS } from "./badge.config.js";
+const REDIS_KEYS = Object.freeze({
+  ACTIVE_BY_USER: "badges:active_by_user",
+  CHAMPIONS_LIST: "badges:champions_list",
+});
+const BADGE_PRIORITY_ORDER = Object.freeze([
+  BADGE_SLUGS.ARCHITECT,
+  BADGE_SLUGS.KING,
+  BADGE_SLUGS.BUTCHER,
+  BADGE_SLUGS.TITAN,
+  BADGE_SLUGS.DEADEYE,
+]);
+function sortBadgesByPriority(badges) {
+  return [...badges].sort((a, b) => {
+    const idxA = BADGE_PRIORITY_ORDER.indexOf(a.slug);
+    const idxB = BADGE_PRIORITY_ORDER.indexOf(b.slug);
+    const prioA = idxA === -1 ? Number.MAX_SAFE_INTEGER : idxA;
+    const prioB = idxB === -1 ? Number.MAX_SAFE_INTEGER : idxB;
+    if (prioA !== prioB) return prioA - prioB;
+    return a.rank - b.rank;
+  });
+}
+function resolveEquippedStyle(preferredStyle, badges) {
+  if (!badges || badges.length === 0) return null;
+  if (preferredStyle && badges.some((b) => b.slug === preferredStyle)) {
+    return preferredStyle;
+  }
+  return badges[0].slug;
+}
+export async function syncBadgesToRedis() {
+  const badgeStates = await BadgeState.find({}).lean();
+  const userBadgeEntriesMap = new Map();
+  const allHolderUserIds = new Set();
+  for (const state of badgeStates) {
+    const holders = Array.isArray(state.holders) ? state.holders : [];
+    for (const h of holders) {
+      const uid = String(h.userId);
+      allHolderUserIds.add(uid);
+      if (!userBadgeEntriesMap.has(uid)) {
+        userBadgeEntriesMap.set(uid, []);
+      }
+      userBadgeEntriesMap.get(uid).push({
+        slug: state.badgeSlug,
+        rank: h.rank,
+        metricValue: h.metricValue,
+        sampleSize: h.sampleSize ?? null,
+        assignedDateKey: h.assignedDateKey,
+      });
+    }
+  }
+  const holderIdsArray = Array.from(allHolderUserIds);
+  const users =
+    holderIdsArray.length > 0
+      ? await User.find({ _id: { $in: holderIdsArray } })
+          .select("_id activeBadgeStyle name username avatar")
+          .lean()
+      : [];
+  const userDocMap = new Map(users.map((u) => [String(u._id), u]));
+  const hashEntries = {};
+  for (const [uid, rawBadges] of userBadgeEntriesMap.entries()) {
+    const sortedBadges = sortBadgesByPriority(rawBadges);
+    const userDoc = userDocMap.get(uid);
+    const equippedStyle = resolveEquippedStyle(
+      userDoc?.activeBadgeStyle ?? null,
+      sortedBadges
+    );
+    hashEntries[uid] = JSON.stringify({
+      badges: sortedBadges,
+      equippedStyle,
+    });
+  }
+  const stateBySlug = new Map(badgeStates.map((s) => [s.badgeSlug, s]));
+  const orderedSlugs = [
+    ...DEFAULT_BADGE_DEFINITIONS.map((d) => d.badgeSlug),
+    ...badgeStates
+      .map((s) => s.badgeSlug)
+      .filter(
+        (slug) => !DEFAULT_BADGE_DEFINITIONS.some((d) => d.badgeSlug === slug)
+      ),
+  ];
+  const championsList = orderedSlugs.map((slug) => {
+    const state = stateBySlug.get(slug);
+    const holders = Array.isArray(state?.holders) ? state.holders : [];
+    return {
+      badgeSlug: slug,
+      maxHolders: state?.maxHolders ?? 1,
+      evaluationMetric: state?.evaluationMetric ?? null,
+      lastEvaluatedDateKey: state?.lastEvaluatedDateKey ?? null,
+      holders: holders.map((h) => {
+        const u = userDocMap.get(String(h.userId));
+        return {
+          userId: String(h.userId),
+          rank: h.rank,
+          metricValue: h.metricValue,
+          sampleSize: h.sampleSize ?? null,
+          assignedDateKey: h.assignedDateKey,
+          user: u
+            ? {
+                id: String(u._id),
+                name: u.name ?? null,
+                username: u.username ?? null,
+                avatar: u.avatar ?? null,
+              }
+            : null,
+        };
+      }),
+    };
+  });
+  // ATOMIC UPDATE FIX: Prevents cache flickering
+  const tempKey = `${REDIS_KEYS.ACTIVE_BY_USER}:temp`;
+  if (Object.keys(hashEntries).length > 0) {
+    await redis.hset(tempKey, hashEntries);
+    await redis.rename(tempKey, REDIS_KEYS.ACTIVE_BY_USER);
+  } else {
+    await redis.del(REDIS_KEYS.ACTIVE_BY_USER);
+  }
+  await redis.set(REDIS_KEYS.CHAMPIONS_LIST, JSON.stringify(championsList));
+  return {
+    badgedUsersCount: Object.keys(hashEntries).length,
+    championsCount: championsList.length,
+  };
+}
+export async function getUsersBadgeMap(userIds = []) {
+  const normalizedIds = Array.from(
+    new Set((userIds || []).filter(Boolean).map((id) => String(id)))
+  );
+  const result = {};
+  for (const id of normalizedIds) {
+    result[id] = { badges: [], equippedStyle: null };
+  }
+  if (normalizedIds.length === 0) return result;
+  const rawValues = await redis.hmget(
+    REDIS_KEYS.ACTIVE_BY_USER,
+    ...normalizedIds
+  );
+  normalizedIds.forEach((id, idx) => {
+    const raw = rawValues?.[idx];
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw);
+      const badges = Array.isArray(parsed.badges) ? parsed.badges : [];
+      result[id] = {
+        badges,
+        equippedStyle: parsed.equippedStyle ?? badges[0]?.slug ?? null,
+      };
+    } catch {
+      result[id] = { badges: [], equippedStyle: null };
+    }
+  });
+  return result;
+}
+export async function getUserBadges(userId) {
+  if (!userId) return { badges: [], equippedStyle: null };
+  const map = await getUsersBadgeMap([userId]);
+  return map[String(userId)] || { badges: [], equippedStyle: null };
+}
+export async function getChampionsList() {
+  const cached = await redis.get(REDIS_KEYS.CHAMPIONS_LIST);
+  if (cached) {
+    try {
+      return JSON.parse(cached);
+    } catch {
+      // fall through to resync
+    }
+  }
+  await syncBadgesToRedis();
+  const refreshed = await redis.get(REDIS_KEYS.CHAMPIONS_LIST);
+  return refreshed ? JSON.parse(refreshed) : [];
+}
+/**
+ * INSTANTLY removes a user's badge from the Redis cache.
+ * Call this immediately if a user is banned, deleted, or restricted.
+ */
+export async function revokeUserBadgeCache(userId) {
+  if (!userId) return;
+  await redis.hdel(REDIS_KEYS.ACTIVE_BY_USER, String(userId));
+}
+export { REDIS_KEYS, BADGE_PRIORITY_ORDER, resolveEquippedStyle };
+```
+
+## File: src/modules/profile/badges/badge.routes.js
+```javascript
+import { Router } from "express";
+import { authenticateUser } from "../../../middlewares/auth.middleware.js";
+import { verifyAdmin } from "../../../middlewares/admin.middleware.js";
+import {
+  getChampionsHandler,
+  getBadgeHistoryHandler,
+  getMyBadgesHandler,
+  updateMyBadgeStyleHandler,
+  setManualBadgeHandler,
+  triggerBadgeEvaluationHandler,
+} from "./badge.controller.js";
+const router = Router();
+// Public / Authenticated Showcase & Throne Log
+router.get("/champions", authenticateUser, getChampionsHandler);
+router.get("/history", authenticateUser, getBadgeHistoryHandler);
+// Current User Profile Badges & Equipped Aura Style
+router.get("/me", authenticateUser, getMyBadgesHandler);
+router.patch("/me/style", authenticateUser, updateMyBadgeStyleHandler);
+// Creator / Admin Controls (Architect assignment, maxHolders scaling, manual eval trigger)
+// router.put("/admin/:badgeSlug", authenticateUser, verifyAdmin, setManualBadgeHandler);
+// router.post("/admin/evaluate", authenticateUser, verifyAdmin, triggerBadgeEvaluationHandler);
+export default router;
+```
+
+## File: src/modules/profile/badges/badge.service.js
+```javascript
+import mongoose from "mongoose";
+import { ApiError } from "../../../utils/ApiError.js";
+import { User } from "../../../models/user.model.js";
+import { BadgeState } from "./badgeState.model.js";
+import { BadgeHistory } from "./badgeHistory.model.js";
+import {
+  BADGE_SLUGS,
+  BADGE_HISTORY_EVENTS,
+  PREVIOUS_HOLDERS_LIMIT,
+  getDhakaDateKey,
+} from "./badge.config.js";
+import { redis } from "../../../config/redis.js";
+import {
+  getUserBadges,
+  getChampionsList,
+  syncBadgesToRedis,
+  REDIS_KEYS,
+  resolveEquippedStyle,
+} from "./badge.redis.js";
+export async function getUserBadgeProfile(userId) {
+  return getUserBadges(userId);
+}
+export async function updateEquippedBadgeStyle(userId, badgeSlug) {
+  const uid = String(userId);
+  const current = await getUserBadges(uid);
+  if (badgeSlug !== null && badgeSlug !== undefined && badgeSlug !== "") {
+    if (typeof badgeSlug !== "string" || !Object.values(BADGE_SLUGS).includes(badgeSlug)) {
+      throw new ApiError(400, "Invalid badge style requested.");
+    }
+    const holdsBadge = current.badges.some((b) => b.slug === badgeSlug);
+    if (!holdsBadge) {
+      throw new ApiError(400, "You do not currently hold this badge.");
+    }
+  }
+  const normalizedStyle =
+    badgeSlug === undefined || badgeSlug === "" ? null : badgeSlug;
+  await User.updateOne(
+    { _id: uid },
+    { $set: { activeBadgeStyle: normalizedStyle } }
+  );
+  if (current.badges.length > 0) {
+    const resolvedStyle = resolveEquippedStyle(normalizedStyle, current.badges);
+    const payload = { badges: current.badges, equippedStyle: resolvedStyle };
+    await redis.hset(REDIS_KEYS.ACTIVE_BY_USER, uid, JSON.stringify(payload));
+  } else {
+    await redis.hdel(REDIS_KEYS.ACTIVE_BY_USER, uid);
+  }
+  return getUserBadges(uid);
+}
+export async function getChampionsShowcase() {
+  return getChampionsList();
+}
+export async function getRecentBadgeHistory({ limit = 20, badgeSlug = null } = {}) {
+  const filter = badgeSlug ? { badgeSlug } : {};
+  const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
+  return BadgeHistory.find(filter)
+    .sort({ createdAt: -1 })
+    .limit(safeLimit)
+    .populate("toUserIds", "_id name username avatar")
+    .populate("fromUserIds", "_id name username avatar")
+    .lean();
+}
+export async function setManualBadgeHolders({
+  badgeSlug = BADGE_SLUGS.ARCHITECT,
+  userIds = [],
+  maxHolders,
+  metricValue = 0,
+}) {
+  const state = await BadgeState.findOne({ badgeSlug });
+  if (!state) {
+    throw new ApiError(404, `Badge '${badgeSlug}' not found.`);
+  }
+  const now = new Date();
+  const dateKey = getDhakaDateKey(now);
+  if (maxHolders !== undefined && maxHolders !== null) {
+    const parsedMax = Number(maxHolders);
+    if (!Number.isInteger(parsedMax) || parsedMax < 1) {
+      throw new ApiError(400, "maxHolders must be an integer >= 1.");
+    }
+    state.maxHolders = parsedMax;
+  }
+  const uniqueIds = Array.from(
+    new Set((userIds || []).filter(Boolean).map((id) => String(id)))
+  );
+  for (const id of uniqueIds) {
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      throw new ApiError(400, `Invalid userId: ${id}`);
+    }
+  }
+  const validUsers =
+    uniqueIds.length > 0
+      ? await User.find({ _id: { $in: uniqueIds }, status: "ACTIVE" })
+          .select("_id")
+          .lean()
+      : [];
+  const validSet = new Set(validUsers.map((u) => String(u._id)));
+  const orderedValidIds = uniqueIds
+    .filter((id) => validSet.has(id))
+    .slice(0, state.maxHolders);
+  const prevHolders = Array.isArray(state.holders) ? state.holders : [];
+  const nextHolders = orderedValidIds.map((id, idx) => {
+    const existing = prevHolders.find((h) => String(h.userId) === id);
+    return {
+      userId: new mongoose.Types.ObjectId(id),
+      rank: idx + 1,
+      metricValue: existing ? existing.metricValue : Number(metricValue) || 0,
+      sampleSize: existing?.sampleSize ?? null,
+      assignedDateKey: existing?.assignedDateKey || dateKey,
+      assignedAt: existing?.assignedAt || now,
+    };
+  });
+  const prevIds = prevHolders.map((h) => String(h.userId));
+  const nextIds = nextHolders.map((h) => String(h.userId));
+  const lineupChanged =
+    prevIds.length !== nextIds.length ||
+    prevIds.some((id, idx) => id !== nextIds[idx]);
+  if (lineupChanged) {
+    const nextIdSet = new Set(nextIds);
+    const removedHolders = prevHolders.filter(
+      (h) => !nextIdSet.has(String(h.userId))
+    );
+    const primaryNewHolderId =
+      nextHolders.length > 0 ? nextHolders[0].userId : null;
+    if (removedHolders.length > 0) {
+      const archived = removedHolders.map((oldH) => ({
+        userId: oldH.userId,
+        dethronedBy: primaryNewHolderId,
+        metricValue: oldH.metricValue,
+        heldFromDateKey: oldH.assignedDateKey || null,
+        lostOnDateKey: dateKey,
+        lostAt: now,
+      }));
+      state.previousHolders = [
+        ...(state.previousHolders || []),
+        ...archived,
+      ].slice(-PREVIOUS_HOLDERS_LIMIT);
+    }
+    await BadgeHistory.create({
+      badgeSlug,
+      dateKey,
+      eventType: BADGE_HISTORY_EVENTS.MANUAL_SET,
+      toUserIds: nextHolders.map((h) => h.userId),
+      fromUserIds: removedHolders.map((h) => h.userId),
+      metricSnapshot: { maxHolders: state.maxHolders },
+    });
+  }
+  state.holders = nextHolders;
+  state.lastEvaluatedDateKey = dateKey;
+  await state.save();
+  await syncBadgesToRedis();
+  return {
+    badgeSlug: state.badgeSlug,
+    maxHolders: state.maxHolders,
+    holders: state.holders,
+    lastEvaluatedDateKey: state.lastEvaluatedDateKey,
+  };
+}
+```
+
+## File: src/modules/profile/badges/badgeHistory.model.js
+```javascript
+import mongoose from "mongoose";
+const badgeHistorySchema = new mongoose.Schema(
+  {
+    badgeSlug: {
+      type: String,
+      required: true,
+      index: true,
+    },
+    dateKey: {
+      type: String, // "YYYY-MM-DD" in Asia/Dhaka
+      required: true,
+      index: true,
+    },
+    eventType: {
+      type: String,
+      required: true,
+      enum: ["AWARDED", "DETHRONED", "VACATED", "MANUAL_SET"],
+    },
+    toUserIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+      },
+    ],
+    fromUserIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+      },
+    ],
+    metricSnapshot: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null, // e.g. { metricValue: 92.5, sampleSize: 50 }
+    },
+  },
+  {
+    timestamps: { createdAt: true, updatedAt: false },
+  }
+);
+badgeHistorySchema.index({ badgeSlug: 1, createdAt: -1 });
+export const BadgeHistory = mongoose.model("BadgeHistory", badgeHistorySchema);
+```
+
+## File: src/modules/profile/badges/badgeState.model.js
+```javascript
+import mongoose from "mongoose";
+import { EVALUATION_METRICS } from "./badge.config.js";
+const holderEntrySchema = new mongoose.Schema(
+  {
+    userId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+    rank: {
+      type: Number,
+      required: true,
+      min: 1,
+    },
+    metricValue: {
+      type: Number,
+      required: true,
+      default: 0,
+    },
+    sampleSize: {
+      type: Number,
+      default: null,
+    },
+    assignedDateKey: {
+      type: String,
+      required: true,
+    },
+    assignedAt: {
+      type: Date,
+      required: true,
+      default: Date.now,
+    },
+  },
+  { _id: false }
+);
+const previousHolderSchema = new mongoose.Schema(
+  {
+    userId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+    dethronedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    metricValue: {
+      type: Number,
+      default: 0,
+    },
+    heldFromDateKey: {
+      type: String,
+      default: null,
+    },
+    lostOnDateKey: {
+      type: String,
+      required: true,
+    },
+    lostAt: {
+      type: Date,
+      required: true,
+      default: Date.now,
+    },
+  },
+  { _id: false }
+);
+const badgeStateSchema = new mongoose.Schema(
+  {
+    badgeSlug: {
+      type: String,
+      required: true,
+      unique: true,
+      trim: true,
+    },
+    maxHolders: {
+      type: Number,
+      required: true,
+      default: 1,
+      min: 1,
+    },
+    evaluationMetric: {
+      type: String,
+      required: true,
+      enum: Object.values(EVALUATION_METRICS),
+    },
+    evaluationProcess: {
+      type: String,
+      default: "",
+    },
+    holders: {
+      type: [holderEntrySchema],
+      default: [],
+    },
+    previousHolders: {
+      type: [previousHolderSchema],
+      default: [],
+    },
+    lastEvaluatedDateKey: {
+      type: String,
+      default: null,
+    },
+  },
+  {
+    timestamps: true,
+  }
+);
+badgeStateSchema.index({ "holders.userId": 1 });
+export const BadgeState = mongoose.model("BadgeState", badgeStateSchema);
+```
+
+## File: src/modules/user/friendship.utils.js
+```javascript
+export const relationFrom = (entries, otherId) => (entries || [])
+    .filter((item) => String(item.user) === String(otherId))
+    .reduce((latest, item) => {
+        if (!latest) return item;
+        const toTimestamp = (entry) => {
+            const value = new Date(entry.updatedAt || 0).getTime();
+            return Number.isFinite(value) ? value : 0;
+        };
+        const latestAt = toTimestamp(latest);
+        const itemAt = toTimestamp(item);
+        return itemAt >= latestAt ? item : latest;
+    }, null);
+export const uniqueFriendIds = (entries) => [...new Set((entries || []).map((item) => String(item.user)))];
+export const resolveFriendStatus = (viewerEntry, targetEntry, viewerId, targetId) => {
+    const candidates = [
+        { entry: viewerEntry, fallback: "pending_sent" },
+        { entry: targetEntry, fallback: "pending_received" }
+    ].filter(({ entry }) => entry);
+    if (!candidates.length) {
+        return { relationStatus: "none", friendStatus: "none", friendshipStatus: "none", requestSentAt: null };
+    }
+    const timestamp = (entry) => {
+        const value = new Date(entry.updatedAt || 0).getTime();
+        return Number.isFinite(value) ? value : 0;
+    };
+    const latestAt = Math.max(...candidates.map(({ entry }) => timestamp(entry)));
+    const latest = candidates.filter(({ entry }) => timestamp(entry) === latestAt);
+    if (latest.some(({ entry }) => entry.status === "accepted")) {
+        return { relationStatus: "accepted", friendStatus: "friends", friendshipStatus: "friends", requestSentAt: null };
+    }
+    if (latest.some(({ entry }) => entry.status === "rejected")) {
+        return { relationStatus: "rejected", friendStatus: "none", friendshipStatus: "none", requestSentAt: null };
+    }
+    const requested = latest.find(({ entry }) => entry.status === "requested" && (
+        entry.requestedBy
+            ? String(entry.requestedBy) === String(viewerId) || String(entry.requestedBy) === String(targetId)
+            : true
+    ));
+    if (!requested) return { relationStatus: "none", friendStatus: "none", friendshipStatus: "none", requestSentAt: null };
+    const { entry, fallback } = requested;
+    const sentByViewer = entry.requestedBy
+        ? String(entry.requestedBy) === String(viewerId)
+        : fallback === "pending_sent";
+    return {
+        relationStatus: "requested",
+        friendStatus: sentByViewer ? "pending_sent" : "pending_received",
+        friendshipStatus: sentByViewer ? "pending_out" : "pending_in",
+        requestSentAt: entry.updatedAt || null
+    };
+};
+```
+
+## File: src/modules/user/user.controller.js
+```javascript
+import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
+import { ApiResponse } from "../../utils/ApiResponse.js";
+import { UserService } from "./user.service.js";
+export const UserController = {
+    me: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.profile(req.user._id), "Profile loaded."))),
+    publicProfile: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.publicProfile(req.params.userId, req.user._id), "Profile loaded."))),
+    friends: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.friends(req.user._id), "Friends loaded."))),
+    search: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.search(req.user._id, req.body?.username), "Users found."))),
+    update: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.updateProfile(req.user._id, req.body, req.avatar), "Profile updated."))),
+    request: asyncHandler(async (req, res) => res.status(201).json(new ApiResponse(201, await UserService.requestFriend(req.user._id, req.params.userId), "Friend request sent."))),
+    cancelRequest: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.cancelFriendRequest(req.user._id, req.params.userId), "Friend request cancelled."))),
+    respond: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.respondFriend(req.user._id, req.params.userId, req.body.accept === true), "Friend request updated."))),
+    remove: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.unfriend(req.user._id, req.params.userId), "Friend removed.")))
+};
+```
+
+## File: src/modules/user/user.routes.js
+```javascript
+import { Router } from "express";
+import { authenticateUser } from "../../middlewares/auth.middleware.js";
+import { handleAvatarUpload } from "../../middlewares/upload.middleware.js";
+import { UserController } from "./user.controller.js";
+export const userRouter = Router();
+userRouter.use(authenticateUser);
+userRouter.get("/me", UserController.me);
+userRouter.get("/friends", UserController.friends);
+userRouter.post("/search", UserController.search);
+userRouter.patch("/me", handleAvatarUpload, UserController.update);
+userRouter.get("/:userId/profile", UserController.publicProfile);
+userRouter.post("/:userId/friend-request", UserController.request);
+userRouter.post("/:userId/friend-response", UserController.respond);
+userRouter.delete("/:userId/friend-request", UserController.cancelRequest);
+userRouter.delete("/friends/:userId", UserController.remove);
+userRouter.delete("/:userId/friend", UserController.remove);
+```
+
+## File: src/queues/main.queue.js
+```javascript
+import { Queue } from "bullmq";
+import { serverConfig } from "../config/env.js";
+import { QUEUE_NAME, redisConnectionOptions } from "../config/queue.js";
+import { AppLogger } from "../utils/logger.js";
+export const mainQueue = new Queue(QUEUE_NAME, {
+    connection: redisConnectionOptions,
+    defaultJobOptions: {
+        attempts: 3,
+        backoff: {
+            type: "exponential",
+            delay: 5000,
+        },
+        removeOnComplete: {
+            age: 24 * 3600,
+            count: 1000,
+        },
+        removeOnFail: {
+            age: 7 * 24 * 3600,
+            count: 5000,
+        },
+    }
+});
+// 3. Mount structural lifecycle event hooks and track readiness
+mainQueue.waitUntilReady()
+    .then(() => {
+        AppLogger.info("Redis BullMQ connection initialized and queue cluster ready", {
+            component: "main-queue",
+            service: serverConfig.serviceName,
+            queueName: mainQueue.name
+        });
+    })
+    .catch((err) => {
+        AppLogger.error("BullMQ infrastructure bootstrapping initialization failed", err, {
+            component: "main-queue"
+        });
+    });
+export const closeMainQueue = () => mainQueue.close();
+```
+
+## File: src/services/cache.service.js
+```javascript
+import { redis } from "../config/redis.js";
+import { AppLogger } from "../utils/logger.js";
+export const CacheService = {
+  async get(key) {
+    try {
+      const data = await redis.get(key);
+      if (!data) return null;
+      return data;
+    } catch (error) {
+      AppLogger.error(`Cache read operation failed for key: ${key}`, error);
+      throw error;
+    }
+  },
+  async getDel(key) {
+    try {
+      return await redis.getdel(key);
+    } catch (error) {
+      AppLogger.error(`Cache read-and-delete operation failed for key: ${key}`, error);
+      throw error;
+    }
+  },
+  async set(key, value, ttlInSeconds) {
+    if (!Number.isSafeInteger(ttlInSeconds) || ttlInSeconds <= 0) {
+      const error = new Error(`Cache injection rejected: Valid positive TTL duration is required. Found: ${ttlInSeconds}`);
+      AppLogger.error("Cache argument boundary violation detected", error, { key });
+      throw error;
+    }
+    try {
+      const stringifiedValue = typeof value === "object" ? JSON.stringify(value) : String(value);
+      await redis.set(key, stringifiedValue, "EX", ttlInSeconds);
+      return true;
+    } catch (error) {
+      AppLogger.error(`Cache write operation failed for key: ${key}`, error);
+      throw error;
+    }
+  },
+  async setIfAbsent(key, value, ttlInSeconds) {
+    if (!Number.isSafeInteger(ttlInSeconds) || ttlInSeconds <= 0) {
+      throw new Error(`Cache injection rejected: Valid positive TTL duration is required. Found: ${ttlInSeconds}`);
+    }
+    try {
+      const stringifiedValue = typeof value === "object" ? JSON.stringify(value) : String(value);
+      return (await redis.set(key, stringifiedValue, "EX", ttlInSeconds, "NX")) === "OK";
+    } catch (error) {
+      AppLogger.error(`Conditional cache write failed for key: ${key}`, error);
+      throw error;
+    }
+  },
+  async del(key) {
+    try {
+      const result = await redis.del(key);
+      return result > 0;
+    } catch (error) {
+      AppLogger.error(`Cache eviction failed for key: ${key}`, error);
+      throw error;
+    }
+  },
+  async exists(key) {
+    try {
+      const result = await redis.exists(key);
+      return result === 1;
+    } catch (error) {
+      AppLogger.error(`Cache existence check failed for key: ${key}`, error);
+      throw error;
+    }
+  },
+  async increment(key) {
+    try {
+      return await redis.incr(key);
+    } catch (error) {
+      AppLogger.error(`Cache atomic increment execution failed for key: ${key}`, error);
+      throw error;
+    }
+  },
+  async getTTL(key) {
+    try {
+      const ttl = await redis.ttl(key);
+      if (ttl === -2 || ttl === -1) {
+        return null;
+      }
+      return ttl; 
+    } catch (error) {
+      AppLogger.error(`Cache TTL extraction failed for key: ${key}`, error);
+      throw error;
+    }
+  }
+};
+```
+
+## File: src/services/streak.service.js
+```javascript
+import { BattleReport } from "../models/battleReport.model.js";
+import { BATTLE_TIMEZONE } from "../modules/battle/battle.constants.js";
+import { calculateStreak } from "../utils/streak.js";
+const MAX_STREAK_UPDATE_ATTEMPTS = 8;
+export const StreakService = {
+    async recordActivity(userId, activityDate = new Date()) {
+        // NEW CODE:
+        try {
+            await BattleReport.updateOne(
+                { user_id: userId },
+                {
+                    $setOnInsert: {
+                        user_id: userId,
+                        streak: {
+                            currentStreak: 0,
+                            longest_streak: 0,
+                            lastMatchDate: null,
+                            timezone: BATTLE_TIMEZONE
+                        }
+                    }
+                },
+                { upsert: true }
+            );
+        } catch (error) {
+            if (error?.code !== 11000 || !await BattleReport.exists({ user_id: userId })) {
+                throw error;
+            }
+        }
+        for (let attempt = 0; attempt < MAX_STREAK_UPDATE_ATTEMPTS; attempt += 1) {
+            const report = await BattleReport.findOne({ user_id: userId })
+                .select("streak")
+                .lean();
+            if (!report) throw new Error("Could not load the activity streak report.");
+            const previous = report.streak || {};
+            const next = calculateStreak(previous, activityDate, BATTLE_TIMEZONE);
+            const previousCurrentStreak = Number(previous.currentStreak);
+            const result = await BattleReport.updateOne(
+                {
+                    user_id: userId,
+                    "streak.lastMatchDate": previous.lastMatchDate ?? null,
+                    "streak.currentStreak": Number.isFinite(previousCurrentStreak)
+                        ? previousCurrentStreak
+                        : { $exists: false }
+                },
+                {
+                    $set: {
+                        "streak.currentStreak": next.currentStreak,
+                        "streak.longest_streak": next.longest_streak,
+                        "streak.lastMatchDate": next.lastMatchDate,
+                        "streak.timezone": next.timezone
+                    }
+                }
+            );
+            if (result.matchedCount === 1) return next;
+        }
+        throw new Error("Could not record activity streak after concurrent update retries.");
+    }
+};
+```
+
+## File: src/utils/ApiError.js
+```javascript
+class ApiError extends Error {
+    constructor(
+        statusCode,
+        message = "Something went wrong.",
+        errors = [],
+        stack = ""
+    ) {
+        super(message)
+        this.statusCode = statusCode
+        this.data = null
+        this.success = false
+        this.errors = errors
+        this.severity = "error" // By default remain as error
+        if (stack) {
+            this.stack = stack
+        } else {
+            Error.captureStackTrace(this, this.constructor)
+        }
+    }
+    asWarn() { this.severity = "warn"; return this; }
+    asFatal() { this.severity = "fatal"; return this; }
+    asInfo() { this.severity = "info"; return this; }
+    asDebug() { this.severity = "debug"; return this; }
+    asError() { this.severity = "error"; return this; }
+}
+export { ApiError }
+```
+
+## File: src/utils/ApiResponse.js
+```javascript
+class ApiResponse{
+    constructor(statusCode,data,message="Success"){
+        this.statusCode=statusCode
+        this.data=data
+        this.message=message
+        this.success=statusCode<400
+    }
+}
+export {ApiResponse}
+```
+
+## File: src/utils/calculateBattlePoints.js
+```javascript
+/**
+ * Calculates the points a player gains or loses in a single MCQ battle.
+ * 
+ * @param {string} outcome - The result of the match ('win', 'loss', or 'draw')
+ * @param {number} correctCount - Number of correct answers
+ * @param {number} wrongCount - Number of wrong or timed-out answers
+ * @param {number} timeUsedSeconds - Time spent answering completed rounds
+ * @param {number} totalTimeSeconds - Time budget for those completed rounds
+ * @returns {number} Net points earned or lost (rounded to nearest integer)
+ */
+const DEFAULT_TOTAL_TIME_SECONDS = 750;
+export function calculateBattlePoints(
+    outcome,
+    correctCount,
+    wrongCount,
+    timeUsedSeconds,
+    totalTimeSeconds = DEFAULT_TOTAL_TIME_SECONDS
+) {
+    if (!["win", "loss", "draw"].includes(outcome)) {
+        throw new TypeError("Battle outcome must be win, loss, or draw.");
+    }
+    if (![correctCount, wrongCount, timeUsedSeconds, totalTimeSeconds]
+        .every(Number.isFinite)
+        || correctCount < 0
+        || wrongCount < 0
+        || timeUsedSeconds < 0
+        || totalTimeSeconds < 0) {
+        throw new TypeError("Battle point inputs must be non-negative finite numbers.");
+    }
+    // 1. Determine base points from match outcome
+    let outcomePoints = 0;
+    if (outcome === 'win') outcomePoints = 15;
+    else if (outcome === 'draw') outcomePoints = 5;
+    else if (outcome === 'loss') outcomePoints = -10;
+    // 2. Calculate accuracy performance points
+    const accuracyPoints = (correctCount * 2) - (wrongCount * 1);
+    // 3. Calculate speed bonus based on remaining time
+    // Ensure time left doesn't accidentally go below 0 due to edge case latency
+    const timeLeft = Math.max(0, totalTimeSeconds - timeUsedSeconds);
+    const speedBonus = totalTimeSeconds === 0 ? 0 : (timeLeft / totalTimeSeconds) * 5;
+    // 4. Sum up total points earned in this specific match
+    let netMatchPoints = outcomePoints + accuracyPoints + speedBonus;
+    // Return the rounded integer (e.g., 42.3 becomes 42)
+    return Math.max(0, Math.round(netMatchPoints));
+}
+```
+
+## File: src/utils/cookieOptions.js
+```javascript
+import { serverConfig } from "../config/env.js";
+import { securityConfig } from "../config/env.js";
+const expiryMs = securityConfig.tokens.refreshTokenExpiry * 1000;
+export const cookieOptions = {
+    httpOnly: true, // Prevents XSS script read access
+    secure: serverConfig.env === "production", // HTTPS only in production
+    sameSite: "Lax",
+    maxAge: expiryMs,
+    path: "/" // Crucial: Explicitly defines the routing scope root
+};
+// FIXED: Clean export configuration built specifically for clearing actions safely
+export const clearCookieOptions = {
+    httpOnly: true,
+    secure: serverConfig.env === "production",
+    sameSite: "Lax",
+    path: "/"
+};
+```
+
+## File: src/utils/createRedisCommand.js
+```javascript
+import { waitForRedisReady } from "./waitForRedisReady.js";
+export const createRedisCommand = (client, timeoutMs = 10000) =>
+    async (...args) => {
+        await waitForRedisReady(client, timeoutMs);
+        return client.call(...args);
+    };
+```
+
+## File: src/utils/enrichBadges.js
+```javascript
+import { getUsersBadgeMap, getUserBadges } from "../modules/profile/badges/badge.redis.js";
+/**
+ * Attaches badge data to a single user object if they hold any badges.
+ */
+export const attachBadgesToUser = (user, badgeMap) => {
+  if (!user) return user;
+  const uid = String(user._id || user.id);
+  const badgeData = badgeMap[uid];
+  // Only attach the field if they actually have badges
+  if (badgeData && badgeData.badges && badgeData.badges.length > 0) {
+    return {
+      ...user,
+      badge: {
+        equippedStyle: badgeData.equippedStyle,
+        badges: badgeData.badges
+      }
+    };
+  }
+  return user;
+};
+/**
+ * Fetches badge data from Redis in bulk and attaches it to an array of users.
+ */
+export const attachBadgesToUsers = async (users) => {
+  if (!users || users.length === 0) return [];
+  const ids = users.map(u => String(u._id || u.id)).filter(Boolean);
+  if (ids.length === 0) return users;
+  const badgeMap = await getUsersBadgeMap(ids);
+  return users.map(user => attachBadgesToUser(user, badgeMap));
+};
+```
+
+## File: src/utils/isValidRefreshToken.js
+```javascript
+import { User } from "../models/user.model.js";
+import { Session } from "../models/session.model.js";
+import { ApiError } from "./ApiError.js";
+import { securityConfig } from "../config/env.js";
+import mongoose from "mongoose";
+import { jwtDecrypt } from "jose";
+const isValidRefreshToken = async (userRefreshToken) => {
+  if (!userRefreshToken) {
+    throw new ApiError(401, "Refresh token is missing.");
+  }
+  let decodedPayload;
+  try {
+    const { payload } = await jwtDecrypt(
+      userRefreshToken,
+      securityConfig.tokens.refreshTokenSecret
+    );
+    decodedPayload = payload;
+  } catch {
+    throw new ApiError(401, "Refresh token is invalid or expired.");
+  }
+  if (
+    typeof decodedPayload?.sessionId !== "string" ||
+    !mongoose.isValidObjectId(decodedPayload.sessionId) ||
+    typeof decodedPayload?.userId !== "string" ||
+    !mongoose.isValidObjectId(decodedPayload.userId) ||
+    !Number.isSafeInteger(decodedPayload.tokenVersion)
+  ) {
+    throw new ApiError(401, "Malformed token structure payload.");
+  }
+  const [session, user] = await Promise.all([
+    Session.findOne({
+      _id: decodedPayload.sessionId,
+      user: decodedPayload.userId,
+      isValid: true,
+      expiresAt: { $gt: new Date() }
+    }),
+    User.findById(decodedPayload.userId).select("_id tokenVersion status")
+  ]);
+  if (!session) {
+    throw new ApiError(401, "Session has expired or been revoked.");
+  }
+  if (!user || user.status !== "ACTIVE" || decodedPayload.tokenVersion !== user.tokenVersion) {
+    throw new ApiError(401, "The user account or session is no longer active.");
+  }
+  const isMatched = await session.isRefreshTokenCorrect(userRefreshToken);
+  if (!isMatched) {
+    throw new ApiError(409, "Refresh token has already been rotated. Retry with the latest token.").asInfo();
+  }
+  return decodedPayload;
+};
+export { isValidRefreshToken };
+```
+
+## File: src/utils/logger.js
+```javascript
+import { getContextLogger } from "../config/context.js";
+export const AppLogger = {
+  info(message, metadata = {}) {
+    getContextLogger().info(metadata, message);
+  },
+  warn(message, metadata = {}) {
+    getContextLogger().warn(metadata, message);
+  },
+  debug(message, metadata = {}) {
+    getContextLogger().debug(metadata, message);
+  },
+  error(message, error, extraMetadata = {}) {
+    const logPayload = { ...extraMetadata };
+    if (error) logPayload.err = error instanceof Error ? error : new Error(String(error));
+    getContextLogger().error(logPayload, message);
+  },
+  fatal(message, error, extraMetadata = {}) {
+    const logPayload = { ...extraMetadata };
+    if (error) logPayload.err = error instanceof Error ? error : new Error(String(error));
+    getContextLogger().fatal(logPayload, message);
+  }
+};
+```
+
+## File: src/utils/mobileGoogleAuth.js
+```javascript
+import crypto from "crypto";
+import { redis } from "../config/redis.js";
+import { serverConfig } from "../config/env.js";
+import { securityConfig } from "../config/env.js";
+const CODE_TTL_SECONDS = 60;
+const STATE_TTL_MS = 10 * 60 * 1000;
+const stateSecret = securityConfig.tokens.accessTokenSecret;
+export const isMobilePlatform = (req) =>
+    String(req?.get?.("X-Client-Platform") || "").trim().toLowerCase() === "mobile";
+export const isAllowedMobileRedirect = (redirect) => {
+    if (typeof redirect !== "string" || !redirect) return false;
+    if (serverConfig.mobileAppRedirects.includes(redirect)) return true;
+    if (serverConfig.env === "production") return false;
+    try {
+        const url = new URL(redirect);
+        return url.protocol === "exp:" || url.protocol === "khelba:";
+    } catch {
+        return false;
+    }
+};
+export const signMobileState = ({ redirect, state }) => {
+    const payload = {
+        mobile: true,
+        redirect,
+        state,
+        exp: Date.now() + STATE_TTL_MS
+    };
+    const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
+    const signature = crypto.createHmac("sha256", stateSecret).update(encoded).digest("base64url");
+    return `${encoded}.${signature}`;
+};
+export const verifyMobileState = (signedState) => {
+    if (typeof signedState !== "string") return null;
+    const parts = signedState.split(".");
+    if (parts.length !== 2) return null;
+    const [encoded, signature] = parts;
+    const expected = crypto.createHmac("sha256", stateSecret).update(encoded).digest("base64url");
+    const signatureBuffer = Buffer.from(signature);
+    const expectedBuffer = Buffer.from(expected);
+    if (signatureBuffer.length !== expectedBuffer.length
+        || !crypto.timingSafeEqual(signatureBuffer, expectedBuffer)) return null;
+    try {
+        const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+        if (!payload.mobile || payload.exp < Date.now()) return null;
+        if (!isAllowedMobileRedirect(payload.redirect)) return null;
+        if (!/^[A-Za-z0-9_-]{16,128}$/.test(String(payload.state || ""))) return null;
+        return payload;
+    } catch {
+        return null;
+    }
+};
+export const buildAppRedirect = (redirect, params) => {
+    const url = new URL(redirect);
+    Object.entries(params).forEach(([key, value]) => {
+        if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
+    });
+    return url.toString();
+};
+export const issueMobileGoogleCode = async ({ userId, redirect }) => {
+    const code = crypto.randomBytes(32).toString("hex");
+    await redis.set(
+        `auth:mobile-google-code:${crypto.createHash("sha256").update(code).digest("hex")}`,
+        JSON.stringify({ userId: String(userId), redirect }),
+        "EX",
+        CODE_TTL_SECONDS,
+        "NX"
+    );
+    return code;
+};
+export const consumeMobileGoogleCode = async ({ code, redirect }) => {
+    if (!/^[a-f0-9]{64}$/i.test(String(code || ""))) return null;
+    if (typeof redirect !== "string" || !isAllowedMobileRedirect(redirect)) return null;
+    const key = `auth:mobile-google-code:${crypto.createHash("sha256").update(String(code)).digest("hex")}`;
+    const raw = await redis.getdel(key);
+    if (!raw) return null;
+    try {
+        const record = JSON.parse(raw);
+        return record.redirect === redirect ? record.userId : null;
+    } catch {
+        return null;
+    }
+};
+```
+
+## File: src/utils/queuePayload.js
+```javascript
+import { EncryptJWT, jwtDecrypt } from "jose";
+import { securityConfig } from "../config/env.js";
+const SYSTEM_SECRET = Buffer.from(securityConfig.systemSecret, "hex");
+export const encryptQueuePayload = (payload) =>
+    new EncryptJWT(payload)
+        .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
+        .encrypt(SYSTEM_SECRET);
+export const decryptQueuePayload = async (encryptedPayload) => {
+    const { payload } = await jwtDecrypt(encryptedPayload, SYSTEM_SECRET);
+    return payload;
+};
+```
+
+## File: src/utils/streak.js
+```javascript
+export const dateInTimezone = (date, timeZone) => {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).formatToParts(date);
+    const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+    return `${values.year}-${values.month}-${values.day}`;
+};
+export const daysBetweenDateKeys = (from, to) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from || "") || !/^\d{4}-\d{2}-\d{2}$/.test(to || "")) {
+        return null;
+    }
+    const fromTime = Date.parse(`${from}T00:00:00.000Z`);
+    const toTime = Date.parse(`${to}T00:00:00.000Z`);
+    if (!Number.isFinite(fromTime) || !Number.isFinite(toTime)) return null;
+    return (toTime - fromTime) / 86400000;
+};
+export const calculateStreak = (previous = {}, activityDate, timeZone) => {
+    const today = dateInTimezone(activityDate, timeZone);
+    const lastMatchDate = previous.lastMatchDate || null;
+    const current = Number.isFinite(Number(previous.currentStreak))
+        ? Number(previous.currentStreak)
+        : 0;
+    const longest = Number.isFinite(Number(previous.longest_streak))
+        ? Number(previous.longest_streak)
+        : 0;
+    let currentStreak = current;
+    if (!lastMatchDate) currentStreak = 1;
+    else if (today > lastMatchDate) {
+        currentStreak = daysBetweenDateKeys(lastMatchDate, today) === 1 ? current + 1 : 1;
+    }
+    const effectiveDate = lastMatchDate && today < lastMatchDate ? lastMatchDate : today;
+    return {
+        currentStreak,
+        longest_streak: Math.max(longest, currentStreak),
+        lastMatchDate: effectiveDate,
+        timezone: timeZone
+    };
+};
+export const isStreakActive = (streak = {}, now, timeZone) => {
+    const lastActivityDate = streak.lastMatchDate;
+    if (!lastActivityDate) return false;
+    const today = dateInTimezone(now, timeZone);
+    const daysSinceActivity = daysBetweenDateKeys(lastActivityDate, today);
+    return daysSinceActivity === 0 || daysSinceActivity === 1;
+};
+```
+
+## File: src/utils/transaction.js
+```javascript
+import mongoose from "mongoose";
+export const runInTransaction = async (work) => {
+    const session = await mongoose.startSession();
+    try {
+        let result;
+        await session.withTransaction(async () => {
+            result = await work(session);
+        });
+        return result;
+    } finally {
+        await session.endSession();
+    }
+};
+```
+
+## File: src/utils/waitForRedisReady.js
+```javascript
+export const waitForRedisReady = (client, timeoutMs = 10000) => {
+    if (client.status === "ready") return Promise.resolve();
+    if (client.status === "end") {
+        return Promise.reject(new Error("Redis connection has ended."));
+    }
+    return new Promise((resolve, reject) => {
+        let timer;
+        const cleanup = () => {
+            clearTimeout(timer);
+            client.removeListener("ready", onReady);
+            client.removeListener("end", onEnd);
+        };
+        const onReady = () => {
+            if (client.status !== "ready") return;
+            cleanup();
+            resolve();
+        };
+        const onEnd = () => {
+            cleanup();
+            reject(new Error("Redis connection ended before becoming ready."));
+        };
+        client.on("ready", onReady);
+        client.on("end", onEnd);
+        timer = setTimeout(() => {
+            cleanup();
+            reject(new Error(`Redis did not become ready within ${timeoutMs}ms.`));
+        }, timeoutMs);
+        timer.unref?.();
+        onReady();
+    });
+};
+```
+
+## File: src/workers/handlers/battle/bot-chat.handler.js
+```javascript
+import { randomUUID } from "node:crypto";
+import { AppLogger } from "../../../utils/logger.js";
+import {
+    BATTLE_BOT_CHAT,
+    BATTLE_CHAT,
+    BATTLE_EVENTS,
+    BATTLE_TTL_SECONDS
+} from "../../../modules/battle/battle.constants.js";
+import {
+    classifyBotChatIntent,
+    contextualizeBotChatCategory,
+    getBotChatCandidates,
+    getBotChatTypingDelay
+} from "../../../modules/battle/battle.bot-chat.dialogues.js";
+import {
+    APPEND_BOT_CHAT_SCRIPT,
+    BATTLE_KEYS,
+    RESERVE_BOT_CHAT_PHRASE_SCRIPT,
+    redisCall
+} from "../../../modules/battle/battle.redis.js";
+import {
+    scheduleBotChatSend
+} from "../../../modules/battle/battle.jobs.js";
+import { redis } from "../../../config/redis.js";
+import { emitBattlePlayers } from "./socketEmitter.js";
+const getBattleState = async (battleId) => {
+    const raw = await redis.get(BATTLE_KEYS.payload(battleId));
+    if (!raw) return null;
+    try {
+        return JSON.parse(raw);
+    } catch (error) {
+        AppLogger.error("Bot chat found corrupt battle state", error, {
+            component: "battle-bot-chat",
+            battleId
+        });
+        throw error;
+    }
+};
+const releaseBotChatLock = async (battleId, lockToken) => {
+    await redis.eval(
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0",
+        1,
+        BATTLE_KEYS.botChatPending(battleId),
+        lockToken
+    );
+};
+export const startBotChat = async ({
+    battleId,
+    botUserId,
+    humanUserId,
+    message,
+    category,
+    roundIndex,
+    proactive = false
+} = {}) => {
+    if (
+        typeof battleId !== "string" ||
+        (typeof category !== "string" && typeof message !== "string")
+    ) {
+        throw new TypeError("Bot-chat job payload is invalid.");
+    }
+    const state = await getBattleState(battleId);
+    if (
+        !state?.isBot ||
+        state.phase !== "active" ||
+        !state.botuserid ||
+        (botUserId && state.botuserid !== botUserId) ||
+        !state.bot_chat_personality
+    ) return;
+    const botId = state.botuserid;
+    const replyToUserId = proactive
+        ? state.players.find((playerId) => playerId !== botId)
+        : humanUserId;
+    if (!replyToUserId || replyToUserId === botId || !state.players.includes(replyToUserId)) return;
+    if (proactive && state.bot_can_proactively_chat !== true) return;
+    const lockToken = randomUUID();
+    const lockKey = BATTLE_KEYS.botChatPending(battleId);
+    const acquired = await redis.set(
+        lockKey,
+        lockToken,
+        "EX",
+        BATTLE_BOT_CHAT.CHAT_PENDING_TTL_SECONDS,
+        "NX"
+    );
+    if (!acquired) return;
+    let scheduled = false;
+    try {
+        let responseCategory = category;
+        if (!proactive && typeof message === "string") {
+            const recentEntries = await redis.lrange(BATTLE_KEYS.chat(battleId), -12, -1);
+            const recentMessages = recentEntries.map((entry) => {
+                try {
+                    return JSON.parse(entry);
+                } catch (error) {
+                    AppLogger.error("Bot chat found a corrupt chat-history entry", error, {
+                        component: "battle-bot-chat",
+                        battleId
+                    });
+                    throw error;
+                }
+            });
+            let skippedCurrentMessage = false;
+            const recentHumanMessages = [];
+            for (const chatMessage of recentMessages.reverse()) {
+                if (chatMessage?.userId !== humanUserId || typeof chatMessage.text !== "string") {
+                    continue;
+                }
+                if (!skippedCurrentMessage && chatMessage.text === message) {
+                    skippedCurrentMessage = true;
+                    continue;
+                }
+                recentHumanMessages.push(chatMessage.text);
+            }
+            recentHumanMessages.reverse();
+            responseCategory = classifyBotChatIntent(message, recentHumanMessages);
+        }
+        const contextualCategory = contextualizeBotChatCategory(
+            state,
+            responseCategory,
+            replyToUserId,
+            roundIndex
+        );
+        const candidates = getBotChatCandidates(state.bot_chat_personality, contextualCategory);
+        const reserved = await redisCall(
+            RESERVE_BOT_CHAT_PHRASE_SCRIPT,
+            [BATTLE_KEYS.payload(battleId), BATTLE_KEYS.botChatState(battleId)],
+            [
+                botId,
+                String(BATTLE_TTL_SECONDS.BATTLE_STATE),
+                ...candidates.map(({ id }) => id)
+            ]
+        );
+        if (reserved[0] === "NOT_ACTIVE" || reserved[0] === "MISSING" || reserved[0] === "EXHAUSTED") return;
+        if (reserved[0] === "CORRUPT") throw new Error(`Battle ${battleId} state is corrupted.`);
+        if (reserved[0] !== "OK") throw new Error(`Unexpected bot phrase reservation result: ${reserved[0]}`);
+        const phrase = candidates.find(({ id }) => id === reserved[1]);
+        if (!phrase) throw new Error("Reserved bot chat phrase is missing from the dialogue bank.");
+        emitBattlePlayers(state, BATTLE_EVENTS.DISPLAY_TYPING, {
+            userId: botId,
+            isTyping: true
+        });
+        await scheduleBotChatSend(
+            battleId,
+            botId,
+            replyToUserId,
+            phrase.text,
+            getBotChatTypingDelay(phrase.text.length),
+            lockToken
+        );
+        scheduled = true;
+    } catch (error) {
+        emitBattlePlayers(state, BATTLE_EVENTS.DISPLAY_TYPING, {
+            userId: botId,
+            isTyping: false
+        });
+        throw error;
+    } finally {
+        if (!scheduled) await releaseBotChatLock(battleId, lockToken);
+    }
+};
+export const sendBotChat = async ({
+    battleId,
+    botUserId,
+    humanUserId,
+    text,
+    lockToken
+} = {}) => {
+    if (
+        typeof battleId !== "string" ||
+        typeof botUserId !== "string" ||
+        typeof humanUserId !== "string" ||
+        typeof text !== "string" ||
+        typeof lockToken !== "string"
+    ) {
+        throw new TypeError("Bot-chat send job payload is invalid.");
+    }
+    try {
+        const state = await getBattleState(battleId);
+        if (
+            !state?.isBot ||
+            state.phase !== "active" ||
+            state.botuserid !== botUserId ||
+            !state.players.includes(humanUserId)
+        ) return;
+        const result = await redisCall(
+            APPEND_BOT_CHAT_SCRIPT,
+            [BATTLE_KEYS.payload(battleId), BATTLE_KEYS.chat(battleId)],
+            [
+                botUserId,
+                text,
+                String(BATTLE_CHAT.HISTORY_LIMIT),
+                String(BATTLE_TTL_SECONDS.BATTLE_STATE)
+            ]
+        );
+        if (result[0] === "NOT_ACTIVE" || result[0] === "MISSING" || result[0] === "NOT_PLAYER") return;
+        if (result[0] === "CORRUPT") throw new Error(`Battle ${battleId} state is corrupted.`);
+        if (result[0] !== "OK") throw new Error(`Unexpected bot chat append result: ${result[0]}`);
+        emitBattlePlayers(state, BATTLE_EVENTS.DISPLAY_TYPING, {
+            userId: botUserId,
+            isTyping: false
+        });
+        emitBattlePlayers(state, BATTLE_EVENTS.CHAT_MESSAGE, JSON.parse(result[1]));
+    } finally {
+        await releaseBotChatLock(battleId, lockToken);
+    }
+};
+```
+
+## File: src/workers/handlers/battle/bot-report.js
+```javascript
+import { randomInt } from "node:crypto";
+export const BOT_REPORT_MAX_POINTS = 5000;
+export const compressBotReport = (report) => {
+    const points = Number(report.battle_points) || 0;
+    if (points <= BOT_REPORT_MAX_POINTS) return false;
+    const scaledPoints = randomInt(1000, 2001);
+    const scale = scaledPoints / points;
+    const counts = report.battle_count;
+    const totalBattles = Math.max(0, Math.round(counts.total * scale));
+    const wins = Math.min(totalBattles, Math.round(counts.win * scale));
+    const draws = Math.min(totalBattles - wins, Math.round(counts.draw * scale));
+    counts.total = totalBattles;
+    counts.win = wins;
+    counts.draw = draws;
+    counts.losses = totalBattles - wins - draws;
+    const performance = report.performance;
+    performance.answered_questions = Math.max(0, Math.round(performance.answered_questions * scale));
+    performance.correct_answers = Math.min(
+        performance.answered_questions,
+        Math.max(0, Math.round(performance.correct_answers * scale))
+    );
+    performance.wrong_answers = Math.max(
+        0,
+        performance.answered_questions - performance.correct_answers
+    );
+    performance.timed_out_answers = Math.max(0, Math.round(performance.timed_out_answers * scale));
+    performance.total_answer_time = Math.round(performance.total_answer_time * scale * 100) / 100;
+    performance.accuracy = performance.answered_questions
+        ? Math.round((performance.correct_answers / performance.answered_questions) * 10000) / 100
+        : 0;
+    report.streak.currentStreak = Math.max(0, Math.round(report.streak.currentStreak * scale));
+    report.streak.longest_streak = Math.max(
+        report.streak.currentStreak,
+        Math.round(report.streak.longest_streak * scale)
+    );
+    report.battle_points = scaledPoints;
+    return true;
+};
+```
+
+## File: src/workers/handlers/battle/matchmaking.handler.js
+```javascript
+import { randomUUID } from "node:crypto";
+import { createBotAnswerPlan } from "../../../modules/battle/battle.bot.js";
+import { createBotChatProfile } from "../../../modules/battle/battle.bot-chat.dialogues.js";
+import mongoose from "mongoose";
+import { User } from "../../../models/user.model.js";
+import { redis } from "../../../config/redis.js";
+import { AppLogger } from "../../../utils/logger.js";
+import {
+    BATTLE_EVENTS,
+    BATTLE_BOT_POOL_KEY,
+    BATTLE_TTL_SECONDS
+} from "../../../modules/battle/battle.constants.js";
+import { getBattleQuestions } from "../../../modules/battle/battle.questions.js";
+import { createBattleState } from "../../../modules/battle/battle.state.js";
+import {
+    scheduleNextQuestion
+} from "../../../modules/battle/battle.jobs.js";
+import {
+    BATTLE_KEYS,
+    ACTIVATE_MATCH_SCRIPT,
+    CLEAN_WAITING_SCRIPT,
+    FINISH_NO_OPPONENT_SCRIPT,
+    MATCH_WITH_BOT_SCRIPT,
+    RESTORE_BOT_MATCH_SCRIPT,
+    ROLLBACK_MATCH_SCRIPT,
+    redisCall
+} from "../../../modules/battle/battle.redis.js";
+import { emitBattlePlayers, emitBattleRoomEvent } from "./socketEmitter.js";
+const USER_KEY_PREFIX = "battle:user:";
+const notifyNoOpponent = (userId, marker) => {
+    emitBattleRoomEvent(userId, BATTLE_EVENTS.NO_OPPONENT_FOUND, {
+        searchId: marker.slice(marker.lastIndexOf("|") + 1)
+    });
+};
+export const matchWithBot = async (
+    { userId, queueKey, marker, subjectCode, chapter } = {},
+    job
+) => {
+    if (
+        typeof userId !== "string" ||
+        typeof queueKey !== "string" ||
+        typeof marker !== "string" ||
+        typeof subjectCode !== "string" ||
+        !Number.isSafeInteger(chapter) ||
+        queueKey !== BATTLE_KEYS.queue(subjectCode, chapter) ||
+        !marker.startsWith(`${queueKey}|`)
+    ) {
+        throw new TypeError("Bot matchmaking job payload is invalid.");
+    }
+    const battleId = `battle-${randomUUID()}`;
+    const result = await redisCall(
+        MATCH_WITH_BOT_SCRIPT,
+        [
+            BATTLE_KEYS.waiting(userId),
+            BATTLE_KEYS.matchupWithBotJob(userId),
+            BATTLE_BOT_POOL_KEY
+        ],
+        [
+            marker,
+            userId,
+            battleId,
+            USER_KEY_PREFIX,
+            String(BATTLE_TTL_SECONDS.BATTLE_OPPONENT)
+        ]
+    );
+    if (result[0] === "STALE" || result[0] === "IN_BATTLE") return;
+    if (result[0] === "OFFLINE") return;
+    if (result[0] === "NO_BOT") {
+        notifyNoOpponent(userId, marker);
+        AppLogger.info("No battle opponent or available bot was found", {
+            component: "battle-matchmaking",
+            userId
+        });
+        return;
+    }
+    if (result[0] === "PROFILE_MISSING") {
+        await redisCall(
+            CLEAN_WAITING_SCRIPT,
+            [BATTLE_KEYS.waiting(userId), BATTLE_KEYS.matchupWithBotJob(userId)],
+            [userId, marker, job?.id || ""]
+        );
+        notifyNoOpponent(userId, marker);
+        return;
+    }
+    if (result[0] !== "MATCH") {
+        throw new Error(`Unexpected bot matchmaking result: ${result[0]}`);
+    }
+    const [, botUserId, socketId, requesterProfileJson] = result;
+    let restoreOnFailure = true;
+    try {
+        if (!mongoose.isValidObjectId(botUserId)) {
+            await redis.srem(BATTLE_BOT_POOL_KEY, botUserId);
+            await redisCall(
+                ROLLBACK_MATCH_SCRIPT,
+                [
+                    BATTLE_KEYS.payload(battleId),
+                    BATTLE_KEYS.inBattle(userId),
+                    BATTLE_KEYS.inBattle(botUserId)
+                ],
+                [battleId]
+            );
+            restoreOnFailure = false;
+            notifyNoOpponent(userId, marker);
+            AppLogger.error("Configured battle bot ID is invalid", new Error("Invalid bot pool entry."), {
+                component: "battle-matchmaking",
+                botUserId
+            });
+            return;
+        }
+        const bot = await User.findOne({
+            _id: botUserId,
+            status: "ACTIVE"
+        }).select("_id username tier avatar");
+        if (!bot) {
+            await redis.srem(BATTLE_BOT_POOL_KEY, botUserId);
+            await redisCall(
+                ROLLBACK_MATCH_SCRIPT,
+                [
+                    BATTLE_KEYS.payload(battleId),
+                    BATTLE_KEYS.inBattle(userId),
+                    BATTLE_KEYS.inBattle(botUserId)
+                ],
+                [battleId]
+            );
+            restoreOnFailure = false;
+            notifyNoOpponent(userId, marker);
+            AppLogger.error("Configured battle bot is missing or inactive", new Error("Invalid bot pool entry."), {
+                component: "battle-matchmaking",
+                botUserId
+            });
+            return;
+        }
+        const [questions, requesterProfile] = await Promise.all([
+            getBattleQuestions(subjectCode, chapter),
+            Promise.resolve(JSON.parse(requesterProfileJson))
+        ]);
+        const botProfile = {
+            _id: bot._id.toString(),
+            username: bot.username,
+            tier: bot.tier,
+            avatar_url: bot.avatar?.url || null
+        };
+        const players = [requesterProfile, botProfile];
+        const state = createBattleState({
+            battleId,
+            subjectCode,
+            chapter,
+            questions,
+            players,
+            botUserId: botProfile._id,
+            botCorrectQuestionIndexes: createBotAnswerPlan(questions.length),
+            botChatProfile: createBotChatProfile()
+        });
+        await redis.set(
+            BATTLE_KEYS.payload(battleId),
+            JSON.stringify(state),
+            "EX",
+            BATTLE_TTL_SECONDS.BATTLE_STATE
+        );
+        const activated = await redisCall(
+            ACTIVATE_MATCH_SCRIPT,
+            [
+                BATTLE_KEYS.inBattle(userId),
+                BATTLE_KEYS.inBattle(botUserId),
+                BATTLE_KEYS.cancelledBattle(battleId)
+            ],
+            [battleId, String(BATTLE_TTL_SECONDS.BATTLE_STATE)]
+        );
+        if (!activated) {
+            throw new ApiError(409, "Bot battle reservation expired before it could start.");
+        }
+        await scheduleNextQuestion(
+            battleId,
+            -1,
+            BATTLE_TTL_SECONDS.BATTLE_START_DELAY * 1000
+        );
+        if (await redis.exists(BATTLE_KEYS.cancelledBattle(battleId))) return;
+        emitBattlePlayers(state, BATTLE_EVENTS.STARTING_BATTLE, (yourUserId) => ({
+            battleId,
+            yourUserId,
+            requestId: yourUserId === userId ? result[4] || null : null,
+            players: players.map((player) => ({
+                userId: player._id,
+                username: player.username,
+                tier: player.tier,
+                avatar_url: player.avatar_url,
+                isBot: player._id === botProfile._id
+            })),
+            total_questions: state.total_questions
+        }));
+        restoreOnFailure = false;
+        AppLogger.info("Battle matched with a configured bot", {
+            component: "battle-matchmaking",
+            userId,
+            botUserId,
+            battleId
+        });
+    } catch (error) {
+        if (error.statusCode && error.statusCode < 500) {
+            const wasCancelled = await redis.exists(BATTLE_KEYS.cancelledBattle(battleId));
+            await redis.del(BATTLE_KEYS.payload(battleId));
+            await redisCall(
+                ROLLBACK_BOT_MATCH_SCRIPT,
+                [
+                    BATTLE_KEYS.inBattle(userId),
+                    BATTLE_KEYS.inBattle(botUserId),
+                    BATTLE_BOT_POOL_KEY
+                ],
+                [battleId, botUserId]
+            );
+            restoreOnFailure = false;
+            if (!wasCancelled) {
+                emitBattleRoomEvent(userId, BATTLE_EVENTS.BATTLE_ERROR, {
+                    message: "Battle could not be started. Please try again."
+                });
+            }
+            return;
+        }
+        if (restoreOnFailure) {
+            await redis.del(BATTLE_KEYS.payload(battleId));
+            const jobId = job?.id
+                || `battle-bot-match-${userId}-${marker.slice(-36)}`;
+            await redisCall(
+                RESTORE_BOT_MATCH_SCRIPT,
+                [
+                    BATTLE_KEYS.inBattle(userId),
+                    BATTLE_KEYS.inBattle(botUserId),
+                    BATTLE_BOT_POOL_KEY,
+                    BATTLE_KEYS.waiting(userId),
+                    queueKey,
+                    BATTLE_KEYS.matchupWithBotJob(userId),
+                    BATTLE_KEYS.cancelRequest(userId, result[4] || ""),
+                    BATTLE_KEYS.searchRequest(userId)
+                ],
+                [
+                    battleId,
+                    botUserId,
+                    marker,
+                    String(BATTLE_TTL_SECONDS.BATTLE_OPPONENT),
+                    String(Date.now()),
+                    userId,
+                    jobId,
+                    String(BATTLE_TTL_SECONDS.JOB_ID),
+                    result[4] || ""
+                ]
+            );
+            const attempts = Number(job?.opts?.attempts || 1);
+            if (job && job.attemptsMade + 1 >= attempts) {
+                const cleaned = await redisCall(
+                    CLEAN_WAITING_SCRIPT,
+                    [BATTLE_KEYS.waiting(userId), BATTLE_KEYS.matchupWithBotJob(userId)],
+                    [userId, marker, jobId]
+                );
+                if (cleaned) {
+                    emitBattleRoomEvent(userId, BATTLE_EVENTS.BATTLE_ERROR, {
+                        message: "Matchmaking is temporarily unavailable. Please try again."
+                    });
+                }
+                AppLogger.error("Bot matchmaking exhausted its retry attempts", error, {
+                    component: "battle-matchmaking",
+                    userId,
+                    battleId,
+                    attempts
+                });
+                return;
+            }
+        }
+        throw error;
+    }
+};
+export const finishNoOpponentSearch = async ({ userId, queueKey, marker } = {}) => {
+    if (typeof userId !== "string" || typeof queueKey !== "string" || typeof marker !== "string") {
+        throw new TypeError("Legacy no-opponent job payload is invalid.");
+    }
+    const finished = await redisCall(
+        FINISH_NO_OPPONENT_SCRIPT,
+        [
+            BATTLE_KEYS.waiting(userId),
+            BATTLE_KEYS.noOpponentJob(userId),
+            queueKey
+        ],
+        [marker, userId]
+    );
+    if (finished) notifyNoOpponent(userId, marker);
+};
+```
+
+## File: src/workers/handlers/battle/round.handler.js
+```javascript
+import { randomInt } from "node:crypto";
+import { mainQueue } from "../../../queues/main.queue.js";
+import { redis } from "../../../config/redis.js";
+import { AppLogger } from "../../../utils/logger.js";
+import {
+    BATTLE_ANSWER_KEYS,
+    BATTLE_EVENTS,
+    BATTLE_TTL_SECONDS
+} from "../../../modules/battle/battle.constants.js";
+import { sanitizeQuestion } from "../../../modules/battle/battle.questions.js";
+import {
+    ADVANCE_BATTLE_ROUND_SCRIPT,
+    BATTLE_KEYS,
+    SUBMIT_BATTLE_ANSWER_SCRIPT,
+    TIMEOUT_BATTLE_ROUND_SCRIPT,
+    redisCall
+} from "../../../modules/battle/battle.redis.js";
+import {
+    scheduleBattleFinalization,
+    scheduleBotAnswer,
+    scheduleBotProactiveChat,
+    scheduleNextQuestion,
+    scheduleRoundTimeout
+} from "../../../modules/battle/battle.jobs.js";
+import { recordBattleAnswer } from "../../../modules/battle/battle.answers.js";
+import { emitBattlePlayers } from "./socketEmitter.js";
+const getState = async (battleId) => {
+    const raw = await redis.get(BATTLE_KEYS.payload(battleId));
+    if (!raw) return null;
+    try {
+        return JSON.parse(raw);
+    } catch (error) {
+        AppLogger.error("Battle worker found corrupt Redis state", error, {
+            component: "battle-rounds",
+            battleId
+        });
+        throw error;
+    }
+};
+const removeRoundTimeout = async (battleId, questionIndex) => {
+    const jobId = `battle-timeout-${battleId}-${questionIndex}`;
+    const job = await mainQueue.getJob(jobId);
+    if (!job) return;
+    const jobState = await job.getState();
+    if (["delayed", "waiting", "waiting-children"].includes(jobState)) {
+        await job.remove();
+    }
+};
+export const advanceBattleQuestion = async ({ battleId, expectedIndex } = {}) => {
+    if (typeof battleId !== "string" || !Number.isInteger(expectedIndex)) {
+        throw new TypeError("Next-question job payload is invalid.");
+    }
+    const result = await redisCall(
+        ADVANCE_BATTLE_ROUND_SCRIPT,
+        [BATTLE_KEYS.payload(battleId)],
+        [
+            String(expectedIndex),
+            String(BATTLE_TTL_SECONDS.BATTLE_STATE),
+            String(BATTLE_TTL_SECONDS.ROUND_TIMEOUT)
+        ]
+    );
+    if (result[0] === "MISSING" || result[0] === "STALE" || result[0] === "NOT_ACTIVE") return;
+    if (result[0] === "CORRUPT") throw new Error(`Battle ${battleId} state is corrupted.`);
+    if (result[0] === "WAITING") return;
+    if (result[0] === "DONE") {
+        await scheduleBattleFinalization(battleId);
+        return;
+    }
+    if (!["OK", "REPLAY"].includes(result[0])) {
+        throw new Error(`Unexpected next-question result: ${result[0]}`);
+    }
+    const state = JSON.parse(result[1]);
+    const index = state.current_index;
+    const question = state.questions[index];
+    if (!question) throw new Error(`Question ${index} is missing from battle ${battleId}.`);
+    await removeRoundTimeout(battleId, index - 1);
+    await scheduleRoundTimeout(
+        battleId,
+        index,
+        result[0] === "REPLAY"
+            ? Math.max(0, Number(result[2]))
+            : BATTLE_TTL_SECONDS.ROUND_TIMEOUT * 1000
+    );
+    if (state.isBot) {
+        const delay = randomInt(
+            BATTLE_TTL_SECONDS.BOT_ANSWER_MIN_DELAY,
+            BATTLE_TTL_SECONDS.BOT_ANSWER_MAX_DELAY + 1
+        );
+        await scheduleBotAnswer(battleId, index, delay * 1000);
+        if (state.bot_can_proactively_chat && index > 0) {
+            const completedRound = index - 1;
+            await scheduleBotProactiveChat(
+                battleId,
+                `round-result-${completedRound}`,
+                "round_result",
+                completedRound
+            ).catch((error) => {
+                AppLogger.error("Could not schedule bot round-result chat", error, {
+                    component: "battle-bot-chat",
+                    battleId,
+                    roundIndex: completedRound
+                });
+            });
+        }
+        if (state.bot_can_proactively_chat && index === 0) {
+            await scheduleBotProactiveChat(battleId, "opening", "greeting").catch((error) => {
+                AppLogger.error("Could not schedule bot opening chat", error, {
+                    component: "battle-bot-chat",
+                    battleId
+                });
+            });
+        } else if (state.bot_can_proactively_chat && index === 4) {
+            await scheduleBotProactiveChat(battleId, "mid-game", "game_state").catch((error) => {
+                AppLogger.error("Could not schedule bot mid-game chat", error, {
+                    component: "battle-bot-chat",
+                    battleId
+                });
+            });
+        } else if (state.bot_can_proactively_chat && index === 8) {
+            await scheduleBotProactiveChat(battleId, "final-question", "close_call").catch((error) => {
+                AppLogger.error("Could not schedule bot final-question chat", error, {
+                    component: "battle-bot-chat",
+                    battleId
+                });
+            });
+        }
+    }
+    emitBattlePlayers(state, BATTLE_EVENTS.NEXT_QUESTION, {
+        battleId,
+        index,
+        question: sanitizeQuestion(question),
+        timeout_seconds: BATTLE_TTL_SECONDS.ROUND_TIMEOUT
+    });
+};
+export const timeoutBattleRound = async ({ battleId, questionIndex } = {}) => {
+    if (typeof battleId !== "string" || !Number.isInteger(questionIndex)) {
+        throw new TypeError("Round-timeout job payload is invalid.");
+    }
+    const result = await redisCall(
+        TIMEOUT_BATTLE_ROUND_SCRIPT,
+        [BATTLE_KEYS.payload(battleId)],
+        [
+            String(questionIndex),
+            String(BATTLE_TTL_SECONDS.ROUND_TIMEOUT),
+            String(BATTLE_TTL_SECONDS.BATTLE_STATE)
+        ]
+    );
+    if (["MISSING", "STALE"].includes(result[0])) return;
+    if (result[0] === "CORRUPT") throw new Error(`Battle ${battleId} state is corrupted.`);
+    const state = await getState(battleId);
+    if (!state) return;
+    if (result[0] === "OK") {
+        emitBattlePlayers(state, BATTLE_EVENTS.ROUND_TIMEOUT, {
+            battleId,
+            question_index: questionIndex,
+            unanswered: JSON.parse(result[1])
+        });
+    } else if (result[0] !== "RESOLVED") {
+        throw new Error(`Unexpected round-timeout result: ${result[0]}`);
+    }
+    await scheduleNextQuestion(
+        battleId,
+        questionIndex,
+        result[0] === "RESOLVED"
+            ? BATTLE_TTL_SECONDS.ROUND_TURN_DELAY * 1000
+            : 0
+    );
+};
+export const submitBotAnswer = async ({ battleId, questionIndex } = {}) => {
+    if (typeof battleId !== "string" || !Number.isInteger(questionIndex)) {
+        throw new TypeError("Bot-answer job payload is invalid.");
+    }
+    const state = await getState(battleId);
+    if (!state?.isBot || state.current_index !== questionIndex || state.phase !== "active") return;
+    const botUserId = state.botuserid;
+    const question = state.questions[questionIndex];
+    const validOptions = BATTLE_ANSWER_KEYS.slice(0, question?.options?.length || 0);
+    if (validOptions.length !== BATTLE_ANSWER_KEYS.length) {
+        throw new Error(`Bot question ${questionIndex} does not have four valid options.`);
+    }
+    const shouldAnswerCorrectly =
+        state.bot_correct_question_indexes?.includes(questionIndex) === true;
+    const wrongAnswers = validOptions.filter((option) => option !== question.answer);
+    if (!shouldAnswerCorrectly && !wrongAnswers.length) {
+        throw new Error(`Bot question ${questionIndex} has no incorrect option.`);
+    }
+    const answer = shouldAnswerCorrectly
+        ? question.answer
+        : wrongAnswers[randomInt(wrongAnswers.length)];
+    let result;
+    try {
+        result = await recordBattleAnswer({
+            battleId,
+            userId: botUserId,
+            questionIndex,
+            answer
+        });
+    } catch (error) {
+        if (error.statusCode === 409 || error.statusCode === 404) return;
+        throw error;
+    }
+    if (result.answeredCount === result.playerCount) {
+        await scheduleNextQuestion(
+            battleId,
+            questionIndex,
+            BATTLE_TTL_SECONDS.ROUND_TURN_DELAY * 1000
+        );
+    }
+    emitBattlePlayers(state, BATTLE_EVENTS.PLAYER_ANSWERED, (playerId) => ({
+        userId: botUserId,
+        question_index: questionIndex,
+        correct: playerId !== botUserId ? result.correct : undefined
+    }));
+};
+```
+
+## File: src/workers/handlers/battle/socketEmitter.js
+```javascript
+import { Emitter } from "@socket.io/redis-emitter";
+import Redis from "ioredis";
+import { dbConfig } from "../../../config/env.js";
+import { AppLogger } from "../../../utils/logger.js";
+const ADAPTER_KEY = "socket.io";
+const NAMESPACE = "/battle";
+let redisClient;
+let battleEmitter;
+export const createBattleEmitter = (client) =>
+    new Emitter(client, { key: ADAPTER_KEY }).of(NAMESPACE);
+export const initializeBattleEmitter = async () => {
+    if (battleEmitter) return;
+    const client = new Redis(dbConfig.redis.url, {
+        connectionName: "khelba-battle-emitter",
+        connectTimeout: 5000,
+        maxRetriesPerRequest: null,
+        retryStrategy: (times) => Math.min(times * 100, 2000)
+    });
+    client.on("error", (error) => {
+        AppLogger.error("Battle worker Socket.IO emitter Redis error", error, {
+            component: "battle-socket-emitter"
+        });
+    });
+    let timeout;
+    try {
+        await Promise.race([
+            client.ping(),
+            new Promise((_, reject) => {
+                timeout = setTimeout(
+                    () => reject(new Error("Battle worker Socket.IO emitter readiness timed out.")),
+                    10000
+                );
+            })
+        ]);
+        redisClient = client;
+        battleEmitter = createBattleEmitter(client);
+    } catch (error) {
+        client.disconnect();
+        throw error;
+    } finally {
+        clearTimeout(timeout);
+    }
+};
+export const emitBattleRoomEvent = (roomId, eventName, payload) => {
+    if (!battleEmitter) {
+        throw new Error("Battle worker Socket.IO emitter is not initialized.");
+    }
+    if (typeof roomId !== "string" || roomId.length === 0) {
+        throw new TypeError("A battle room ID is required.");
+    }
+    if (typeof eventName !== "string" || eventName.length === 0) {
+        throw new TypeError("A battle event name is required.");
+    }
+    return battleEmitter.to(roomId).emit(eventName, payload);
+};
+export const emitBattlePlayers = (state, eventName, payload) => {
+    if (!state || !Array.isArray(state.players)) {
+        throw new TypeError("Battle player list is missing.");
+    }
+    const recipients = state.players.filter((userId) =>
+        !state.isBot || userId !== state.botuserid
+    );
+    for (const userId of recipients) {
+        const recipientPayload = typeof payload === "function"
+            ? payload(userId)
+            : payload;
+        emitBattleRoomEvent(userId, eventName, recipientPayload);
+    }
+};
+export const closeBattleEmitter = async () => {
+    const client = redisClient;
+    redisClient = undefined;
+    battleEmitter = undefined;
+    if (client) await client.quit();
+};
+```
+
+## File: src/workers/handlers/email.handler.js
+```javascript
+import nodemailer from "nodemailer";
+import { AppLogger } from "../../utils/logger.js";
+import { mailConfig } from "../../config/env.js";
+const emailUser = mailConfig.smtp.user;
+const emailPass = mailConfig.smtp.pass;
+const emailFrom = mailConfig.from;
+const COMPONENT_NAME = "email-handler";
+// ==========================================
+// 1. PRIMARY: Resend (High Deliverability)
+// ==========================================
+const createResendTransport = () => {
+    if (!process.env.RESEND_API_KEY) return null;
+    return nodemailer.createTransport({
+        host: "smtp.resend.com",
+        secure: true,
+        auth: {
+            user: "resend", // Resend uses "resend" as the username
+            pass: process.env.RESEND_API_KEY
+        },
+        pool: true,
+        maxConnections: 2,
+        maxMessages: 100,
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
+    });
+};
+// ==========================================
+// 2. FALLBACK: Gmail (Reliable Backup)
+// ==========================================
+const createGmailTransport = () => {
+    return nodemailer.createTransport({
+        service: "gmail",
+        auth: {
+            user: emailUser,
+            pass: emailPass,
+        },
+        pool: true,
+        maxConnections: 2,
+        maxMessages: 50,
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
+    });
+};
+const primaryTransport = createResendTransport();
+const fallbackTransport = createGmailTransport();
+if (primaryTransport) {
+    AppLogger.info("Primary Email Transport: Resend (Active)", { component: COMPONENT_NAME });
+} else {
+    AppLogger.warn("Primary Email Transport: Resend (Disabled - No API Key). Using Gmail only.", { component: COMPONENT_NAME });
+}
+// ==========================================
+// 3. FALLBACK LOGIC
+// ==========================================
+const sendWithFallback = async (mailOptions) => {
+    // Try Primary (Resend) first
+    if (primaryTransport) {
+        try {
+            return await primaryTransport.sendMail(mailOptions);
+        } catch (error) {
+            AppLogger.warn("Primary email transport failed. Attempting fallback...", { 
+                component: COMPONENT_NAME, 
+                error: error.message 
+            });
+            // Fall through to Gmail
+        }
+    }
+    // Fallback to Gmail
+    if (fallbackTransport) {
+        return await fallbackTransport.sendMail(mailOptions);
+    }
+    throw new Error("All email transports are unavailable.");
+};
+// ==========================================
+// 4. BEAUTIFUL HTML TEMPLATES
+// ==========================================
+const baseTemplate = (title, preheader, content) => `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>${title}</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #f4f4f7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+    <table role="presentation" style="width: 100%; border-collapse: collapse; background-color: #f4f4f7;">
+        <tr>
+            <td align="center" style="padding: 40px 0;">
+                <table role="presentation" style="width: 100%; max-width: 600px; border-collapse: collapse; background-color: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 6px rgba(0,0,0,0.05);">
+                    <!-- Header -->
+                    <tr>
+                        <td style="background-color: #111827; padding: 30px; text-align: center;">
+                            <h1 style="margin: 0; color: #ffffff; font-size: 28px; font-weight: 800; letter-spacing: -0.5px;">Khelba</h1>
+                            <p style="margin: 8px 0 0; color: #9ca3af; font-size: 14px;">${preheader}</p>
+                        </td>
+                    </tr>
+                    <!-- Content -->
+                    <tr>
+                        <td style="padding: 40px 30px; color: #374151; font-size: 16px; line-height: 1.6;">
+                            ${content}
+                        </td>
+                    </tr>
+                    <!-- Footer -->
+                    <tr>
+                        <td style="background-color: #f9fafb; padding: 20px 30px; text-align: center; border-top: 1px solid #e5e7eb;">
+                            <p style="margin: 0; color: #6b7280; font-size: 12px;">
+                                &copy; ${new Date().getFullYear()} Khelba. All rights reserved.<br>
+                                If you didn't request this, please ignore this email.
+                            </p>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    </table>
+</body>
+</html>
+`;
+const getVerificationHtml = (url) => baseTemplate(
+    "Verify Your Email",
+    "Welcome to the arena!",
+    `
+    <h2 style="margin: 0 0 20px; color: #111827; font-size: 22px;">Welcome to Khelba! 🎉</h2>
+    <p style="margin: 0 0 24px;">You're just one step away from joining the ultimate quiz battle arena. To secure your account, please verify your email address by clicking the button below.</p>
+    <table role="presentation" style="width: 100%; margin: 30px 0; border-collapse: collapse;">
+        <tr>
+            <td align="center">
+                <a href="${url}" target="_blank" style="display: inline-block; background-color: #111827; color: #ffffff; padding: 14px 32px; border-radius: 8px; text-decoration: none; font-weight: 600; font-size: 16px;">
+                    Verify My Email
+                </a>
+            </td>
+        </tr>
+    </table>
+    <p style="margin: 0; color: #6b7280; font-size: 14px;">
+        <strong>Link expires in 15 minutes.</strong><br>
+        If the button doesn't work, copy and paste this link into your browser:<br>
+        <span style="word-break: break-all; color: #4f46e5;">${url}</span>
+    </p>
+    `
+);
+const getResetHtml = (url) => baseTemplate(
+    "Reset Your Password",
+    "Account Security",
+    `
+    <h2 style="margin: 0 0 20px; color: #111827; font-size: 22px;">Password Reset Request 🔒</h2>
+    <p style="margin: 0 0 24px;">We received a request to reset the password for your Khelba account. Click the button below to choose a new password.</p>
+    <table role="presentation" style="width: 100%; margin: 30px 0; border-collapse: collapse;">
+        <tr>
+            <td align="center">
+                <a href="${url}" target="_blank" style="display: inline-block; background-color: #111827; color: #ffffff; padding: 14px 32px; border-radius: 8px; text-decoration: none; font-weight: 600; font-size: 16px;">
+                    Reset Password
+                </a>
+            </td>
+        </tr>
+    </table>
+    <p style="margin: 0; color: #6b7280; font-size: 14px;">
+        <strong>Link expires in 15 minutes.</strong><br>
+        If you didn't request this, you can safely ignore this email. Your password will remain unchanged.
+    </p>
+    `
+);
+// ==========================================
+// 5. EXPORTED FUNCTIONS
+// ==========================================
+export const sendVerificationEmail = async ({ email, verificationUrl } = {}) => {
+    if (!email || !email.includes("@")) {
+        throw new Error(`Invalid recipient address provided: "${email}"`);
+    }
+    if (!verificationUrl || !verificationUrl.startsWith("http")) {
+        throw new Error("Invalid verification URL provided.");
+    }
+    const maskedEmail = email.replace(/(?<=.).(?=.*@)/g, "*");
+    // or 'onboarding@resend.dev' if you are just testing.
+    const mailOptions = {
+        from: emailFrom,
+        to: email,
+        subject: "Verify Your Email Address - Khelba",
+        text: `Welcome to Khelba!\n\nPlease verify your email address by copying and pasting this link into your browser:\n\n${verificationUrl}\n\nThis link expires in 15 minutes.`,
+        html: getVerificationHtml(verificationUrl)
+    };
+    try {
+        const info = await sendWithFallback(mailOptions);
+        AppLogger.info("Verification email delivered successfully", {
+            component: COMPONENT_NAME,
+            messageId: info.messageId,
+            recipient: maskedEmail,
+        });
+        return info;
+    } catch (error) {
+        AppLogger.error("Mailer encountered a delivery execution failure for verification", error, {
+            component: COMPONENT_NAME,
+            recipient: maskedEmail,
+        });
+        throw error;
+    }
+};
+export const sendPasswordResetEmail = async ({ email, resetUrl } = {}) => {
+    if (!email || !email.includes("@")) {
+        throw new Error(`Invalid recipient address provided: "${email}"`);
+    }
+    if (!resetUrl || !resetUrl.startsWith("http")) {
+        throw new Error("Invalid reset URL provided.");
+    }
+    const maskedEmail = email.replace(/(?<=.).(?=.*@)/g, "*");
+    const mailOptions = {
+        from: emailFrom,
+        to: email,
+        subject: "Reset Your Password - Khelba",
+        text: `Reset Password: \n\nSubmit reset password verification by copying and pasting this link into your browser:\n\n${resetUrl}\n\nThis link expires in 15 minutes.`,
+        html: getResetHtml(resetUrl)
+    };
+    try {
+        const info = await sendWithFallback(mailOptions);
+        AppLogger.info("Password reset email delivered successfully", {
+            component: COMPONENT_NAME,
+            messageId: info.messageId,
+            recipient: maskedEmail,
+        });
+        return info;
+    } catch (error) {
+        AppLogger.error("Mailer encountered a delivery execution failure for password reset", error, {
+            component: COMPONENT_NAME,
+            recipient: maskedEmail,
+        });
+        throw error;
+    }
+};
+```
+
+## File: src/workers/jobRegistry.js
+```javascript
+import { ApiError } from "../utils/ApiError.js";
+import { GET_JOB_NAME } from "../constants/jobs.constants.js";
+import { sendPasswordResetEmail, sendVerificationEmail } from "./handlers/email.handler.js";
+import { BATTLE_JOBS } from "../modules/battle/battle.constants.js";
+import { matchWithBot } from "./handlers/battle/matchmaking.handler.js";
+import {
+    advanceBattleQuestion,
+    submitBotAnswer,
+    timeoutBattleRound
+} from "./handlers/battle/round.handler.js";
+import { finalizeBattle, forfeitBattle } from "./handlers/battle/terminal.handler.js";
+import { finishNoOpponentSearch } from "./handlers/battle/matchmaking.handler.js";
+import { sendBotChat, startBotChat } from "./handlers/battle/bot-chat.handler.js";
+// Central mapping where BullMQ job names link directly to operational methods
+const REGISTRY = {
+    [GET_JOB_NAME.sendPasswordResetEmail]: sendPasswordResetEmail,
+    [GET_JOB_NAME.sendVerificationEmail]: sendVerificationEmail,
+    [BATTLE_JOBS.MATCHUP_WITH_BOT]: matchWithBot,
+    [BATTLE_JOBS.NO_OPPONENT_FOUND]: finishNoOpponentSearch,
+    [BATTLE_JOBS.NEXT_QUESTION]: advanceBattleQuestion,
+    [BATTLE_JOBS.ROUND_TIMEOUT]: timeoutBattleRound,
+    [BATTLE_JOBS.BOT_SUBMIT_ANSWER]: submitBotAnswer,
+    [BATTLE_JOBS.BOT_CHAT]: startBotChat,
+    [BATTLE_JOBS.BOT_CHAT_SEND]: sendBotChat,
+    [BATTLE_JOBS.FORFEIT_BATTLE]: forfeitBattle,
+    [BATTLE_JOBS.FINALIZE_BATTLE]: finalizeBattle,
+};
+export const JobRegistry = {
+    /**
+     * Resolves and extracts a processor mapping matching the incoming job.name routing key.
+     * @param {string} jobName 
+     * @returns {Function}
+     */
+    getProcessor(jobName) {
+        const processor = REGISTRY[jobName];
+        if (!processor) {
+            throw new ApiError(400, `No job processor registered for job name: ${jobName}`);
+        }
+        return processor;
+    }
+};
+```
+
+## File: src/workers/start.js
+```javascript
+process.env.PROCESS_TYPE = "job_worker";
+await import("./worker.js");
+```
+
+## File: src/workers/worker.js
+```javascript
+import { Worker } from "bullmq";
+import { serverConfig } from "../config/env.js";
+import { AppLogger } from "../utils/logger.js";
+// UPDATED: Import the specific connection functions for the Triple DB architecture
+import { connectMainDB, connectMcqDB, connectCqDB, closeDB } from "../config/db.js";
+import { QUEUE_NAME, redisConnectionOptions } from "../config/queue.js";
+import { JobRegistry } from "./jobRegistry.js";
+import { decryptQueuePayload } from "../utils/queuePayload.js";
+import { closeBattleEmitter, initializeBattleEmitter } from "./handlers/battle/socketEmitter.js";
+import { shutdownTelemetry } from "../observability.js";
+let worker = null;
+let isShuttingDown = false;
+const startWorkerEnvironment = async () => {
+    const mainDatabaseConnected = await connectMainDB();
+    if (!mainDatabaseConnected || isShuttingDown) return;
+    await Promise.all([connectMcqDB(), connectCqDB()]);
+    if (isShuttingDown) return;
+    await initializeBattleEmitter();
+    worker = new Worker(
+        QUEUE_NAME,
+        async (job) => {
+            const { name, data } = job;
+            if (!name) {
+                throw new Error(`Job ID ${job.id} rejected: Missing required job name.`);
+            }
+            try {
+                const processJob = JobRegistry.getProcessor(name);
+                const payload = data?.encryptedPayload
+                    ? await decryptQueuePayload(data.encryptedPayload)
+                    : data;
+                await processJob(payload, job);
+            } catch (error) {
+                AppLogger.error("Task execution pipeline failure", error, {
+                    jobId: job.id,
+                    jobName: name
+                });
+                throw error;
+            }
+        },
+        {
+            connection: redisConnectionOptions,
+            concurrency: serverConfig.worker.concurrency || 1,
+            lockDuration: serverConfig.worker.lockDurationMS || 30000,
+            limiter: serverConfig.worker.limitMax ? {
+                max: serverConfig.worker.limitMax,
+                duration: serverConfig.worker.limitDurationMS || 1000
+            } : undefined
+        }
+    );
+    worker.on("active", (job) => {
+        AppLogger.info("Job processing started", { jobId: job.id, jobName: job.name });
+    });
+    worker.on("completed", (job) => {
+        AppLogger.info("Job execution completed successfully", { jobId: job.id, jobName: job.name });
+    });
+    worker.on("failed", (job, err) => {
+        AppLogger.error("Job execution pipeline hard fault", err, {
+            jobId: job?.id,
+            jobName: job?.name,
+            attemptsMade: job?.attemptsMade
+        });
+    });
+    worker.on("stalled", (jobId, prev) => {
+        AppLogger.warn("Job has stalled and will be re-processed", { jobId, previousState: prev });
+    });
+    worker.on("error", (err) => {
+        AppLogger.error("BullMQ internal connection or operational failure", err);
+    });
+    await worker.waitUntilReady();
+    AppLogger.info("Infrastructure worker process context fully online", {
+        service: serverConfig.serviceName,
+        queueName: QUEUE_NAME
+    });
+};
+const initiateGracefulShutdown = async (signal) => {
+    if (isShuttingDown) {
+        AppLogger.warn(`Shutdown already in progress. Ignoring duplicate signal: ${signal}`);
+        return;
+    }
+    isShuttingDown = true;
+    AppLogger.info(`System termination instruction caught via ${signal}. Safe closure initiated...`);
+    const forceKillTimeout = setTimeout(() => {
+        AppLogger.fatal("Worker graceful shutdown exceeded its hard limit.", new Error("Worker shutdown timed out."));
+        process.exit(1);
+    }, 25000);
+    try {
+        if (worker) {
+            await worker.close();
+            AppLogger.info("BullMQ worker instance closed cleanly.");
+        }
+        await closeBattleEmitter();
+        await closeDB(); // Gracefully closes ALL THREE DBs
+        clearTimeout(forceKillTimeout);
+        await shutdownTelemetry();
+        process.exit(0);
+    } catch (error) {
+        clearTimeout(forceKillTimeout);
+        AppLogger.error("Error occurred during graceful worker shutdown sequence", error);
+        await shutdownTelemetry().catch((telemetryError) => {
+            AppLogger.error("OpenTelemetry shutdown failed", telemetryError);
+        });
+        process.exit(1);
+    }
+};
+process.on("SIGTERM", () => initiateGracefulShutdown("SIGTERM"));
+process.on("SIGINT", () => initiateGracefulShutdown("SIGINT"));
+process.on("unhandledRejection", (reason) => {
+    AppLogger.fatal("Unhandled worker promise rejection", reason, { component: "worker" });
+    initiateGracefulShutdown("UNHANDLED_REJECTION");
+});
+process.on("uncaughtException", (error) => {
+    AppLogger.fatal("Uncaught worker exception", error, { component: "worker" });
+    initiateGracefulShutdown("UNCAUGHT_EXCEPTION");
+});
+startWorkerEnvironment().catch((err) => {
+    AppLogger.error("Bootstrap sequence hard crash during worker initialization", err);
+    shutdownTelemetry()
+        .catch((telemetryError) => {
+            AppLogger.error("OpenTelemetry shutdown failed", telemetryError);
+        })
+        .finally(() => process.exit(1));
+});
+```
+
+## File: src/observability.js
+```javascript
+import "dotenv/config";
+// Default to a no-op function to prevent crashes if OTEL is disabled
+let sdkShutdown = async () => {};
+// CRITICAL 1GB RAM OPTIMIZATION:
+// Only load OpenTelemetry packages if it is explicitly NOT disabled.
+// This prevents ~80MB+ of memory overhead on the Azure B1s VM.
+if (process.env.OTEL_SDK_DISABLED !== 'true') {
+    const { NodeSDK } = await import("@opentelemetry/sdk-node");
+    const { OTLPLogExporter } = await import("@opentelemetry/exporter-logs-otlp-http");
+    const { OTLPMetricExporter } = await import("@opentelemetry/exporter-metrics-otlp-http");
+    const { HttpInstrumentation } = await import("@opentelemetry/instrumentation-http");
+    const { PinoInstrumentation } = await import("@opentelemetry/instrumentation-pino");
+    const { RuntimeNodeInstrumentation } = await import("@opentelemetry/instrumentation-runtime-node");
+    const { BatchLogRecordProcessor } = await import("@opentelemetry/sdk-logs");
+    const { PeriodicExportingMetricReader } = await import("@opentelemetry/sdk-metrics");
+    const sdk = new NodeSDK({
+        serviceName: process.env.OTEL_SERVICE_NAME || process.env.PROCESS_TYPE || "khelba",
+        logRecordProcessors: [
+            new BatchLogRecordProcessor({
+                exporter: new OTLPLogExporter()
+            })
+        ],
+        metricReaders: [
+            new PeriodicExportingMetricReader({
+                exporter: new OTLPMetricExporter(),
+                exportIntervalMillis: 10000
+            })
+        ],
+        instrumentations: [
+            new HttpInstrumentation(),
+            new PinoInstrumentation({ disableLogSending: false }),
+            new RuntimeNodeInstrumentation()
+        ]
+    });
+    sdk.start();
+    sdkShutdown = () => sdk.shutdown();
+}
+export const shutdownTelemetry = sdkShutdown;
+```
+
+## File: src/telemetry-preload.js
+```javascript
+import "dotenv/config";
+// CRITICAL 1GB RAM OPTIMIZATION:
+// If OTEL is disabled, don't even load the instrumentation hook.
+// This prevents Node.js from loading the @opentelemetry/instrumentation package entirely.
+if (process.env.OTEL_SDK_DISABLED !== 'true') {
+    const { register } = await import("node:module");
+    const path = await import("node:path");
+    const { pathToFileURL } = await import("node:url");
+    const cwd = process.cwd();
+    const parentUrl = pathToFileURL(cwd.endsWith(path.sep) ? cwd : `${cwd}${path.sep}`);
+    register("@opentelemetry/instrumentation/hook.mjs", parentUrl);
+    await import("./observability.js");
+}
+```
+
+## File: Dockerfile
+```dockerfile
+# Stage 1: Shared Base Environment
+FROM node:22-alpine AS base
+WORKDIR /app
+COPY package*.json ./
+
+# Stage 2: Development Stage (Used locally by Docker Compose)
+FROM base AS development
+RUN npm ci --omit=dev
+COPY . .
+CMD ["npm", "start"]
+
+# Stage 3: Production Dependency Isolator
+FROM base AS build
+RUN npm ci --omit=dev
+
+# Stage 4: Final Lean Production Image
+FROM node:22-alpine AS production
+WORKDIR /app
+USER node
+
+# Copy project files and sanitized node_modules
+COPY --chown=node:node package*.json ./
+COPY --chown=node:node . .
+COPY --chown=node:node --from=build /app/node_modules ./node_modules
+
+# Smart entrypoint: Starts the worker if PROCESS_TYPE=job_worker, otherwise starts the API server.
+# We also removed the --import telemetry-preload.js flag to save startup time and memory. 
+# Telemetry is strictly controlled by OTEL_SDK_DISABLED=true in your .env.
+CMD ["sh", "-c", "if [ \"$PROCESS_TYPE\" = \"job_worker\" ]; then node src/workers/start.js; else node server.js; fi"]
+```
+
+## File: shutdownState.js
+```javascript
+export const shutdownState = {
+    isShuttingDown: false
+}
+```
+
+## File: src/config/db.js
+```javascript
+import mongoose from "mongoose";
+import { AppLogger } from "../utils/logger.js";
+import { dbConfig } from "./env.js";
+const mainConnectionOptions = {
+    serverSelectionTimeoutMS: 15000,
+    socketTimeoutMS: 30000,
+    maxIdleTimeMS: 30000,
+    minPoolSize: 2,
+    maxPoolSize: 20,
+};
+const secondaryConnectionOptions = {
+    serverSelectionTimeoutMS: 15000,
+    socketTimeoutMS: 30000,
+    maxIdleTimeMS: 30000,
+    minPoolSize: 1,
+    maxPoolSize: 10,
+};
+const RETRY_INITIAL_DELAY_MS = 1000;
+const RETRY_MAX_DELAY_MS = 30000;
+let shuttingDown = false;
+mongoose.set("bufferTimeoutMS", 1000);
+export const mcqConnection = dbConfig.mongo.mcqUri
+    ? mongoose.createConnection()
+    : null;
+export const cqConnection = dbConfig.mongo.cqUri
+    ? mongoose.createConnection()
+    : null;
+const records = {
+    main: {
+        connection: mongoose.connection,
+        uri: dbConfig.mongo.mainUri,
+        options: mainConnectionOptions,
+        connect: () => mongoose.connect(dbConfig.mongo.mainUri, mainConnectionOptions),
+        attempts: 0,
+        lastConnectedAt: null,
+        lastError: null,
+        inFlight: null,
+        retryLoop: null,
+    },
+    mcq: {
+        connection: mcqConnection,
+        uri: dbConfig.mongo.mcqUri,
+        options: secondaryConnectionOptions,
+        attempts: 0,
+        lastConnectedAt: null,
+        lastError: null,
+        inFlight: null,
+        retryLoop: null,
+        connect() {
+            return mcqConnection.openUri(this.uri, this.options);
+        },
+    },
+    cq: {
+        connection: cqConnection,
+        uri: dbConfig.mongo.cqUri,
+        options: secondaryConnectionOptions,
+        attempts: 0,
+        lastConnectedAt: null,
+        lastError: null,
+        inFlight: null,
+        retryLoop: null,
+        connect() {
+            return cqConnection.openUri(this.uri, this.options);
+        },
+    },
+};
+const componentNames = {
+    main: "MongoDB",
+    mcq: "MongoDB-MCQ",
+    cq: "MongoDB-CQ",
+};
+for (const [name, record] of Object.entries(records)) {
+    if (!record.connection) continue;
+    record.connection.on("error", (error) => {
+        record.lastError = error?.name || "MongoDB connection error";
+        AppLogger.error(`${name.toUpperCase()} database connection error.`, error, {
+            component: componentNames[name],
+        });
+    });
+    record.connection.on("connected", () => {
+        record.lastConnectedAt = new Date().toISOString();
+        record.lastError = null;
+        AppLogger.info(`${name.toUpperCase()} database connection established.`, {
+            component: componentNames[name],
+        });
+    });
+    record.connection.on("disconnected", () => {
+        AppLogger.warn(`${name.toUpperCase()} database connection disconnected.`, {
+            component: componentNames[name],
+        });
+    });
+}
+const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const getRetryDelay = (attempt) => {
+    const backoff = Math.min(
+        RETRY_INITIAL_DELAY_MS * (2 ** Math.max(0, attempt - 1)),
+        RETRY_MAX_DELAY_MS
+    );
+    return Math.min(
+        RETRY_MAX_DELAY_MS,
+        Math.round(backoff * (0.8 + Math.random() * 0.4))
+    );
+};
+const waitForConnectionEvent = (connection, eventName) => new Promise((resolve, reject) => {
+    let timer;
+    const cleanup = () => {
+        clearTimeout(timer);
+        connection.removeListener("connected", onConnected);
+        connection.removeListener("disconnected", onDisconnected);
+        connection.removeListener("error", onError);
+    };
+    const onConnected = () => {
+        cleanup();
+        resolve(true);
+    };
+    const onDisconnected = () => {
+        if (eventName !== "disconnected") return;
+        cleanup();
+        resolve(false);
+    };
+    const onError = (error) => {
+        cleanup();
+        reject(error);
+    };
+    connection.on("connected", onConnected);
+    connection.on("disconnected", onDisconnected);
+    connection.on("error", onError);
+    timer = setTimeout(() => {
+        cleanup();
+        reject(new Error("Timed out waiting for MongoDB connection state to change."));
+    }, 15000);
+    if (eventName === "connected" && connection.readyState === 1) onConnected();
+    if (eventName === "disconnected" && connection.readyState === 0) onDisconnected();
+});
+const connectOnce = async (name) => {
+    const record = records[name];
+    if (!record.uri || !record.connection) {
+        return false;
+    }
+    if (record.connection.readyState === 1) {
+        return true;
+    }
+    if (record.inFlight) {
+        return record.inFlight;
+    }
+    if (record.connection.readyState === 2) {
+        const connectionAttempt = waitForConnectionEvent(record.connection, "connected");
+        record.inFlight = connectionAttempt.finally(() => {
+            record.inFlight = null;
+        });
+        return record.inFlight;
+    }
+    if (record.connection.readyState === 3) {
+        await waitForConnectionEvent(record.connection, "disconnected");
+        return connectOnce(name);
+    }
+    record.attempts += 1;
+    record.inFlight = record.connect()
+        .then(() => {
+            record.lastConnectedAt = new Date().toISOString();
+            record.lastError = null;
+            return true;
+        })
+        .catch(async (error) => {
+            record.lastError = error?.name || "MongoDB connection error";
+            if (record.connection.readyState === 0 && record.connection.getClient()) {
+                await record.connection.close(true);
+            }
+            throw error;
+        })
+        .finally(() => {
+            record.inFlight = null;
+        });
+    return record.inFlight;
+};
+const retryUntilConnected = (name) => {
+    const record = records[name];
+    if (record.retryLoop || !record.uri || !record.connection) {
+        return record.retryLoop;
+    }
+    record.retryLoop = (async () => {
+        let delay = getRetryDelay(record.attempts);
+        while (!shuttingDown && record.connection.readyState !== 1) {
+            await wait(delay);
+            if (shuttingDown || record.connection.readyState === 1) break;
+            try {
+                await connectOnce(name);
+            } catch (error) {
+                delay = getRetryDelay(record.attempts);
+                AppLogger.warn(`${name.toUpperCase()} database is unavailable; retrying automatically.`, {
+                    component: componentNames[name],
+                    attempt: record.attempts,
+                    retryInMs: delay,
+                    errorName: error?.name,
+                });
+            }
+        }
+    })().finally(() => {
+        record.retryLoop = null;
+    });
+    return record.retryLoop;
+};
+const connectSecondaryDB = async (name) => {
+    const record = records[name];
+    if (!record.connection) {
+        AppLogger.warn(`${name.toUpperCase()} database URI is not configured; models use the main database.`, {
+            component: componentNames[name],
+        });
+        return;
+    }
+    try {
+        await connectOnce(name);
+    } catch (error) {
+        AppLogger.warn(`${name.toUpperCase()} database is unavailable; the service will continue and retry in the background.`, {
+            component: componentNames[name],
+            errorName: error?.name,
+        });
+        retryUntilConnected(name);
+    }
+};
+export const connectMainDB = async () => {
+    if (!records.main.uri) {
+        throw new Error("MONGODB_MAIN_URI or MONGODB_URI must be configured.");
+    }
+    while (!shuttingDown) {
+        try {
+            await connectOnce("main");
+            AppLogger.info("Main database connection established.", { component: "MongoDB" });
+            return true;
+        } catch (error) {
+            const delay = getRetryDelay(records.main.attempts);
+            AppLogger.error("Main database is unavailable; retrying automatically.", error, {
+                component: "MongoDB",
+                attempt: records.main.attempts,
+                retryInMs: delay,
+            });
+            await wait(delay);
+        }
+    }
+    return false;
+};
+export const connectMcqDB = () => connectSecondaryDB("mcq");
+export const connectCqDB = () => connectSecondaryDB("cq");
+export const connectDB = async () => {
+    await connectMainDB();
+    await Promise.all([connectMcqDB(), connectCqDB()]);
+};
+const readyStateNames = ["disconnected", "connected", "connecting", "disconnecting"];
+const getConnectionStatus = async (name) => {
+    const record = records[name];
+    if (!record.connection || !record.uri) {
+        return {
+            name,
+            status: "not_configured",
+            readyState: "not_configured",
+            attempts: 0,
+            lastConnectedAt: null,
+            lastError: null,
+        };
+    }
+    const readyState = readyStateNames[record.connection.readyState] || "unknown";
+    let status = readyState;
+    let lastError = record.lastError;
+    if (readyState === "connected") {
+        let timeout;
+        try {
+            await Promise.race([
+                record.connection.db.admin().command({ ping: 1 }),
+                new Promise((_, reject) => {
+                    timeout = setTimeout(() => reject(new Error("Database health check timed out.")), 4000);
+                }),
+            ]);
+            status = "connected";
+        } catch (error) {
+            status = "disconnected";
+            lastError = error?.name || "Database health check failed";
+        } finally {
+            clearTimeout(timeout);
+        }
+    }
+    return {
+        name,
+        status,
+        readyState,
+        attempts: record.attempts,
+        lastConnectedAt: record.lastConnectedAt,
+        lastError,
+    };
+};
+export const getMongoConnectionHealth = async () => Promise.all(
+    Object.keys(records).map((name) => getConnectionStatus(name))
+);
+export const retryMongoConnection = async (name) => {
+    const record = records[name];
+    if (!record) {
+        throw new Error("Unknown MongoDB connection.");
+    }
+    if (!record.uri || !record.connection) {
+        return getConnectionStatus(name);
+    }
+    connectOnce(name).catch((error) => {
+        AppLogger.warn(`Admin-triggered ${name.toUpperCase()} database retry failed.`, {
+            component: componentNames[name],
+            errorName: error?.name,
+        });
+    });
+    retryUntilConnected(name);
+    return getConnectionStatus(name);
+};
+export const closeDB = async () => {
+    shuttingDown = true;
+    AppLogger.info("Initiating clean disconnection sequence for all MongoDB connections.", {
+        component: "MongoDB",
+    });
+    const connections = Object.values(records)
+        .map((record) => record.connection)
+        .filter((connection) => connection && (connection.readyState !== 0 || connection.getClient()));
+    await Promise.all(connections.map((connection) => connection.close()));
+    AppLogger.info("All MongoDB connections closed cleanly.", { component: "MongoDB" });
+};
+```
+
+## File: src/config/env.js
+```javascript
+import "dotenv/config";
+import { cleanEnv, str, port, url, email, makeValidator } from "envalid";
+// ==========================================
+// 1. CORE STRICT STRUCTURAL VALIDATORS
+// ==========================================
+const hex64 = makeValidator((value) => {
+    const hexRegex = new RegExp("^[a-f0-9]{64}$", "i");
+    if (!hexRegex.test(value)) {
+        throw new Error("Must be a valid 64-character hexadecimal security hash string.");
+    }
+    return value;
+});
+const originArray = makeValidator((value) => {
+    if (!value || typeof value !== "string") {
+        throw new Error("ALLOWED_ORIGINS must be a defined comma-separated string.");
+    }
+    const origins = value.split(",").map(origin => origin.trim());
+    const urlRegex = new RegExp("^https?:\\/\\/[^\\s\\/.?#].[^\\s]*$", "i");
+    for (const origin of origins) {
+        if (!urlRegex.test(origin)) {
+            throw new Error(`Invalid CORS origin URL structure found: "${origin}"`);
+        }
+    }
+    return origins;
+});
+const gmailAppPassword = makeValidator((value) => {
+    const appPassRegex = new RegExp("^[a-z]{4}\\s[a-z]{4}\\s[a-z]{4}\\s[a-z]{4}$");
+    if (!appPassRegex.test(value)) {
+        throw new Error("Must be a 16-character structured Google App Password (e.g., 'xxxx xxxx xxxx xxxx').");
+    }
+    return value;
+});
+const positiveInteger = makeValidator((value) => {
+    const parsed = Number(value);
+    if (!Number.isSafeInteger(parsed) || parsed < 1) {
+        throw new Error("Must be a positive integer.");
+    }
+    return parsed;
+});
+const nonNegativeInteger = makeValidator((value) => {
+    const parsed = Number(value);
+    if (!Number.isSafeInteger(parsed) || parsed < 0) {
+        throw new Error("Must be a non-negative integer.");
+    }
+    return parsed;
+});
+// NEW: Optional URL validator to allow empty strings for fallback/optional DBs
+// This prevents envalid from crashing on startup if a secondary DB URI is missing,
+// while still validating the string as a URL if it is provided.
+const optionalUrl = makeValidator((value) => {
+    if (!value || value === '') return '';
+    try {
+        new URL(value);
+        return value;
+    } catch {
+        throw new Error(`Must be a valid URL or empty: ${value}`);
+    }
+});
+// ==========================================
+// 2. CENTRALIZED UPFRONT VALIDATION
+// ==========================================
+const validatedEnv = cleanEnv(process.env, {
+    NODE_ENV: str({ choices: ["development", "production", "test"], default: "development" }),
+    PROCESS_TYPE: str({ choices: ["api_server", "job_worker", "system_worker", "queue_sync"], default: "api_server" }),
+    PORT: port({ default: 3000 }),
+    WORKER_CONCURRENCY: positiveInteger({ default: 5 }),
+    WORKER_LOCK_DURATION_MS: positiveInteger({ default: 30000 }),
+    WORKER_LIMIT_MAX: nonNegativeInteger({ default: 50 }),
+    WORKER_LIMIT_DURATION_MS: positiveInteger({ default: 10000 }),
+    SERVICE_NAME: str({ default: "Khelba" }),
+    ACCESS_TOKEN_SECRET: hex64(),
+    REFRESH_TOKEN_SECRET: hex64(),
+    ACCESS_TOKEN_EXPIRY: positiveInteger({ default: 900 }),
+    REFRESH_TOKEN_EXPIRY: positiveInteger({ default: 604800 }),
+    SYSTEM_INTERNAL_SECRET: hex64(),
+    MAX_ALLOWED_SESSIONS: positiveInteger({ default: 1 }),
+    ALLOWED_ORIGINS: originArray(),
+    MOBILE_APP_REDIRECTS: str({ default: "khelba://auth/google" }),
+    FRONTEND_URL: url(),
+    GOOGLE_CLIENT_ID: str(),
+    GOOGLE_CLIENT_SECRET: str(),
+    GOOGLE_CALLBACK_URL: url(),
+    // TRIPLE MONGODB CONFIGURATION
+    MONGODB_MAIN_URI: optionalUrl({ default: '' }),
+    MONGODB_URI: optionalUrl({ default: '' }), // Legacy fallback for backward compatibility
+    MONGODB_MCQ_URI: optionalUrl({ default: '' }), // Optional: App will boot even if missing
+    MONGODB_CQ_URI: optionalUrl({ default: '' }),  // Optional: App will boot even if missing
+    REDIS_URL: url(),
+    CLOUDINARY_CLOUD_NAME: str(),
+    CLOUDINARY_API_KEY: str(),
+    CLOUDINARY_API_SECRET: str(),
+    EMAIL_USER: email(),
+    EMAIL_PASS: gmailAppPassword(),
+    EMAIL_FROM: str(),
+    LOG_LEVEL: str({ choices: ["fatal", "error", "warn", "info", "debug", "trace"], default: "info" }),
+    RESEND_API_KEY: str({ default: "" }),
+});
+// Resolve Main DB URI with fallback to legacy MONGODB_URI
+const mainMongoUri = validatedEnv.MONGODB_MAIN_URI || validatedEnv.MONGODB_URI;
+// ==========================================
+// 3. STRUCTURED READ-ONLY DOMAIN CONFIGS
+// ==========================================
+export const serverConfig = Object.freeze({
+    env: validatedEnv.NODE_ENV,
+    processType: validatedEnv.PROCESS_TYPE,
+    port: validatedEnv.PORT,
+    serviceName: validatedEnv.SERVICE_NAME,
+    logLevel: validatedEnv.LOG_LEVEL,
+    frontendUrl: validatedEnv.FRONTEND_URL,
+    allowedOrigins: validatedEnv.ALLOWED_ORIGINS,
+    mobileAppRedirects: validatedEnv.MOBILE_APP_REDIRECTS.split(",").map((origin) => origin.trim()).filter(Boolean),
+    worker: {
+        concurrency: validatedEnv.WORKER_CONCURRENCY,
+        lockDurationMS: validatedEnv.WORKER_LOCK_DURATION_MS,
+        limitMax: validatedEnv.WORKER_LIMIT_MAX,
+        limitDurationMS: validatedEnv.WORKER_LIMIT_DURATION_MS,
+    },
+});
+export const securityConfig = Object.freeze({
+    tokens: {
+        accessTokenSecret: Buffer.from(validatedEnv.ACCESS_TOKEN_SECRET, "hex"),
+        refreshTokenSecret: Buffer.from(validatedEnv.REFRESH_TOKEN_SECRET, "hex"),
+        accessTokenExpiry: validatedEnv.ACCESS_TOKEN_EXPIRY,
+        refreshTokenExpiry: validatedEnv.REFRESH_TOKEN_EXPIRY,
+    },
+    systemSecret: validatedEnv.SYSTEM_INTERNAL_SECRET,
+    maxSessions: validatedEnv.MAX_ALLOWED_SESSIONS,
+});
+export const oauthConfig = Object.freeze({
+    google: {
+        clientId: validatedEnv.GOOGLE_CLIENT_ID,
+        clientSecret: validatedEnv.GOOGLE_CLIENT_SECRET,
+        callbackUrl: validatedEnv.GOOGLE_CALLBACK_URL
+    }
+});
+export const dbConfig = Object.freeze({
+    mongo: {
+        // New explicit properties for Triple DB architecture
+        mainUri: mainMongoUri,
+        mcqUri: validatedEnv.MONGODB_MCQ_URI,
+        cqUri: validatedEnv.MONGODB_CQ_URI,
+        // Legacy property retained for backward compatibility (e.g., migrate-chat-indexes.js)
+        uri: mainMongoUri,
+    },
+    redis: {
+        url: validatedEnv.REDIS_URL
+    }
+});
+export const storageConfig = Object.freeze({
+    cloudinary: {
+        cloudName: validatedEnv.CLOUDINARY_CLOUD_NAME,
+        apiKey: validatedEnv.CLOUDINARY_API_KEY,
+        apiSecret: validatedEnv.CLOUDINARY_API_SECRET
+    }
+});
+export const mailConfig = Object.freeze({
+    smtp: {
+        user: validatedEnv.EMAIL_USER,
+        pass: validatedEnv.EMAIL_PASS
+    },
+    from: validatedEnv.EMAIL_FROM
+});
+```
+
+## File: src/config/metrics.js
+```javascript
+import { metrics } from "@opentelemetry/api";
+let connectedBattleSockets = 0;
+metrics
+    .getMeter("khelba")
+    .createObservableGauge("khelba_battle_socket_connections", {
+        description: "Currently connected authenticated battle namespace sockets on this API instance."
+    })
+    .addCallback((result) => result.observe(connectedBattleSockets));
+export const setBattleSocketConnections = (count) => {
+    connectedBattleSockets = count;
+};
+// NEW: Getter for Admin Health Dashboard
+export const getBattleSocketConnections = () => connectedBattleSockets;
+```
+
+## File: src/models/battleHistory.model.js
+```javascript
+import mongoose from "mongoose";
+import { serverConfig } from "../config/env.js";
+const battleHistorySchema = new mongoose.Schema(
+    {
+        battleId: { type: String, required: true, unique: true },
+        subject_code: { type: String, required: true },
+        chapter: { type: Number, required: true },
+        questions: { type: [mongoose.Schema.Types.Mixed], required: true },
+        players: [{ type: mongoose.Schema.Types.ObjectId, ref: "User", required: true }],
+        scores: { type: Map, of: Number, required: true },
+        players_answers: { type: mongoose.Schema.Types.Mixed, required: true },
+        winner: { type: String, required: true },
+        players_answers_durations: { type: mongoose.Schema.Types.Mixed, required: true },
+        player_results: { type: mongoose.Schema.Types.Mixed, required: true },
+        botuserid: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+        isBot: { type: Boolean, default: false },
+        isForfeit: { type: Boolean, default: false },
+        forfeitedUserId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+        finalizedAt: { type: Date, required: true }
+    },
+    {
+        timestamps: true,
+        autoIndex: serverConfig.env !== "production"
+    }
+);
+// NEW: Compound index for Butcher Badge (evaluateButcherBadge)
+battleHistorySchema.index({ createdAt: 1, winner: 1 });
+// NEW: Compound index for DeadEye Badge (evaluateDeadEyeBadge)
+battleHistorySchema.index({ players: 1, createdAt: -1 });
+battleHistorySchema.index({ subject_code: 1, chapter: 1, createdAt: -1 });
+export const BattleHistory = mongoose.model("BattleHistory", battleHistorySchema);
+```
+
+## File: src/models/battleReport.model.js
+```javascript
+import mongoose from "mongoose";
+import { serverConfig } from "../config/env.js";
+const battleReportSchema = new mongoose.Schema(
+    {
+        user_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "User",
+            required: true,
+            unique: true
+        },
+        battle_count: {
+            total: { type: Number, default: 0 },
+            draw: { type: Number, default: 0 },
+            losses: { type: Number, default: 0 },
+            win: { type: Number, default: 0 }
+        },
+        battle_points: { type: Number, default: 0 },
+        performance: {
+            answered_questions: { type: Number, default: 0 },
+            correct_answers: { type: Number, default: 0 },
+            wrong_answers: { type: Number, default: 0 },
+            timed_out_answers: { type: Number, default: 0 },
+            total_answer_time: { type: Number, default: 0 },
+            accuracy: { type: Number, default: 0 }
+        },
+        streak: {
+            currentStreak: { type: Number, default: 0 },
+            longest_streak: { type: Number, default: 0 },
+            lastMatchDate: { type: String, default: null },
+            timezone: { type: String, default: "Asia/Dhaka" }
+        }
+    },
+    {
+        timestamps: true,
+        autoIndex: serverConfig.env !== "production"
+    }
+);
+battleReportSchema.index({ battle_points: -1, user_id: 1 });
+battleReportSchema.index({ "streak.currentStreak": -1 });
+battleReportSchema.index({ "battle_count.win": -1 });
+export const BattleReport = mongoose.model("BattleReport", battleReportSchema);
+```
+
+## File: src/models/mcq.model.js
+```javascript
+import mongoose from "mongoose";
+// UPDATED: Import the specific MCQ connection
+import { mcqConnection } from "../config/db.js";
+// Graceful fallback: If MCQ DB is not configured, use the Main DB connection 
+// to prevent startup crashes.
+const connection = mcqConnection || mongoose;
+const questionSchema = new mongoose.Schema(
+    {
+        board: { type: String, default: null, uppercase: true },
+        college: { type: String, default: null, uppercase: true },
+        year: { type: Number, default: null },
+        question_number: { type: String, required: true },
+        context: { type: String, default: null },
+        question: { type: String, required: true },
+        options: {
+            type: [String],
+            required: true,
+            validate: {
+                validator: (v) => Array.isArray(v) && v.length > 0,
+                message: "Options must contain at least one string option."
+            }
+        },
+        sub_statements: { type: [String], default: undefined },
+        sub_question: { type: String, default: null },
+        has_image: { type: Boolean, default: false },
+        image: {
+            url: { type: String, default: null },
+            public_id: { type: String, default: null }
+        },
+        subject_code: { type: String, required: true },
+        chapter: { type: Number, required: true },
+        answer: { type: String, required: true }, // Expecting: "ক", "খ", "গ", or "ঘ"
+        // --- Verification tracking ---
+        verification: {
+            status: {
+                type: String,
+                enum: ["unverified", "verified", "flagged", "rejected"],
+                default: "unverified"
+            },
+            verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+            verifiedAt: { type: Date, default: null },
+            note: { type: String, default: null }
+        },
+        explanation:{
+            type: String,
+            default:null
+        }
+    },
+    {
+        timestamps: true,
+        toJSON: { virtuals: true },
+        toObject: { virtuals: true }
+    }
+);
+// ==========================================
+//           PERFORMANCE INDEXES             
+// ==========================================
+// Primary query read path for battle logic loops
+questionSchema.index({ subject_code: 1, chapter: 1 });
+// CRITICAL: Bind strictly to the MCQ DB connection
+export const Mcq = connection.model("Mcq", questionSchema);
+```
+
+## File: src/models/user.model.js
+```javascript
+import mongoose from "mongoose";
+import bcrypt from "bcryptjs";
+import {
+    VALID_USER_ROLES,
+    GET_USER_STATUS,
+    VALID_USER_STATUSES,
+    GET_USER_PROVIDER,
+    VALID_USER_PROVIDERS,
+    GET_USER_TIERS,
+    VALID_USER_TIERS,
+    GET_USER_ROLES
+} from "../constants/user.constants.js";
+import { securityConfig, serverConfig } from "../config/env.js";
+import { EncryptJWT } from "jose"; // High performance token encryption factory
+const ACCESS_TOKEN_EXPIRY = securityConfig.tokens.accessTokenExpiry;
+const REFRESH_TOKEN_EXPIRY = securityConfig.tokens.refreshTokenExpiry;
+const ACCESS_TOKEN_SECRET = securityConfig.tokens.accessTokenSecret;
+const REFRESH_TOKEN_SECRET = securityConfig.tokens.refreshTokenSecret;
+const userSchema = new mongoose.Schema(
+    {
+        username: {
+            type: String,
+            unique: true,
+            required: [true, "Username is required"],
+            trim: true,
+            lowercase: true,
+            minlength: [3, "Username must be at least 3 characters"],
+        },
+        usernameChangedAt: {
+            type: Date,
+            default: null
+        },
+        email: {
+            type: String,
+            unique: true,
+            required: [true, "Email is required"],
+            lowercase: true,
+            trim: true
+            // Redundant Mongoose regex matching stripped! Handled cleanly upfront by Zod.
+        },
+        password: {
+            type: String,
+            minlength: [4, "Password must be at least 4 characters"],
+            select: false
+        },
+        provider: {
+            type: String,
+            enum: VALID_USER_PROVIDERS,
+            default: GET_USER_PROVIDER.LOCAL,
+            required: true
+        },
+        oauthId: {
+            type: String,
+            unique: true,
+            sparse: true
+        },
+        role: {
+            type: String,
+            enum: {
+                values: VALID_USER_ROLES,
+                message: "{VALUE} is not a supported role"
+            },
+            default: GET_USER_ROLES.MEMBER
+        },
+        tier: {
+            type: String,
+            required: true,
+            enum: {
+                values: VALID_USER_TIERS,
+                message: "{VALUE} is not a supported role"
+            },
+            default: GET_USER_TIERS.FREE
+        },
+        avatar: {
+            publicId: { type: String, required: false },
+            url: { type: String, required: false },
+            mimeType: { type: String, required: false }
+        },
+        passwordResetToken: { type: String, select: false },
+        passwordResetExpires: { type: Date, select: false },
+        tokenVersion: { type: Number, default: 1, required: true },
+        isEmailVerified: { type: Boolean, default: false, required: true },
+        status: {
+            type: String,
+            enum: {
+                values: VALID_USER_STATUSES,
+                message: "{VALUE} is not a supported account state status"
+            },
+            default: GET_USER_STATUS.ACTIVE
+        },
+        profile: {
+            institution: { type: String, trim: true, maxlength: 160, default: null },
+            bio: { type: String, trim: true, maxlength: 500, default: null },
+            gender: { type: String, trim: true, maxlength: 32, default: null },
+            education_level: { type: String, enum: ["SSC", "HSC", "SCHOOL"], default: "HSC" },
+            education_year: { type: Number, min: 1, max: 8, default: 1 },
+            education_stream: { type: String, enum: ["SCIENCE", "ARTS", "COMMERCE"], default: "SCIENCE" }
+        },
+        friends: [{
+            user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+            status: { type: String, enum: ["requested", "accepted", "rejected"], required: true },
+            requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+            updatedAt: { type: Date, default: Date.now }
+        }],
+        activeBadgeStyle: {
+            type: String,
+            default: null,
+            trim: true,
+        },
+    },
+    {
+        timestamps: true,
+        autoIndex: serverConfig.env !== "production"
+    }
+);
+userSchema.index({ role: 1, createdAt: -1 });
+userSchema.index({ status: 1, createdAt: -1 }); 
+userSchema.pre("save", async function () {
+    if (!this.isModified("password")) return;
+    try {
+        this.password = await bcrypt.hash(this.password, 12);
+    } catch (err) {
+        throw err;
+    }
+});
+userSchema.methods.isPasswordCorrect = async function (password) {
+    if (!this.password) return false;
+    return bcrypt.compare(password, this.password);
+};
+userSchema.methods.generateAccessToken = async function (sessionId) {
+    return new EncryptJWT({
+        userId: this._id.toString(),
+        sessionId: sessionId.toString(),
+        role: this.role,
+        tokenVersion: this.tokenVersion,
+        tier: this.tier,
+        profile: {
+            education_level: this.profile?.education_level || "HSC",
+            education_year: this.profile?.education_year || 1,
+            education_stream: this.profile?.education_stream || "SCIENCE"
+        }
+    })
+        .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
+        .setExpirationTime(`${ACCESS_TOKEN_EXPIRY}s`)
+        .encrypt(ACCESS_TOKEN_SECRET);
+};
+userSchema.methods.generateRefreshToken = async function (sessionIdText) {
+    return new EncryptJWT({
+        userId: this._id.toString(),
+        sessionId: sessionIdText.toString(),
+        tokenVersion: this.tokenVersion
+    })
+        .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
+        .setExpirationTime(`${REFRESH_TOKEN_EXPIRY}s`)
+        .encrypt(REFRESH_TOKEN_SECRET);
+};
+export const User = mongoose.model("User", userSchema);
+```
+
+## File: src/modules/auth/auth.controller.js
+```javascript
+import { AuthService } from "./auth.service.js";
+import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
+import { ApiResponse } from "../../utils/ApiResponse.js";
+import { ApiError } from "../../utils/ApiError.js";
+import { cookieOptions, clearCookieOptions } from "../../utils/cookieOptions.js";
+import { isValidRefreshToken } from "../../utils/isValidRefreshToken.js"
+import { Session } from "../../models/session.model.js";
+import { serverConfig } from "../../config/env.js";
+import { GET_JOB_NAME } from "../../constants/jobs.constants.js";
+import { mainQueue } from "../../queues/main.queue.js";
+import { encryptQueuePayload } from "../../utils/queuePayload.js";
+import { isMobilePlatform } from "../../utils/mobileGoogleAuth.js";
+const clearAuthCookies = (res) => {
+    res.clearCookie("refreshToken", clearCookieOptions);
+    res.clearCookie("accessToken", clearCookieOptions);
+};
+export const AuthController = {
+    register: asyncHandler(async (req, res) => {
+        const { username, email, password, education_level, education_year, education_stream } = req.body;
+        const userAgent = req.headers["user-agent"] || "unknown";
+        const ipAddress = req.ip || req.socket.remoteAddress || "unknown";
+        const { userProfile } = await AuthService.register({
+            username,
+            email,
+            password,
+            education_level,
+            education_year,
+            education_stream,
+            userAgent,
+            ipAddress,
+            uploadContext: req.avatar
+        });
+        return res
+            .status(201)
+            .json(
+                new ApiResponse(
+                    201,
+                    userProfile,
+                    "Registration successful. Please verify your email. Verification code has been sent."
+                )
+            );
+    }),
+    // Update googleLoginCallback
+    googleLoginCallback: asyncHandler(async (req, res) => {
+        const user = req.user;
+        if (!user) {
+            return res.redirect(`${serverConfig.frontendUrl}/login?error=Unauthorized`);
+        }
+        const sessionDetails = {
+            userAgent: req.headers["user-agent"] || "unknown",
+            ipAddress: req.ip || req.socket.remoteAddress || "unknown"
+        };
+        const result = await AuthService.handleGoogleSession(user, sessionDetails);
+        // NEW: Redirect to set password page if mandatory
+        if (result.requiresPasswordSetup) {
+            return res.redirect(`${serverConfig.frontendUrl}/set-password#token=${encodeURIComponent(result.setupToken)}&email=${encodeURIComponent(result.email)}`); // NOTE : This user may need to be updated
+        }
+        res.clearCookie("accessToken", clearCookieOptions);
+        res.cookie("refreshToken", result.rawRefreshToken, cookieOptions);
+        res.redirect(`${serverConfig.frontendUrl}/auth/google/callback#token=${encodeURIComponent(result.accessToken)}`);
+    }),
+    // ADD THIS NEW CONTROLLER METHOD
+    // In src/modules/auth/auth.controller.js
+    setPassword: asyncHandler(async (req, res) => {
+        const { token, password, education_level, education_year, education_stream } = req.body;
+        const userAgent = req.headers["user-agent"] || "unknown";
+        const ipAddress = req.ip || req.socket.remoteAddress || "unknown";
+        // 1. Set the password and generate new tokens
+        const data = await AuthService.setPassword(token, password, userAgent, ipAddress, {
+            education_level,
+            education_year,
+            education_stream
+        });
+        // 2. Set ONLY the refresh token in the HTTP-only cookie
+        res.cookie("refreshToken", data.rawRefreshToken, cookieOptions);
+        const responseData = {
+            accessToken: data.accessToken,
+            userProfile: data.userProfile
+        };
+        // 3. If mobile, also send RT in the JSON body
+        if (isMobilePlatform(req)) {
+            responseData.refreshToken = data.rawRefreshToken;
+        }
+        return res.status(200).json(
+            new ApiResponse(200, responseData, "Password set successfully. You are now logged in.")
+        );
+    }),
+    login: asyncHandler(async (req, res) => {
+        const existingCookieToken = req.cookies?.refreshToken;
+        clearAuthCookies(res);
+        const { email, password } = req.body;
+        const userAgent = req.headers["user-agent"] || "unknown";
+        const ipAddress = req.ip || req.socket.remoteAddress || "unknown";
+        const data = await AuthService.login({ email, password, userAgent, ipAddress });
+        if (existingCookieToken) {
+            try {
+                const decoded = await isValidRefreshToken(existingCookieToken);
+                if (decoded?.sessionId) {
+                    await Session.updateOne(
+                        { _id: decoded.sessionId, user: decoded.userId },
+                        { $set: { isValid: false } }
+                    );
+                }
+            } catch (error) {
+                if (!(error instanceof ApiError) || error.statusCode >= 500) throw error;
+            }
+        }
+        res.cookie("refreshToken", data.rawRefreshToken, cookieOptions);
+        const responseData = {
+            accessToken: data.accessToken,
+            userProfile: data.userProfile
+        };
+        if (isMobilePlatform(req)) {
+            responseData.refreshToken = data.rawRefreshToken;
+        }
+        return res
+            .status(200)
+            .json(new ApiResponse(200, responseData, "User logged in successfully."));
+    }),
+    refreshSession: asyncHandler(async (req, res) => {
+        res.clearCookie("accessToken", clearCookieOptions);
+        const incomingRefreshToken = req.cookies?.refreshToken || req.body?.refreshToken;
+        if (!incomingRefreshToken) {
+            clearAuthCookies(res);
+            throw new ApiError(401, "Session renewal failed. Refresh token cookie missing.").asWarn();
+        }
+        let tokens;
+        try {
+            tokens = await AuthService.rotateTokens(incomingRefreshToken);
+        } catch (error) {
+            if (error instanceof ApiError && error.statusCode === 401) {
+                clearAuthCookies(res);
+            }
+            throw error;
+        }
+        const { newAccessToken, newRawRefreshToken, userProfile } = tokens;
+        res.clearCookie("accessToken", clearCookieOptions);
+        res.cookie("refreshToken", newRawRefreshToken, cookieOptions);
+        const responseData = {
+            user: userProfile,
+            accessToken: newAccessToken
+        };
+        if (isMobilePlatform(req)) {
+            responseData.refreshToken = newRawRefreshToken;
+        }
+        return res.json(
+            new ApiResponse(
+                200,
+                responseData,
+                "Session tokens rotated successfully!"
+            )
+        );
+    }),
+    logout: asyncHandler(async (req, res) => {
+        const incomingRefreshToken = req.cookies?.refreshToken || req.body?.refreshToken;
+        const authHeader = req.headers.authorization;
+        const bearerMatch = typeof authHeader === "string" && /^Bearer\s+(\S+)$/i.exec(authHeader);
+        const currentAccessToken = bearerMatch ? bearerMatch[1] : authHeader?.trim() || req.cookies?.accessToken;
+        clearAuthCookies(res);
+        await AuthService.logout(incomingRefreshToken, currentAccessToken);
+        return res
+            .status(200)
+            .json(new ApiResponse(200, null, "User logged out successfully. Access terminated instantly."));
+    }),
+    logoutAll: asyncHandler(async (req, res) => {
+        const userId = req.user?._id;
+        if (!userId) {
+            throw new ApiError(401, "Authentication required.");
+        }
+        clearAuthCookies(res);
+        await AuthService.logoutAll(userId);
+        return res
+            .status(200)
+            .json(new ApiResponse(200, null, "Global forced logout successful. All terminal access keys revoked instantly."));
+    }),
+    forgotPassword: asyncHandler(async (req, res) => {
+        const { email } = req.body;
+        const rawResetToken = await AuthService.generatePasswordResetToken(email);
+        if (rawResetToken) {
+            const resetUrl = `${serverConfig.frontendUrl}/reset-password?token=${rawResetToken}`;
+            await mainQueue.add(
+                GET_JOB_NAME.sendPasswordResetEmail,
+                { encryptedPayload: await encryptQueuePayload({ email: email.toLowerCase().trim(), resetUrl }) }
+            );
+        }
+        return res
+            .status(200)
+            .json(new ApiResponse(200, null, "If an account with a password matches that email, a secure reset link has been dispatched."));
+    }),
+    resetPassword: asyncHandler(async (req, res) => {
+        const { token } = req.params;
+        const { password } = req.body;
+        await AuthService.resetPassword(token, password);
+        return res
+            .status(200)
+            .json(new ApiResponse(200, null, "Password updated successfully. All multi-device tokens invalidated."));
+    }),
+    changePassword: asyncHandler(async (req, res) => {
+        const userId = req.user?._id;
+        const { currentPassword, newPassword } = req.body;
+        await AuthService.changePassword(userId, currentPassword, newPassword);
+        return res
+            .status(200)
+            .json(new ApiResponse(200, null, "Password modified successfully. Other terminal sessions terminated."));
+    }),
+    verifyEmail: asyncHandler(async (req, res) => {
+        const { token } = req.params;
+        const userAgent = req.headers["user-agent"] || "unknown";
+        const ipAddress = req.ip || req.socket.remoteAddress || "unknown";
+        const data = await AuthService.verifyEmail(token, userAgent, ipAddress);
+        res.cookie("refreshToken", data.rawRefreshToken, cookieOptions);
+        return res
+            .status(200)
+            .json(new ApiResponse(200, {
+                accessToken: data.accessToken,
+                userProfile: data.userProfile
+            }, "User logged in successfully."));
+    }),
+    sendEmailVerificationToken: asyncHandler(async (req, res) => {
+        const { email } = req.body;
+        await AuthService.sendEmailVerificationToken(email);
+        return res
+            .status(200)
+            .json(
+                new ApiResponse(
+                    200,
+                    null,
+                    "Email dispatched to your email address."
+                )
+            );
+    }),
+};
+```
+
+## File: src/modules/auth/auth.routes.js
+```javascript
+import { Router } from "express";
+import { AuthController } from "./auth.controller.js";
+import { AuthValidator } from "./auth.validator.js";
+import { validate } from "../../middlewares/validate.middleware.js";
+import { handleImageUpload } from "../../middlewares/upload.middleware.js";
+import { authenticateUser } from "../../middlewares/auth.middleware.js";
+import passport from "passport";
+import { AuthMobileController } from "./auth.mobile.controller.js";
+import {
+    buildAppRedirect,
+    isAllowedMobileRedirect,
+    issueMobileGoogleCode,
+    signMobileState,
+    verifyMobileState
+} from "../../utils/mobileGoogleAuth.js";
+import { serverConfig } from "../../config/env.js";
+export const authRouter = Router();
+authRouter.use((req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+});
+authRouter.route("/register").post(handleImageUpload, validate(AuthValidator.registerSchema), AuthController.register);
+authRouter.route("/login").post(validate(AuthValidator.loginSchema), AuthController.login);
+authRouter.route("/refresh").post(AuthController.refreshSession);
+authRouter.route("/logout").post(AuthController.logout);
+authRouter.route("/logout-all").post(authenticateUser, AuthController.logoutAll);
+authRouter.route("/forgot-password").post(validate(AuthValidator.forgotPasswordSchema), AuthController.forgotPassword);
+authRouter.route("/reset-password/:token").post(validate(AuthValidator.resetPasswordSchema), AuthController.resetPassword);
+authRouter.route("/change-password").post(authenticateUser, validate(AuthValidator.changePasswordSchema), AuthController.changePassword);
+authRouter.route("/verify-email/:token").post(validate(AuthValidator.verifyEmailSchema), AuthController.verifyEmail);
+authRouter.route("/send-verification-email").post(validate(AuthValidator.emailSchema), AuthController.sendEmailVerificationToken);
+authRouter.get("/google", (req, res, next) => {
+    if (req.query.client === "mobile") {
+        const redirect = String(req.query.redirect || "");
+        const state = String(req.query.state || "");
+        if (!isAllowedMobileRedirect(redirect) || !/^[A-Za-z0-9_-]{16,128}$/.test(state)) {
+            return res.status(400).send("Invalid mobile redirect");
+        }
+        const signedState = signMobileState({ redirect, state });
+        return passport.authenticate("google", {
+            scope: ["profile", "email"],
+            session: false,
+            state: signedState
+        })(req, res, next);
+    }
+    return passport.authenticate("google", { scope: ["profile", "email"], session: false })(req, res, next);
+});
+authRouter.get("/google/callback", (req, res, next) => {
+    const mobile = verifyMobileState(String(req.query.state || ""));
+    if (mobile) {
+        return passport.authenticate("google", { session: false }, async (error, user) => {
+            if (error || !user) {
+                return res.redirect(buildAppRedirect(mobile.redirect, {
+                    error: "access_denied",
+                    state: mobile.state
+                }));
+            }
+            try {
+                const code = await issueMobileGoogleCode({
+                    userId: user._id,
+                    redirect: mobile.redirect
+                });
+                return res.redirect(buildAppRedirect(mobile.redirect, {
+                    code,
+                    state: mobile.state
+                }));
+            } catch (callbackError) {
+                return next(callbackError);
+            }
+        })(req, res, next);
+    }
+    return passport.authenticate("google", { failureRedirect: "/login", session: false }, (error, user) => {
+        if (error || !user) {
+            return res.redirect(`${serverConfig.frontendUrl}/login?error=Unauthorized`);
+        }
+        req.user = user;
+        return AuthController.googleLoginCallback(req, res, next);
+    })(req, res, next);
+});
+authRouter.post("/google/exchange", AuthMobileController.googleExchange);
+authRouter.route("/set-password").post(validate(AuthValidator.setPasswordSchema), AuthController.setPassword);
+```
+
+## File: src/modules/auth/auth.service.js
+```javascript
+import mongoose from "mongoose";
+import { User } from "../../models/user.model.js";
+import { Session } from "../../models/session.model.js";
+import { ApiError } from "../../utils/ApiError.js";
+import crypto from "crypto";
+import { CACHE_KEYS, CACHE_TTL } from "../../constants/cache.constants.js";
+import { isValidRefreshToken } from "../../utils/isValidRefreshToken.js";
+import { runInTransaction } from "../../utils/transaction.js";
+import { AppLogger } from "../../utils/logger.js";
+import { serverConfig, securityConfig } from "../../config/env.js";
+import { CacheService } from "../../services/cache.service.js";
+import { GET_USER_PROVIDER } from "../../constants/user.constants.js";
+import { GET_JOB_NAME } from "../../constants/jobs.constants.js";
+import { mainQueue } from "../../queues/main.queue.js";
+import { jwtDecrypt } from "jose";
+import { encryptQueuePayload } from "../../utils/queuePayload.js";
+import { EncryptJWT, SignJWT, jwtVerify } from "jose";
+import { hasPasswordCredential } from "./passwordReset.utils.js";
+const MAX_ALLOWED_SESSIONS = securityConfig.maxSessions;
+const enforceSessionCap = async (userId, dbSession = null) => {
+    const query = Session.find({
+        user: userId,
+        expiresAt: { $gt: new Date() },
+        isValid: true
+    }).sort({ createdAt: 1 });
+    if (dbSession) query.session(dbSession);
+    const activeSessions = await query;
+    if (activeSessions.length >= MAX_ALLOWED_SESSIONS) {
+        const sessionsToRevoke = activeSessions.slice(0, activeSessions.length - MAX_ALLOWED_SESSIONS + 1);
+        const updateQuery = Session.updateMany(
+            { _id: { $in: sessionsToRevoke.map(({ _id }) => _id) } },
+            { $set: { isValid: false } }
+        );
+        if (dbSession) await updateQuery.session(dbSession);
+        else await updateQuery;
+    }
+};
+const hashRefreshToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
+const educationProfile = (user) => ({
+    education_level: user.profile?.education_level || "HSC",
+    education_year: user.profile?.education_year || 1,
+    education_stream: user.profile?.education_stream || "SCIENCE"
+});
+const authUserProfile = (user) => ({
+    _id: user._id,
+    id: user._id,
+    username: user.username,
+    email: user.email,
+    role: user.role,
+    tier: user.tier,
+    avatar: user.avatar,
+    profile: educationProfile(user)
+});
+export const AuthService = {
+    async register({ username, email, password, education_level, education_year, education_stream, uploadContext }) {
+        const normalizedEmail = email.toLowerCase().trim();
+        const normalizedUsername = username.toLowerCase().trim();
+        const existingUser = await User.findOne({
+            $or: [
+                { email: normalizedEmail },
+                { username: normalizedUsername }
+            ]
+        }).select("_id");
+        if (existingUser) {
+            throw new ApiError(
+                400,
+                "An account with this username or email already exists."
+            );
+        }
+        const newUser = await User.create({
+            username: normalizedUsername,
+            email: normalizedEmail,
+            password,
+            profile: {
+                education_level,
+                education_year,
+                education_stream
+            },
+            provider: GET_USER_PROVIDER.LOCAL,
+            isEmailVerified: false,
+            avatar: {
+                publicId: uploadContext.publicId,
+                url: uploadContext.url,
+                mimeType: uploadContext.mimeType
+            }
+        });
+        const rawVerificationToken = crypto.randomBytes(32).toString("hex");
+        const hashedToken = crypto
+            .createHash("sha256")
+            .update(rawVerificationToken)
+            .digest("hex");
+        await CacheService.set(CACHE_KEYS.EMAIL_VERIFICATION_TOKEN(hashedToken), newUser._id.toString(), CACHE_TTL.EMAIL_VERIFICATION_TOKEN);
+        const verificationUrl = `${serverConfig.frontendUrl}/verify-email?token=${rawVerificationToken}`;
+        await mainQueue.add(
+            GET_JOB_NAME.sendVerificationEmail,
+            { encryptedPayload: await encryptQueuePayload({ email: normalizedEmail, verificationUrl }) }
+        );
+        return {
+            userProfile: {
+                id: newUser._id,
+                username: newUser.username,
+                email: newUser.email,
+                avatar: newUser.avatar.url,
+                isEmailVerified: false,
+                profile: educationProfile(newUser)
+            }
+        };
+    },
+    async login({ email, password, userAgent, ipAddress }) {
+        const normalizedEmail = email.toLowerCase().trim();
+        const user = await User.findOne({ email: normalizedEmail }).select("+password");
+        if (!user) {
+            throw new ApiError(401, "Invalid email or password credentials provided.");
+        }
+        if (user.status !== "ACTIVE") {
+            throw new ApiError(403, "This account is not active.");
+        }
+        if (!user.isEmailVerified) {
+            throw new ApiError(403, "Your email address is not verified. Please verify your email first.");
+        }
+        if (!user.password) {
+            throw new ApiError(400, "This account does not have a password set. Please use Google login or set a password first.");
+        }
+        const isPasswordMatch = await user.isPasswordCorrect(password);
+        if (!isPasswordMatch) {
+            throw new ApiError(401, "Invalid email or password credentials provided.");
+        }
+        // FIX: Wrap session cap and creation in a transaction to prevent race conditions
+        let loginResult;
+        await runInTransaction(async (dbSession) => {
+            await enforceSessionCap(user._id, dbSession);
+            const sessionObjectId = new mongoose.Types.ObjectId();
+            const sessionIdString = sessionObjectId.toString();
+            const accessToken = await user.generateAccessToken(sessionIdString);
+            const rawRefreshToken = await user.generateRefreshToken(sessionIdString);
+            const expiryMs = securityConfig.tokens.refreshTokenExpiry * 1000;
+            const expiresAt = new Date(Date.now() + expiryMs);
+            // Note: Mongoose requires an array when using sessions with .create()
+            await Session.create([{
+                _id: sessionObjectId,
+                user: user._id,
+                hashedRefreshToken: rawRefreshToken,
+                userAgent: userAgent || "unknown",
+                ipAddress: ipAddress || "unknown",
+                expiresAt: expiresAt
+            }], { session: dbSession });
+            loginResult = {
+                accessToken,
+                rawRefreshToken,
+                userProfile: authUserProfile(user)
+            };
+        });
+        return loginResult;
+    },
+        async handleGoogleSession(user, { userAgent, ipAddress }) {
+        const fullUser = await User.findById(user._id).select("+password");
+        if (!fullUser) {
+            throw new ApiError(404, "User not found.");
+        }
+        if (fullUser.status !== "ACTIVE") {
+            throw new ApiError(403, "This account is not active.");
+        }
+        if (!fullUser.password) {
+            const setupToken = await new SignJWT({ email: fullUser.email.toLowerCase().trim() })
+                .setProtectedHeader({ alg: "HS256" })
+                .setExpirationTime("15m")
+                .sign(securityConfig.tokens.accessTokenSecret);
+            return {
+                requiresPasswordSetup: true,
+                setupToken,
+                email: fullUser.email
+            };
+        }
+        let sessionResult;
+        await runInTransaction(async (dbSession) => {
+            await enforceSessionCap(fullUser._id, dbSession);
+            const sessionObjectId = new mongoose.Types.ObjectId();
+            const sessionIdString = sessionObjectId.toString();
+            const accessToken = await fullUser.generateAccessToken(sessionIdString);
+            const rawRefreshToken = await fullUser.generateRefreshToken(sessionIdString);
+            const expiryMs = securityConfig.tokens.refreshTokenExpiry * 1000;
+            const expiresAt = new Date(Date.now() + expiryMs);
+            await Session.create([{
+                _id: sessionObjectId,
+                user: fullUser._id,
+                hashedRefreshToken: rawRefreshToken,
+                userAgent: userAgent || "unknown",
+                ipAddress: ipAddress || "unknown",
+                expiresAt: expiresAt
+            }], { session: dbSession });
+            sessionResult = {
+                accessToken,
+                rawRefreshToken,
+                userProfile: authUserProfile(fullUser)
+            };
+        });
+        return sessionResult;
+    },
+    // ADD THIS NEW METHOD to handle the actual password setting
+        async setPassword(token, newPassword, userAgent, ipAddress, education) {
+        if (!token || typeof token !== 'string') {
+            throw new ApiError(400, "Invalid setup token.").asWarn();
+        }
+        let payload;
+        try {
+            const { payload: verifiedPayload } = await jwtVerify(
+                token,
+                securityConfig.tokens.accessTokenSecret
+            );
+            payload = verifiedPayload;
+        } catch (error) {
+            throw new ApiError(400, "Setup token is invalid or has expired.").asWarn();
+        }
+        if (!payload.email || typeof payload.email !== 'string') {
+            throw new ApiError(400, "Invalid setup token payload.").asWarn();
+        }
+        const normalizedEmail = payload.email.toLowerCase().trim();
+        const user = await User.findOne({ email: normalizedEmail }).select("+password");
+        if (!user) {
+            throw new ApiError(404, "User account no longer exists.").asError();
+        }
+        if (user.password) {
+            throw new ApiError(400, "Password is already set for this account. Please use the change password feature.").asWarn();
+        }
+        user.profile = user.profile || {};
+        user.profile.education_level = education.education_level;
+        user.profile.education_year = education.education_year;
+        user.profile.education_stream = education.education_stream;
+        user.password = newPassword;
+        await user.save();
+        let sessionResult;
+        await runInTransaction(async (dbSession) => {
+            await enforceSessionCap(user._id, dbSession);
+            const sessionObjectId = new mongoose.Types.ObjectId();
+            const sessionIdString = sessionObjectId.toString();
+            const accessToken = await user.generateAccessToken(sessionIdString);
+            const rawRefreshToken = await user.generateRefreshToken(sessionIdString);
+            const expiryMs = securityConfig.tokens.refreshTokenExpiry * 1000;
+            const expiresAt = new Date(Date.now() + expiryMs);
+            await Session.create([{
+                _id: sessionObjectId,
+                user: user._id,
+                hashedRefreshToken: rawRefreshToken,
+                userAgent: userAgent || "password-setup",
+                ipAddress: ipAddress || "unknown",
+                expiresAt: expiresAt
+            }], { session: dbSession });
+            sessionResult = {
+                accessToken,
+                rawRefreshToken,
+                userProfile: authUserProfile(user)
+            };
+        });
+        return sessionResult;
+    },
+    async rotateTokens(rawRefreshToken) {
+        const decodedToken = await isValidRefreshToken(rawRefreshToken);
+        const { userId, sessionId } = decodedToken;
+        const user = await User.findById(userId).select("_id username email role tier tokenVersion status avatar profile.education_level profile.education_year profile.education_stream");
+        if (!user || user.status !== "ACTIVE") {
+            throw new ApiError(401, "User account is no longer active.");
+        }
+        const newAccessToken = await user.generateAccessToken(sessionId);
+        const newRawRefreshToken = await user.generateRefreshToken(sessionId);
+        const rotated = await Session.findOneAndUpdate(
+            {
+                _id: sessionId,
+                user: userId,
+                isValid: true,
+                expiresAt: { $gt: new Date() },
+                hashedRefreshToken: hashRefreshToken(rawRefreshToken)
+            },
+            { $set: { hashedRefreshToken: hashRefreshToken(newRawRefreshToken) } },
+            { returnDocument: 'after' }
+        );
+        if (!rotated) {
+            throw new ApiError(409, "Refresh token was already used. Please retry with the latest session token.").asInfo();
+        }
+        return {
+            newAccessToken,
+            newRawRefreshToken,
+            userProfile: authUserProfile(user)
+        };
+    },
+    async logout(refreshToken, accessToken) {
+        if (refreshToken) {
+            try {
+                const decodedRefresh = await isValidRefreshToken(refreshToken);
+                await Session.updateOne(
+                    { _id: decodedRefresh.sessionId, user: decodedRefresh.userId },
+                    { $set: { isValid: false } }
+                );
+            } catch (error) {
+                if (!(error instanceof ApiError) || error.statusCode >= 500) {
+                    throw error;
+                }
+                if (error.statusCode === 409) {
+                    const { payload } = await jwtDecrypt(refreshToken, securityConfig.tokens.refreshTokenSecret);
+                    await Session.updateOne(
+                        { _id: payload.sessionId, user: payload.userId },
+                        { $set: { isValid: false } }
+                    );
+                }
+                AppLogger.warn("Ignoring invalid or expired refresh token during logout", { component: "auth-service", service: "logout" });
+            }
+        }
+        if (accessToken) {
+            let decodedAccess;
+            try {
+                ({ payload: decodedAccess } = await jwtDecrypt(accessToken, securityConfig.tokens.accessTokenSecret));
+            } catch {
+                decodedAccess = null;
+            }
+            if (
+                typeof decodedAccess?.userId === "string" &&
+                mongoose.isValidObjectId(decodedAccess.userId) &&
+                typeof decodedAccess?.sessionId === "string" &&
+                mongoose.isValidObjectId(decodedAccess.sessionId)
+            ) {
+                await Session.updateOne(
+                    { _id: decodedAccess.sessionId, user: decodedAccess.userId },
+                    { $set: { isValid: false } }
+                );
+            }
+            const remainingSeconds = Number(decodedAccess?.exp) - Math.floor(Date.now() / 1000);
+            if (remainingSeconds > 0) {
+                await CacheService.set(
+                    CACHE_KEYS.BLACKLIST_TOKEN(accessToken),
+                    "true",
+                    Math.ceil(remainingSeconds)
+                );
+            }
+        }
+    },
+    async logoutAll(userId) {
+        if (!userId) {
+            throw new ApiError(400, "User context identifier is required for global logout request.").asWarn();
+        }
+        const userIdString = userId.toString();
+        await runInTransaction(async (dbSession) => {
+            const user = await User.findById(userIdString).session(dbSession);
+            if (!user) {
+                throw new ApiError(404, "User account no longer exists.");
+            }
+            user.tokenVersion += 1;
+            await user.save({ session: dbSession });
+            await Session.updateMany({ user: userIdString }, { $set: { isValid: false } }).session(dbSession);
+        });
+    },
+    async generatePasswordResetToken(email) {
+        if (!email || typeof email !== 'string') return null;
+        const normalizedEmail = email.toLocaleLowerCase().trim();
+        const user = await User.findOne({ email: normalizedEmail }).select("_id +password");
+        if (!hasPasswordCredential(user)) {
+            return null;
+        }
+        const userIdString = user._id.toString();
+        const rateLimitKey = CACHE_KEYS.PASSWORD_RESET_RATE_LIMIT(userIdString);
+        const accepted = await CacheService.setIfAbsent(
+            rateLimitKey,
+            "1",
+            CACHE_TTL.PASSWORD_RESET_RATE_LIMIT
+        );
+        if (!accepted) {
+            throw new ApiError(429, "Too many password reset attempts. Please wait a minute before requesting another link.").asWarn();
+        }
+        const rawResetToken = crypto.randomBytes(32).toString("hex");
+        const hashedToken = crypto.createHash("sha256").update(rawResetToken).digest("hex");
+        await CacheService.set(CACHE_KEYS.PASSWORD_RESET_TOKEN(hashedToken), userIdString, CACHE_TTL.PASSWORD_RESET_TOKEN);
+        return rawResetToken;
+    },
+    async resetPassword(rawToken, newPassword) {
+        if (!rawToken || typeof rawToken !== 'string') {
+            throw new ApiError(400, "Invalid token format.").asWarn();
+        }
+        const hashedToken = crypto.createHash("sha256").update(rawToken).digest("hex");
+        const tokenKey = CACHE_KEYS.PASSWORD_RESET_TOKEN(hashedToken);
+        const userId = await CacheService.get(tokenKey);
+        if (!userId) {
+            throw new ApiError(400, "Password reset token is invalid or has expired.").asWarn();
+        }
+        const OldTTL = await CacheService.getTTL(tokenKey);
+        const claimedUserId = await CacheService.getDel(tokenKey);
+        if (!claimedUserId || claimedUserId !== userId) {
+            throw new ApiError(400, "Password reset token is invalid or has expired.").asWarn();
+        }
+        try {
+            await runInTransaction(async (dbSession) => {
+                const user = await User.findById(userId).select("+password").session(dbSession);
+                if (!user) {
+                    throw new ApiError(404, "User account no longer exists.");
+                }
+                user.password = newPassword;
+                user.tokenVersion += 1;
+                await user.save({ session: dbSession });
+                await Session.updateMany({ user: userId }, { isValid: false }).session(dbSession);
+            });
+        } catch (error) {
+            if (OldTTL !== null) {
+                await CacheService.set(tokenKey, userId, Math.max(1, OldTTL));
+            }
+            if (error instanceof ApiError) throw error;
+            const dbFault = new ApiError(500, "Failed to update user's credentials due to an internal server issue.");
+            dbFault.cause = error;
+            throw dbFault;
+        }
+    },
+    async changePassword(userId, currentPassword, newPassword) {
+        if (!userId || !currentPassword || !newPassword) {
+            throw new ApiError(400, "All fields are required.").asWarn();
+        }
+        const userIdString = userId.toString();
+        const userPreCheck = await User.findById(userIdString).select("+password");
+        if (!userPreCheck) {
+            throw new ApiError(404, "User account not found.");
+        }
+        if (!hasPasswordCredential(userPreCheck)) {
+            throw new ApiError(400, "This account does not have a password set. Please complete password setup first.").asWarn();
+        }
+        const isMatch = await userPreCheck.isPasswordCorrect(currentPassword);
+        if (!isMatch) {
+            throw new ApiError(401, "The current password provided is incorrect.").asWarn();
+        }
+        const isSamePassword = await userPreCheck.isPasswordCorrect(newPassword);
+        if (isSamePassword) {
+            throw new ApiError(400, "New password cannot be the same as your current password.").asWarn();
+        }
+        await runInTransaction(async (dbSession) => {
+            const user = await User.findById(userIdString).session(dbSession);
+            if (!user) {
+                throw new ApiError(404, "User account no longer exists.");
+            }
+            user.password = newPassword;
+            user.tokenVersion += 1;
+            await user.save({ session: dbSession });
+            await Session.updateMany({ user: user._id }, { isValid: false }).session(dbSession);
+        });
+    },
+        async verifyEmail(rawToken, userAgent, ipAddress) {
+        if (!rawToken || typeof rawToken !== "string") {
+            throw new ApiError(400, "Invalid or missing verification token.").asWarn();
+        }
+        const hashedToken = crypto.createHash("sha256").update(rawToken).digest("hex");
+        const tokenKey = CACHE_KEYS.EMAIL_VERIFICATION_TOKEN(hashedToken);
+        const userId = await CacheService.getDel(tokenKey);
+        if (!userId) {
+            throw new ApiError(400, "Verification token is invalid or has expired.").asWarn();
+        }
+        const user = await User.findById(userId);
+        if (!user) {
+            throw new ApiError(404, "User account no longer exists.").asError();
+        }
+        if (user.isEmailVerified) {
+            throw new ApiError(400, "This email address has already been verified.").asWarn();
+        }
+        user.isEmailVerified = true;
+        await user.save();
+        let verifyResult;
+        await runInTransaction(async (dbSession) => {
+            await enforceSessionCap(user._id, dbSession);
+            const preGeneratedSessionId = new mongoose.Types.ObjectId();
+            const accessToken = await user.generateAccessToken(preGeneratedSessionId);
+            const rawRefreshToken = await user.generateRefreshToken(preGeneratedSessionId);
+            const expiryMs = securityConfig.tokens.refreshTokenExpiry * 1000;
+            const expiresAt = new Date(Date.now() + expiryMs);
+            await Session.create([{
+                _id: preGeneratedSessionId,
+                user: user._id,
+                hashedRefreshToken: rawRefreshToken,
+                userAgent: userAgent || "unknown",
+                ipAddress: ipAddress || "unknown",
+                expiresAt: expiresAt
+            }], { session: dbSession });
+            verifyResult = {
+                accessToken,
+                rawRefreshToken,
+                userProfile: authUserProfile(user)
+            };
+        });
+        return verifyResult;
+    },
+    async sendEmailVerificationToken(email) {
+        if (!email || typeof email !== 'string') {
+            throw new ApiError(400, "Invalid email address.").asWarn();
+        }
+        const normalizedEmail = email.toLocaleLowerCase().trim();
+        const user = await User.findOne({ email: normalizedEmail }).select("_id provider isEmailVerified");
+        if (!user) {
+            throw new ApiError(404, "User account with email no longer exist.");
+        }
+        if (user.provider !== GET_USER_PROVIDER.LOCAL || user.isEmailVerified) {
+            throw new ApiError(403, "User email is already verified.").asWarn();
+        }
+        const rateLimitKey = CACHE_KEYS.EMAIL_VERIFICATION_RATE_LIMIT(normalizedEmail);
+        const accepted = await CacheService.setIfAbsent(
+            rateLimitKey,
+            "1",
+            CACHE_TTL.EMAIL_VERIFICATION_RATE_LIMIT
+        );
+        if (!accepted) {
+            throw new ApiError(429, "Too many email verification attempts. Please wait a minute before requesting another link.").asWarn();
+        }
+        const userIdString = user._id.toString();
+        const rawVerificationToken = crypto.randomBytes(32).toString("hex");
+        const hashedToken = crypto.createHash("sha256").update(rawVerificationToken).digest("hex");
+        await CacheService.set(CACHE_KEYS.EMAIL_VERIFICATION_TOKEN(hashedToken), userIdString, CACHE_TTL.EMAIL_VERIFICATION_TOKEN);
+        const verificationUrl = `${serverConfig.frontendUrl}/verify-email?token=${rawVerificationToken}`;
+        await mainQueue.add(
+            GET_JOB_NAME.sendVerificationEmail,
+            { encryptedPayload: await encryptQueuePayload({ email: normalizedEmail, verificationUrl }) }
+        );
+        return null;
+    },
+};
+```
+
 ## File: src/modules/battle/battle.service.js
 ```javascript
 import { randomInt, randomUUID } from "node:crypto";
@@ -7425,14 +10585,13 @@ import {
     redisCall
 } from "./battle.redis.js";
 import { cancelMatchmaking } from "./battle.matchmaking-cancel.js";
-import { redis } from "../../../config/redis.js";
 import {
     getUserBadges,
     getChampionsList,
     syncBadgesToRedis,
     REDIS_KEYS,
     resolveEquippedStyle
-} from "./badge.redis.js";
+} from "../profile/badges/badge.redis.js";
 const USER_KEY_PREFIX = "battle:user:";
 const removeJob = async (jobId) => {
     if (!jobId) return;
@@ -7582,33 +10741,6 @@ const emitBattleStarted = async (battleId, players, subjectCode, chapter, questi
         throw error;
     }
 };
-export async function updateEquippedBadgeStyle(userId, badgeSlug) {
-    const uid = String(userId);
-    const current = await getUserBadges(uid);
-    // SECURITY FIX: Strictly validate the slug against allowed constants
-    if (badgeSlug !== null && badgeSlug !== undefined && badgeSlug !== "") {
-        if (typeof badgeSlug !== 'string' || !Object.values(BADGE_SLUGS).includes(badgeSlug)) {
-            throw new ApiError(400, "Invalid badge style requested.");
-        }
-        const holdsBadge = current.badges.some((b) => b.slug === badgeSlug);
-        if (!holdsBadge) {
-            throw new ApiError(400, "You do not currently hold this badge.");
-        }
-    }
-    const normalizedStyle = badgeSlug === undefined || badgeSlug === "" ? null : badgeSlug;
-    // 1. Update the preference in MongoDB
-    await User.updateOne({ _id: uid }, { $set: { activeBadgeStyle: normalizedStyle } });
-    // 2. PERFORMANCE FIX: Update ONLY this user in Redis (O(1) instead of O(N))
-    if (current.badges.length > 0) {
-        const resolvedStyle = resolveEquippedStyle(normalizedStyle, current.badges);
-        const payload = { badges: current.badges, equippedStyle: resolvedStyle };
-        await redis.hset(REDIS_KEYS.ACTIVE_BY_USER, uid, JSON.stringify(payload));
-    } else {
-        // If they somehow have no badges, ensure they aren't in the hash
-        await redis.hdel(REDIS_KEYS.ACTIVE_BY_USER, uid);
-    }
-    return getUserBadges(uid);
-}
 export const BattleService = {
     async start({ user, subjectCode, chapter, requestId }) {
         const userId = user?._id?.toString();
@@ -8453,73 +11585,6 @@ export const createBattleState = ({
 };
 ```
 
-## File: src/modules/battle/battle.validator.js
-```javascript
-import { z } from "zod";
-import { BATTLE_ANSWER_KEYS, BATTLE_CHAT, BATTLE_QUESTION_COUNT } from "./battle.constants.js";
-const subjectCode = z.string().trim().min(1).max(32);
-const matchmakingRequestId = z.string().regex(/^[A-Za-z0-9_-]{8,96}$/);
-const answerKey = z.enum(BATTLE_ANSWER_KEYS);
-const chatMessage = z.string().trim().min(1).max(BATTLE_CHAT.MAX_MESSAGE_LENGTH);
-export const cancelSearchPayloadSchema = z.object({
-    request_id: matchmakingRequestId
-});
-export const BattleValidator = {
-    startSchema: z.object({
-        body: z.object({
-            subject_code: subjectCode,
-            chapter: z.number().int().positive(),
-            request_id: matchmakingRequestId.optional()
-        })
-    }),
-    cancelSearchSchema: z.object({
-        body: cancelSearchPayloadSchema
-    }),
-    submitAnswerSchema: z.object({
-        question_index: z.number().int().min(0).max(BATTLE_QUESTION_COUNT - 1),
-        answer: answerKey
-    }),
-    chatMessageSchema: z.object({
-        message: chatMessage,
-        client_message_id: z.string().trim().min(8).max(96).optional()
-    })
-};
-```
-
-## File: src/modules/battle-friend/battle-friend.controller.js
-```javascript
-import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
-import { ApiResponse } from "../../utils/ApiResponse.js";
-import { ApiError } from "../../utils/ApiError.js";
-import { FriendBattleService } from "./battle-friend.service.js";
-export const FriendBattleController = {
-    create: asyncHandler(async (req, res) => {
-        const { user_id: targetId, subject_code: subjectCode, chapter } = req.body;
-        if (!targetId || !subjectCode || chapter === undefined || chapter === null) {
-            throw new ApiError(400, "Battle request details are required.");
-        }
-        return res.status(201).json(new ApiResponse(201, await FriendBattleService.create(req.user._id, targetId, subjectCode, chapter), "Battle request sent."));
-    }),
-    cancel: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await FriendBattleService.cancel(req.user._id, req.params.requestId), "Battle request cancelled."))),
-    accept: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await FriendBattleService.accept(req.user._id, req.params.requestId), "Battle started."))),
-    reject: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await FriendBattleService.reject(req.user._id, req.params.requestId), "Battle request rejected.")))
-};
-```
-
-## File: src/modules/battle-friend/battle-friend.routes.js
-```javascript
-import { Router } from "express";
-import { authenticateUser } from "../../middlewares/auth.middleware.js";
-import { FriendBattleController } from "./battle-friend.controller.js";
-export const friendBattleRouter = Router();
-friendBattleRouter.use(authenticateUser);
-friendBattleRouter.post("/", FriendBattleController.create);
-friendBattleRouter.post("/:requestId/accept", FriendBattleController.accept);
-friendBattleRouter.post("/:requestId/reject", FriendBattleController.reject);
-friendBattleRouter.post("/:requestId/cancel", FriendBattleController.cancel);
-friendBattleRouter.delete("/:requestId", FriendBattleController.cancel);
-```
-
 ## File: src/modules/battle-friend/battle-friend.service.js
 ```javascript
 /*
@@ -8548,9 +11613,10 @@ const requesterIndexTtl = ttl + 30;
 const claimInviteScript = `
 local invite = redis.call('GET', KEYS[1])
 if not invite then return nil end
+local pttl = redis.call('PTTL', KEYS[1])
 redis.call('DEL', KEYS[1])
-redis.call('SET', KEYS[2], invite, 'EX', ARGV[1])
-return invite
+redis.call('SET', KEYS[2], invite, 'PX', pttl)
+return {invite, tostring(pttl)}
 `;
 export const FriendBattleService = {
     async create(userId, targetId, subjectCode, chapter) {
@@ -8635,25 +11701,31 @@ export const FriendBattleService = {
         return { requestId, matchId: requestId, online, expiresIn: ttl, expiresAt };
     },
     async cancel(userId, requestId) {
-        const raw = await redis.eval(
+        const rawResult = await redis.eval(
             claimInviteScript,
             2,
             key(requestId),
             processingKey(requestId),
-            "300"
+            "300000" // 300 seconds in milliseconds for PX
         );
-        if (!raw) {
+        if (!rawResult) {
             if (await redis.exists(processingKey(requestId))) {
                 throw new ApiError(409, "Battle invitation is already being processed.");
             }
             return { requestId, status: "expired" };
         }
+        const raw = rawResult[0];
+        const remainingPttl = Number(rawResult[1]);
         const request = JSON.parse(raw);
         if (request.from !== String(userId)) {
-            await redis.set(key(requestId), raw, "EX", ttl, "NX");
+            // FIX: Restore the exact remaining TTL instead of resetting to 120s
+            if (remainingPttl > 0) {
+                await redis.set(key(requestId), raw, "PX", remainingPttl, "NX");
+            }
             await redis.del(processingKey(requestId));
             throw new ApiError(403, "Only the requester can cancel this request.");
         }
+        // ... (rest of the function remains exactly the same) ...
         try {
             await redis.srem(requesterIndexKey(userId), requestId);
             await NotificationService.resolveFriendBattleRequest(requestId, userId, "friend_battle_abandoned", "cancelled");
@@ -8845,38 +11917,6 @@ export const FriendBattleService = {
 };
 ```
 
-## File: src/modules/chat/chat.constants.js
-```javascript
-export const CHAT_CONFIG = Object.freeze({
-    MAX_MESSAGE_LENGTH: 500,
-    RATE_LIMIT: 50,
-    RATE_WINDOW_SECONDS: 60,
-    HISTORY_LIMIT: 100
-});
-```
-
-## File: src/modules/chat/chat.controller.js
-```javascript
-import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
-import { ApiResponse } from "../../utils/ApiResponse.js";
-import { ChatService } from "./chat.service.js";
-export const ChatController = {
-    list: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await ChatService.list(req.user._id, req.params.userId), "Chat loaded."))),
-    send: asyncHandler(async (req, res) => res.status(201).json(new ApiResponse(201, await ChatService.send(req.user._id, req.params.userId, req.body.text), "Message sent.")))
-};
-```
-
-## File: src/modules/chat/chat.routes.js
-```javascript
-import { Router } from "express";
-import { authenticateUser } from "../../middlewares/auth.middleware.js";
-import { ChatController } from "./chat.controller.js";
-export const chatRouter = Router();
-chatRouter.use(authenticateUser);
-chatRouter.get("/:userId", ChatController.list);
-chatRouter.post("/:userId", ChatController.send);
-```
-
 ## File: src/modules/chat/chat.service.js
 ```javascript
 import { Chat } from "../../models/chat.model.js";
@@ -8983,48 +12023,39 @@ export const ChatService = {
         const participants = pair(senderId, recipientId);
         const key = chatKey(senderId, recipientId);
         const message = { sender: senderId, text: text.trim() };
-        const existingChat = await Chat.findOne({
-            $or: [{ chatKey: key }, { participants }]
-        }).select("_id").lean();
-        const chat = await Chat.findOneAndUpdate(
-            existingChat ? { _id: existingChat._id } : { chatKey: key },
-            { $set: { chatKey: key }, $setOnInsert: { participants }, $push: { messages: { $each: [message], $slice: -CHAT_CONFIG.HISTORY_LIMIT } } },
-            { upsert: true, returnDocument:'after', setDefaultsOnInsert: true }
-        ).lean();
-        const actor = await User.findById(senderId).select("username").lean();
-        if (!(await this.isViewingConversation(recipientId, senderId))) {
-            await NotificationService.create({
-                recipient: recipientId,
-                actor: senderId,
-                type: "friend_chat",
-                payload: { senderId: String(senderId), username: actor?.username || "" }
-            });
+        // src/modules/chat/chat.service.js (Inside the send method)
+        let chat;
+        const updatePayload = {
+            $set: { chatKey: key },
+            $setOnInsert: { participants },
+            $push: { messages: { $each: [message], $slice: -CHAT_CONFIG.HISTORY_LIMIT } }
+        };
+        try {
+            chat = await Chat.findOneAndUpdate(
+                existingChat ? { _id: existingChat._id } : { chatKey: key },
+                updatePayload,
+                { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
+            ).lean();
+        } catch (error) {
+            if (error?.code === 11000) {
+                // Race condition caught: The other request created it first. 
+                // Fallback to finding the newly created chat and pushing the message.
+                const fallbackChat = await Chat.findOne({ $or: [{ chatKey: key }, { participants }] }).select("_id").lean();
+                if (fallbackChat) {
+                    chat = await Chat.findByIdAndUpdate(
+                        fallbackChat._id,
+                        { $push: { messages: { $each: [message], $slice: -CHAT_CONFIG.HISTORY_LIMIT } } },
+                        { returnDocument: 'after' }
+                    ).lean();
+                }
+            } else {
+                throw error;
+            }
         }
         return normalizeMessages([chat.messages.at(-1)])[0];
     },
     list(userId, otherId) { return this.snapshot(userId, otherId); },
 };
-```
-
-## File: src/modules/leaderboard/leaderboard.controller.js
-```javascript
-import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
-import { ApiResponse } from "../../utils/ApiResponse.js";
-import { LeaderboardService } from "./leaderboard.service.js";
-export const LeaderboardController = {
-    top: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await LeaderboardService.top(), "Leaderboard loaded."))),
-    me: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await LeaderboardService.me(req.user._id), "Leaderboard position loaded.")))
-};
-```
-
-## File: src/modules/leaderboard/leaderboard.routes.js
-```javascript
-import { Router } from "express";
-import { authenticateUser } from "../../middlewares/auth.middleware.js";
-import { LeaderboardController } from "./leaderboard.controller.js";
-export const leaderboardRouter = Router();
-leaderboardRouter.get("/", LeaderboardController.top);
-leaderboardRouter.get("/me", authenticateUser, LeaderboardController.me);
 ```
 
 ## File: src/modules/leaderboard/leaderboard.service.js
@@ -9037,47 +12068,79 @@ import { isStreakActive } from "../../utils/streak.js";
 import { attachBadgesToUsers } from "../../utils/enrichBadges.js";
 import { getUsersBadgeMap } from "../profile/badges/badge.redis.js";
 const TOP_LIMIT = 10;
+const countValue = (value) => Math.max(0, Number(value) || 0);
+export const buildLeaderboardBattleStats = (report) => {
+    const answeredQuestions = countValue(report?.performance?.answered_questions);
+    const correctAnswers = countValue(report?.performance?.correct_answers);
+    return {
+        totalBattles: countValue(report?.battle_count?.total),
+        wins: countValue(report?.battle_count?.win),
+        losses: countValue(report?.battle_count?.losses),
+        draws: countValue(report?.battle_count?.draw),
+        answeredQuestions,
+        correctAnswers,
+        wrongAnswers: countValue(report?.performance?.wrong_answers),
+        accuracy: answeredQuestions
+            ? Math.round((correctAnswers / answeredQuestions) * 10000) / 100
+            : 0
+    };
+};
 export const LeaderboardService = {
+    // NEW CODE:
     async top(limit = TOP_LIMIT) {
         const safeLimit = Math.max(1, Math.min(TOP_LIMIT, Number(limit) || TOP_LIMIT));
-        const [leaderboard] = await BattleReport.aggregate([
+        // 1. Fetch top leaders efficiently (Filter active users DURING the join)
+        const leadersRaw = await BattleReport.aggregate([
+            { $match: { battle_points: { $gt: 0 } } },
+            { $sort: { battle_points: -1, user_id: 1 } },
+            { $limit: safeLimit * 3 }, // Fetch extra to account for banned users
+            {
+                $lookup: {
+                    from: User.collection.name,
+                    let: { userId: "$user_id" },
+                    pipeline: [
+                        { $match: { $expr: { $eq: ["$_id", "$$userId"] }, status: "ACTIVE" } },
+                        { $project: { username: 1, avatar: 1 } }
+                    ],
+                    as: "user"
+                }
+            },
+            { $unwind: "$user" }, // Filters out inactive users
+            { $limit: safeLimit },
+            {
+                $project: {
+                    _id: 0,
+                    userId: "$user._id",
+                    username: "$user.username",
+                    avatarUrl: { $ifNull: ["$user.avatar.url", null] },
+                    battleScore: "$battle_points"
+                }
+            }
+        ]);
+        // 2. Fetch total count separately (Much faster than $facet)
+        const countResult = await BattleReport.aggregate([
             { $match: { battle_points: { $gt: 0 } } },
             {
                 $lookup: {
                     from: User.collection.name,
-                    localField: "user_id",
-                    foreignField: "_id",
+                    let: { userId: "$user_id" },
+                    pipeline: [
+                        { $match: { $expr: { $eq: ["$_id", "$$userId"] }, status: "ACTIVE" } },
+                        { $project: { _id: 1 } }
+                    ],
                     as: "user"
                 }
             },
             { $unwind: "$user" },
-            { $match: { "user.status": "ACTIVE" } },
-            {
-                $facet: {
-                    leaders: [
-                        { $sort: { battle_points: -1, user_id: 1 } },
-                        { $limit: safeLimit },
-                        {
-                            $project: {
-                                _id: 0,
-                                userId: "$user._id",
-                                username: "$user.username",
-                                avatarUrl: { $ifNull: ["$user.avatar.url", null] },
-                                battleScore: "$battle_points"
-                            }
-                        }
-                    ],
-                    count: [{ $count: "total" }]
-                }
-            }
+            { $count: "total" }
         ]);
-        const leaders = (leaderboard?.leaders || []).map((entry, index) => ({
+        const positiveCount = countResult[0]?.total || 0;
+        const leaders = leadersRaw.map((entry, index) => ({
             ...entry,
             userId: String(entry.userId),
             position: index + 1,
             battleScore: Number(entry.battleScore) || 0
         }));
-        const positiveCount = leaderboard?.count?.[0]?.total || 0;
         const zeroUsers = leaders.length < safeLimit
             ? await User.find({
                 status: "ACTIVE",
@@ -9102,10 +12165,20 @@ export const LeaderboardService = {
     },
     async me(userId) {
         const user = await User.findOne({ _id: userId, status: "ACTIVE" }).select("_id").lean();
-        if (!user) return { position: null, battleScore: 0, totalPlayers: 0, badge: null };
+        if (!user) {
+            return {
+                position: null,
+                battleScore: 0,
+                totalPlayers: 0,
+                battleStats: buildLeaderboardBattleStats(null),
+                badge: null
+            };
+        }
         const [totalPlayers, report] = await Promise.all([
             User.countDocuments({ status: "ACTIVE" }),
-            BattleReport.findOne({ user_id: userId }).select("battle_points streak").lean()
+            BattleReport.findOne({ user_id: userId })
+                .select("battle_points battle_count performance streak")
+                .lean()
         ]);
         const score = Number(report?.battle_points || 0);
         const [positionResult] = await BattleReport.aggregate([
@@ -9143,34 +12216,11 @@ export const LeaderboardService = {
             longestStreak: Number(report?.streak?.longest_streak || 0),
             lastMatchDate: lastMatchDate || null,
             timezone,
+            battleStats: buildLeaderboardBattleStats(report),
             badge: badgePayload
         };
     },
 };
-```
-
-## File: src/modules/notification/notification.controller.js
-```javascript
-import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
-import { ApiResponse } from "../../utils/ApiResponse.js";
-import { NotificationService } from "./notification.service.js";
-export const NotificationController = {
-    list: asyncHandler(async (req, res) => res.json(new ApiResponse(200,
-        await NotificationService.list(req.user._id), "Notifications loaded."))),
-    markSeen: asyncHandler(async (req, res) => res.json(new ApiResponse(200,
-        await NotificationService.markSeen(req.user._id, req.body?.ids), "Notifications marked as seen.")))
-};
-```
-
-## File: src/modules/notification/notification.routes.js
-```javascript
-import { Router } from "express";
-import { authenticateUser } from "../../middlewares/auth.middleware.js";
-import { NotificationController } from "./notification.controller.js";
-export const notificationRouter = Router();
-notificationRouter.use(authenticateUser);
-notificationRouter.get("/", NotificationController.list);
-notificationRouter.post("/seen", NotificationController.markSeen);
 ```
 
 ## File: src/modules/notification/notification.service.js
@@ -9310,23 +12360,49 @@ export const NotificationService = {
             chatSenders.add(senderId);
             return true;
         });
-        return Promise.all(deduplicated.map(async (item) => {
-            if (item.type !== "friend_battle_request" || !item.payload?.requestId) return item;
-            const active = await redis.exists(`battle:friend-request:${item.payload.requestId}`);
-            if (active) return item;
-            await Notification.updateOne({ _id: item._id, type: item.type }, {
-                $set: {
-                    type: "friend_battle_abandoned",
-                    "payload.abandoned": true,
-                    "payload.terminalReason": "expired"
+        // src/modules/notification/notification.service.js (Replace the return Promise.all block in list method)
+        const battleRequestItems = deduplicated.filter(
+            (item) => item.type === "friend_battle_request" && item.payload?.requestId
+        );
+        const otherItems = deduplicated.filter(
+            (item) => !(item.type === "friend_battle_request" && item.payload?.requestId)
+        );
+        if (battleRequestItems.length > 0) {
+            // 1. Batch Redis checks using Pipeline (1 network trip)
+            const pipeline = redis.pipeline();
+            for (const item of battleRequestItems) {
+                pipeline.exists(`battle:friend-request:${item.payload.requestId}`);
+            }
+            const results = await pipeline.exec();
+            // 2. Prepare bulk DB updates for expired requests
+            const bulkUpdates = [];
+            for (let i = 0; i < battleRequestItems.length; i++) {
+                const item = battleRequestItems[i];
+                const isActive = results[i][1] === 1;
+                if (!isActive) {
+                    bulkUpdates.push({
+                        updateOne: {
+                            filter: { _id: item._id },
+                            update: {
+                                $set: {
+                                    type: "friend_battle_abandoned",
+                                    "payload.abandoned": true,
+                                    "payload.terminalReason": "expired"
+                                }
+                            }
+                        }
+                    });
+                    // Mutate the item in memory for the response
+                    item.type = "friend_battle_abandoned";
+                    item.payload = { ...item.payload, abandoned: true, terminalReason: "expired" };
                 }
-            });
-            return {
-                ...item,
-                type: "friend_battle_abandoned",
-                payload: { ...item.payload, abandoned: true, terminalReason: "expired" }
-            };
-        }));
+            }
+            // 3. Execute all DB updates in one batch
+            if (bulkUpdates.length > 0) {
+                await Notification.bulkWrite(bulkUpdates);
+            }
+        }
+        return otherItems.concat(battleRequestItems);
     },
     async markSeen(recipient, ids = null) {
         const filter = { recipient };
@@ -9351,44 +12427,6 @@ export const NotificationService = {
         } catch { /* socket delivery is best effort; MongoDB is the source of truth */ }
     }
 };
-```
-
-## File: src/modules/user/user.controller.js
-```javascript
-import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
-import { ApiResponse } from "../../utils/ApiResponse.js";
-import { UserService } from "./user.service.js";
-export const UserController = {
-    me: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.profile(req.user._id), "Profile loaded."))),
-    publicProfile: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.publicProfile(req.params.userId, req.user._id), "Profile loaded."))),
-    friends: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.friends(req.user._id), "Friends loaded."))),
-    search: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.search(req.user._id, req.body?.username), "Users found."))),
-    update: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.updateProfile(req.user._id, req.body, req.avatar), "Profile updated."))),
-    request: asyncHandler(async (req, res) => res.status(201).json(new ApiResponse(201, await UserService.requestFriend(req.user._id, req.params.userId), "Friend request sent."))),
-    cancelRequest: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.cancelFriendRequest(req.user._id, req.params.userId), "Friend request cancelled."))),
-    respond: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.respondFriend(req.user._id, req.params.userId, req.body.accept === true), "Friend request updated."))),
-    remove: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.unfriend(req.user._id, req.params.userId), "Friend removed.")))
-};
-```
-
-## File: src/modules/user/user.routes.js
-```javascript
-import { Router } from "express";
-import { authenticateUser } from "../../middlewares/auth.middleware.js";
-import { handleAvatarUpload } from "../../middlewares/upload.middleware.js";
-import { UserController } from "./user.controller.js";
-export const userRouter = Router();
-userRouter.use(authenticateUser);
-userRouter.get("/me", UserController.me);
-userRouter.get("/friends", UserController.friends);
-userRouter.post("/search", UserController.search);
-userRouter.patch("/me", handleAvatarUpload, UserController.update);
-userRouter.get("/:userId/profile", UserController.publicProfile);
-userRouter.post("/:userId/friend-request", UserController.request);
-userRouter.post("/:userId/friend-response", UserController.respond);
-userRouter.delete("/:userId/friend-request", UserController.cancelRequest);
-userRouter.delete("/friends/:userId", UserController.remove);
-userRouter.delete("/:userId/friend", UserController.remove);
 ```
 
 ## File: src/modules/user/user.service.js
@@ -9435,7 +12473,7 @@ const replaceFriendRelation = async (ownerId, otherId, requestedBy, status, upda
                                 }
                             }
                         },
-                            [{ user: otherObjectId, status, requestedBy: requesterObjectId, updatedAt }]
+                        [{ user: otherObjectId, status, requestedBy: requesterObjectId, updatedAt }]
                     ]
                 }
             }
@@ -9491,12 +12529,12 @@ const validProfile = ({ institution, bio, gender, education_level, education_yea
         .filter(([, value]) => value !== undefined));
 };
 export const UserService = {
-    async profile(userId) { 
+    async profile(userId) {
         const user = await ensureUser(userId);
         const badgeMap = await getUsersBadgeMap([userId]);
-        return attachBadgesToUser(user, badgeMap); 
+        return attachBadgesToUser(user, badgeMap);
     },
-    async publicProfile(userId, viewerId = null) {
+        async publicProfile(userId, viewerId = null) {
         if (!mongoose.isValidObjectId(userId)) throw new ApiError(400, "User id is invalid.");
         const user = await User.findOne({ _id: userId, status: "ACTIVE" })
             .select("_id username avatar profile createdAt friends")
@@ -9511,8 +12549,12 @@ export const UserService = {
         let requestSentAt = null;
         if (viewerId && String(viewerId) !== String(userId)) {
             if (!mongoose.isValidObjectId(viewerId)) throw new ApiError(400, "User id is invalid.");
-            const viewer = await User.findById(viewerId).select("friends").lean();
-            const viewerEntry = relationFrom(viewer?.friends, userId);
+            // FIX: Use $elemMatch to fetch ONLY the specific friendship entry, saving massive RAM
+            const viewerDoc = await User.findOne(
+                { _id: viewerId, "friends.user": userId },
+                { "friends.$": 1 }
+            ).lean();
+            const viewerEntry = viewerDoc?.friends?.[0] || null;
             const targetEntry = relationFrom(targetFriends, viewerId);
             ({ friendStatus, friendshipStatus, requestSentAt } = resolveFriendStatus(
                 viewerEntry,
@@ -9540,15 +12582,25 @@ export const UserService = {
         const badgeMap = await getUsersBadgeMap([userId]);
         return attachBadgesToUser(finalUser, badgeMap);
     },
-    async friends(userId) {
+        async friends(userId) {
         const user = await ensureUser(userId);
         const ids = uniqueFriendIds(user.friends);
-        const profiles = await User.find({ _id: { $in: ids } }).select("_id username avatar profile friends").lean();
+        // FIX 1: Fetch profiles WITHOUT the heavy 'friends' array
+        const profiles = await User.find({ _id: { $in: ids } })
+            .select("_id username avatar profile")
+            .lean();
         const byId = new Map(profiles.map((item) => [String(item._id), item]));
+        // FIX 2: Fetch ONLY the reverse friendship entries in a single lightweight query
+        const reverseRelations = await User.find(
+            { _id: { $in: ids }, "friends.user": userId },
+            { _id: 1, "friends.$": 1 }
+        ).lean();
+        const reverseMap = new Map(reverseRelations.map(r => [String(r._id), r.friends?.[0] || null]));
         const friendsList = ids.map((otherId) => {
             const item = relation(user, otherId);
             const profile = byId.get(otherId) || null;
-            const otherEntry = relationFrom(profile?.friends, userId);
+            // FIX 3: Use the lightweight reverse map instead of loading the whole array
+            const otherEntry = reverseMap.get(otherId) || null;
             const status = resolveFriendStatus(item, otherEntry, userId, otherId);
             return {
                 ...item.toObject(),
@@ -9808,47 +12860,6 @@ export const UserService = {
 };
 ```
 
-## File: src/queues/main.queue.js
-```javascript
-import { Queue } from "bullmq";
-import { serverConfig } from "../config/env.js";
-import { QUEUE_NAME, redisConnectionOptions } from "../config/queue.js";
-import { AppLogger } from "../utils/logger.js";
-export const mainQueue = new Queue(QUEUE_NAME, {
-    connection: redisConnectionOptions,
-    defaultJobOptions: {
-        attempts: 3,
-        backoff: {
-            type: "exponential",
-            delay: 5000,
-        },
-        removeOnComplete: {
-            age: 24 * 3600,
-            count: 1000,
-        },
-        removeOnFail: {
-            age: 7 * 24 * 3600,
-            count: 5000,
-        },
-    }
-});
-// 3. Mount structural lifecycle event hooks and track readiness
-mainQueue.waitUntilReady()
-    .then(() => {
-        AppLogger.info("Redis BullMQ connection initialized and queue cluster ready", {
-            component: "main-queue",
-            service: serverConfig.serviceName,
-            queueName: mainQueue.name
-        });
-    })
-    .catch((err) => {
-        AppLogger.error("BullMQ infrastructure bootstrapping initialization failed", err, {
-            component: "main-queue"
-        });
-    });
-export const closeMainQueue = () => mainQueue.close();
-```
-
 ## File: src/routes/index.js
 ```javascript
 import express from "express";
@@ -9869,148 +12880,6 @@ mainRouter.use('/users', userRouter);
 mainRouter.use('/friend-battles', friendBattleRouter);
 mainRouter.use('/leaderboard', leaderboardRouter);
 mainRouter.use('/admin', adminRouter); // Add this line
-```
-
-## File: src/services/cache.service.js
-```javascript
-import { redis } from "../config/redis.js";
-import { AppLogger } from "../utils/logger.js";
-export const CacheService = {
-  async get(key) {
-    try {
-      const data = await redis.get(key);
-      if (!data) return null;
-      return data;
-    } catch (error) {
-      AppLogger.error(`Cache read operation failed for key: ${key}`, error);
-      throw error;
-    }
-  },
-  async getDel(key) {
-    try {
-      return await redis.getdel(key);
-    } catch (error) {
-      AppLogger.error(`Cache read-and-delete operation failed for key: ${key}`, error);
-      throw error;
-    }
-  },
-  async set(key, value, ttlInSeconds) {
-    if (!Number.isSafeInteger(ttlInSeconds) || ttlInSeconds <= 0) {
-      const error = new Error(`Cache injection rejected: Valid positive TTL duration is required. Found: ${ttlInSeconds}`);
-      AppLogger.error("Cache argument boundary violation detected", error, { key });
-      throw error;
-    }
-    try {
-      const stringifiedValue = typeof value === "object" ? JSON.stringify(value) : String(value);
-      await redis.set(key, stringifiedValue, "EX", ttlInSeconds);
-      return true;
-    } catch (error) {
-      AppLogger.error(`Cache write operation failed for key: ${key}`, error);
-      throw error;
-    }
-  },
-  async setIfAbsent(key, value, ttlInSeconds) {
-    if (!Number.isSafeInteger(ttlInSeconds) || ttlInSeconds <= 0) {
-      throw new Error(`Cache injection rejected: Valid positive TTL duration is required. Found: ${ttlInSeconds}`);
-    }
-    try {
-      const stringifiedValue = typeof value === "object" ? JSON.stringify(value) : String(value);
-      return (await redis.set(key, stringifiedValue, "EX", ttlInSeconds, "NX")) === "OK";
-    } catch (error) {
-      AppLogger.error(`Conditional cache write failed for key: ${key}`, error);
-      throw error;
-    }
-  },
-  async del(key) {
-    try {
-      const result = await redis.del(key);
-      return result > 0;
-    } catch (error) {
-      AppLogger.error(`Cache eviction failed for key: ${key}`, error);
-      throw error;
-    }
-  },
-  async exists(key) {
-    try {
-      const result = await redis.exists(key);
-      return result === 1;
-    } catch (error) {
-      AppLogger.error(`Cache existence check failed for key: ${key}`, error);
-      throw error;
-    }
-  },
-  async increment(key) {
-    try {
-      return await redis.incr(key);
-    } catch (error) {
-      AppLogger.error(`Cache atomic increment execution failed for key: ${key}`, error);
-      throw error;
-    }
-  },
-  async getTTL(key) {
-    try {
-      const ttl = await redis.ttl(key);
-      if (ttl === -2 || ttl === -1) {
-        return null;
-      }
-      return ttl; 
-    } catch (error) {
-      AppLogger.error(`Cache TTL extraction failed for key: ${key}`, error);
-      throw error;
-    }
-  }
-};
-```
-
-## File: src/services/streak.service.js
-```javascript
-import { BattleReport } from "../models/battleReport.model.js";
-import { BATTLE_TIMEZONE } from "../modules/battle/battle.constants.js";
-import { calculateStreak } from "../utils/streak.js";
-const MAX_STREAK_UPDATE_ATTEMPTS = 8;
-export const StreakService = {
-    async recordActivity(userId, activityDate = new Date()) {
-        try {
-            await BattleReport.updateOne(
-                { user_id: userId },
-                { $setOnInsert: { user_id: userId } },
-                { upsert: true }
-            );
-        } catch (error) {
-            if (error?.code !== 11000 || !await BattleReport.exists({ user_id: userId })) {
-                throw error;
-            }
-        }
-        for (let attempt = 0; attempt < MAX_STREAK_UPDATE_ATTEMPTS; attempt += 1) {
-            const report = await BattleReport.findOne({ user_id: userId })
-                .select("streak")
-                .lean();
-            if (!report) throw new Error("Could not load the activity streak report.");
-            const previous = report.streak || {};
-            const next = calculateStreak(previous, activityDate, BATTLE_TIMEZONE);
-            const previousCurrentStreak = Number(previous.currentStreak);
-            const result = await BattleReport.updateOne(
-                {
-                    user_id: userId,
-                    "streak.lastMatchDate": previous.lastMatchDate ?? null,
-                    "streak.currentStreak": Number.isFinite(previousCurrentStreak)
-                        ? previousCurrentStreak
-                        : { $exists: false }
-                },
-                {
-                    $set: {
-                        "streak.currentStreak": next.currentStreak,
-                        "streak.longest_streak": next.longest_streak,
-                        "streak.lastMatchDate": next.lastMatchDate,
-                        "streak.timezone": next.timezone
-                    }
-                }
-            );
-            if (result.matchedCount === 1) return next;
-        }
-        throw new Error("Could not record activity streak after concurrent update retries.");
-    }
-};
 ```
 
 ## File: src/socket/index.js
@@ -10294,1242 +13163,6 @@ export const createSocketServer = async (httpServer) => {
 };
 ```
 
-## File: src/utils/ApiError.js
-```javascript
-class ApiError extends Error {
-    constructor(
-        statusCode,
-        message = "Something went wrong.",
-        errors = [],
-        stack = ""
-    ) {
-        super(message)
-        this.statusCode = statusCode
-        this.data = null
-        this.success = false
-        this.errors = errors
-        this.severity = "error" // By default remain as error
-        if (stack) {
-            this.stack = stack
-        } else {
-            Error.captureStackTrace(this, this.constructor)
-        }
-    }
-    asWarn() { this.severity = "warn"; return this; }
-    asFatal() { this.severity = "fatal"; return this; }
-    asInfo() { this.severity = "info"; return this; }
-    asDebug() { this.severity = "debug"; return this; }
-    asError() { this.severity = "error"; return this; }
-}
-export { ApiError }
-```
-
-## File: src/utils/ApiResponse.js
-```javascript
-class ApiResponse{
-    constructor(statusCode,data,message="Success"){
-        this.statusCode=statusCode
-        this.data=data
-        this.message=message
-        this.success=statusCode<400
-    }
-}
-export {ApiResponse}
-```
-
-## File: src/utils/calculateBattlePoints.js
-```javascript
-/**
- * Calculates the points a player gains or loses in a single MCQ battle.
- * 
- * @param {string} outcome - The result of the match ('win', 'loss', or 'draw')
- * @param {number} correctCount - Number of correct answers
- * @param {number} wrongCount - Number of wrong or timed-out answers
- * @param {number} timeUsedSeconds - Time spent answering completed rounds
- * @param {number} totalTimeSeconds - Time budget for those completed rounds
- * @returns {number} Net points earned or lost (rounded to nearest integer)
- */
-const DEFAULT_TOTAL_TIME_SECONDS = 750;
-export function calculateBattlePoints(
-    outcome,
-    correctCount,
-    wrongCount,
-    timeUsedSeconds,
-    totalTimeSeconds = DEFAULT_TOTAL_TIME_SECONDS
-) {
-    if (!["win", "loss", "draw"].includes(outcome)) {
-        throw new TypeError("Battle outcome must be win, loss, or draw.");
-    }
-    if (![correctCount, wrongCount, timeUsedSeconds, totalTimeSeconds]
-        .every(Number.isFinite)
-        || correctCount < 0
-        || wrongCount < 0
-        || timeUsedSeconds < 0
-        || totalTimeSeconds < 0) {
-        throw new TypeError("Battle point inputs must be non-negative finite numbers.");
-    }
-    // 1. Determine base points from match outcome
-    let outcomePoints = 0;
-    if (outcome === 'win') outcomePoints = 15;
-    else if (outcome === 'draw') outcomePoints = 5;
-    else if (outcome === 'loss') outcomePoints = -10;
-    // 2. Calculate accuracy performance points
-    const accuracyPoints = (correctCount * 2) - (wrongCount * 1);
-    // 3. Calculate speed bonus based on remaining time
-    // Ensure time left doesn't accidentally go below 0 due to edge case latency
-    const timeLeft = Math.max(0, totalTimeSeconds - timeUsedSeconds);
-    const speedBonus = totalTimeSeconds === 0 ? 0 : (timeLeft / totalTimeSeconds) * 5;
-    // 4. Sum up total points earned in this specific match
-    let netMatchPoints = outcomePoints + accuracyPoints + speedBonus;
-    // Return the rounded integer (e.g., 42.3 becomes 42)
-    return Math.max(0, Math.round(netMatchPoints));
-}
-```
-
-## File: src/utils/cookieOptions.js
-```javascript
-import { serverConfig } from "../config/env.js";
-import { securityConfig } from "../config/env.js";
-const expiryMs = securityConfig.tokens.refreshTokenExpiry * 1000;
-export const cookieOptions = {
-    httpOnly: true, // Prevents XSS script read access
-    secure: serverConfig.env === "production", // HTTPS only in production
-    sameSite: "Lax",
-    maxAge: expiryMs,
-    path: "/" // Crucial: Explicitly defines the routing scope root
-};
-// FIXED: Clean export configuration built specifically for clearing actions safely
-export const clearCookieOptions = {
-    httpOnly: true,
-    secure: serverConfig.env === "production",
-    sameSite: "Lax",
-    path: "/"
-};
-```
-
-## File: src/utils/createRedisCommand.js
-```javascript
-import { waitForRedisReady } from "./waitForRedisReady.js";
-export const createRedisCommand = (client, timeoutMs = 10000) =>
-    async (...args) => {
-        await waitForRedisReady(client, timeoutMs);
-        return client.call(...args);
-    };
-```
-
-## File: src/utils/isValidRefreshToken.js
-```javascript
-import { User } from "../models/user.model.js";
-import { Session } from "../models/session.model.js";
-import { ApiError } from "./ApiError.js";
-import { securityConfig } from "../config/env.js";
-import mongoose from "mongoose";
-import { jwtDecrypt } from "jose";
-const isValidRefreshToken = async (userRefreshToken) => {
-  if (!userRefreshToken) {
-    throw new ApiError(401, "Refresh token is missing.");
-  }
-  let decodedPayload;
-  try {
-    const { payload } = await jwtDecrypt(
-      userRefreshToken,
-      securityConfig.tokens.refreshTokenSecret
-    );
-    decodedPayload = payload;
-  } catch {
-    throw new ApiError(401, "Refresh token is invalid or expired.");
-  }
-  if (
-    typeof decodedPayload?.sessionId !== "string" ||
-    !mongoose.isValidObjectId(decodedPayload.sessionId) ||
-    typeof decodedPayload?.userId !== "string" ||
-    !mongoose.isValidObjectId(decodedPayload.userId) ||
-    !Number.isSafeInteger(decodedPayload.tokenVersion)
-  ) {
-    throw new ApiError(401, "Malformed token structure payload.");
-  }
-  const [session, user] = await Promise.all([
-    Session.findOne({
-      _id: decodedPayload.sessionId,
-      user: decodedPayload.userId,
-      isValid: true,
-      expiresAt: { $gt: new Date() }
-    }),
-    User.findById(decodedPayload.userId).select("_id tokenVersion status")
-  ]);
-  if (!session) {
-    throw new ApiError(401, "Session has expired or been revoked.");
-  }
-  if (!user || user.status !== "ACTIVE" || decodedPayload.tokenVersion !== user.tokenVersion) {
-    throw new ApiError(401, "The user account or session is no longer active.");
-  }
-  const isMatched = await session.isRefreshTokenCorrect(userRefreshToken);
-  if (!isMatched) {
-    throw new ApiError(409, "Refresh token has already been rotated. Retry with the latest token.").asInfo();
-  }
-  return decodedPayload;
-};
-export { isValidRefreshToken };
-```
-
-## File: src/utils/logger.js
-```javascript
-import { getContextLogger } from "../config/context.js";
-export const AppLogger = {
-  info(message, metadata = {}) {
-    getContextLogger().info(metadata, message);
-  },
-  warn(message, metadata = {}) {
-    getContextLogger().warn(metadata, message);
-  },
-  debug(message, metadata = {}) {
-    getContextLogger().debug(metadata, message);
-  },
-  error(message, error, extraMetadata = {}) {
-    const logPayload = { ...extraMetadata };
-    if (error) logPayload.err = error instanceof Error ? error : new Error(String(error));
-    getContextLogger().error(logPayload, message);
-  },
-  fatal(message, error, extraMetadata = {}) {
-    const logPayload = { ...extraMetadata };
-    if (error) logPayload.err = error instanceof Error ? error : new Error(String(error));
-    getContextLogger().fatal(logPayload, message);
-  }
-};
-```
-
-## File: src/utils/queuePayload.js
-```javascript
-import { EncryptJWT, jwtDecrypt } from "jose";
-import { securityConfig } from "../config/env.js";
-const SYSTEM_SECRET = Buffer.from(securityConfig.systemSecret, "hex");
-export const encryptQueuePayload = (payload) =>
-    new EncryptJWT(payload)
-        .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
-        .encrypt(SYSTEM_SECRET);
-export const decryptQueuePayload = async (encryptedPayload) => {
-    const { payload } = await jwtDecrypt(encryptedPayload, SYSTEM_SECRET);
-    return payload;
-};
-```
-
-## File: src/utils/streak.js
-```javascript
-export const dateInTimezone = (date, timeZone) => {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-        timeZone,
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit"
-    }).formatToParts(date);
-    const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
-    return `${values.year}-${values.month}-${values.day}`;
-};
-export const daysBetweenDateKeys = (from, to) => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(from || "") || !/^\d{4}-\d{2}-\d{2}$/.test(to || "")) {
-        return null;
-    }
-    const fromTime = Date.parse(`${from}T00:00:00.000Z`);
-    const toTime = Date.parse(`${to}T00:00:00.000Z`);
-    if (!Number.isFinite(fromTime) || !Number.isFinite(toTime)) return null;
-    return (toTime - fromTime) / 86400000;
-};
-export const calculateStreak = (previous = {}, activityDate, timeZone) => {
-    const today = dateInTimezone(activityDate, timeZone);
-    const lastMatchDate = previous.lastMatchDate || null;
-    const current = Number.isFinite(Number(previous.currentStreak))
-        ? Number(previous.currentStreak)
-        : 0;
-    const longest = Number.isFinite(Number(previous.longest_streak))
-        ? Number(previous.longest_streak)
-        : 0;
-    let currentStreak = current;
-    if (!lastMatchDate) currentStreak = 1;
-    else if (today > lastMatchDate) {
-        currentStreak = daysBetweenDateKeys(lastMatchDate, today) === 1 ? current + 1 : 1;
-    }
-    const effectiveDate = lastMatchDate && today < lastMatchDate ? lastMatchDate : today;
-    return {
-        currentStreak,
-        longest_streak: Math.max(longest, currentStreak),
-        lastMatchDate: effectiveDate,
-        timezone: timeZone
-    };
-};
-export const isStreakActive = (streak = {}, now, timeZone) => {
-    const lastActivityDate = streak.lastMatchDate;
-    if (!lastActivityDate) return false;
-    const today = dateInTimezone(now, timeZone);
-    const daysSinceActivity = daysBetweenDateKeys(lastActivityDate, today);
-    return daysSinceActivity === 0 || daysSinceActivity === 1;
-};
-```
-
-## File: src/utils/transaction.js
-```javascript
-import mongoose from "mongoose";
-export const runInTransaction = async (work) => {
-    const session = await mongoose.startSession();
-    try {
-        let result;
-        await session.withTransaction(async () => {
-            result = await work(session);
-        });
-        return result;
-    } finally {
-        await session.endSession();
-    }
-};
-```
-
-## File: src/utils/waitForRedisReady.js
-```javascript
-export const waitForRedisReady = (client, timeoutMs = 10000) => {
-    if (client.status === "ready") return Promise.resolve();
-    if (client.status === "end") {
-        return Promise.reject(new Error("Redis connection has ended."));
-    }
-    return new Promise((resolve, reject) => {
-        let timer;
-        const cleanup = () => {
-            clearTimeout(timer);
-            client.removeListener("ready", onReady);
-            client.removeListener("end", onEnd);
-        };
-        const onReady = () => {
-            if (client.status !== "ready") return;
-            cleanup();
-            resolve();
-        };
-        const onEnd = () => {
-            cleanup();
-            reject(new Error("Redis connection ended before becoming ready."));
-        };
-        client.on("ready", onReady);
-        client.on("end", onEnd);
-        timer = setTimeout(() => {
-            cleanup();
-            reject(new Error(`Redis did not become ready within ${timeoutMs}ms.`));
-        }, timeoutMs);
-        timer.unref?.();
-        onReady();
-    });
-};
-```
-
-## File: src/validators/auth.validator.js
-```javascript
-import { z } from "zod";
-export const AuthValidator = {
-  registerSchema: z.object({
-    body: z.object({
-      username: z.string().trim().min(3, "Username must contain 3 characters."),
-      email: z.string().trim().toLowerCase().email("Invalid email address."),
-      password: z.string().trim().min(4, "Password must contain 4 characters.")
-    })
-  }),
-  loginSchema: z.object({
-    body: z.object({
-      email: z.string().trim().toLowerCase().email("Invalid email address."),
-      password: z.string().trim().min(4, "Invalid password.")
-    })
-  }),
-  resetPasswordSchema: z.object({
-    params: z.object({
-      token: z
-        .string()
-        .trim()
-        .length(64, "Invalid token format.") // 32 bytes in hex = 64 characters
-        .regex(/^[a-f0-9]+$/, "Invalid token format.") // Ensures it is a valid hex string
-    }),
-    body: z.object({
-      password: z
-        .string()
-        .trim()
-        .min(4, "Password must be at least 4 characters long.") // Upgraded for security
-        .max(100, "Password is too long.") // Prevents long password Denial of Service (DoS) attacks
-    })
-  }),
-  verifyEmailSchema: z.object({
-    params: z.object({
-      token: z
-        .string()
-        .trim()
-        .length(64, "Invalid token format.") // 32 bytes in hex = 64 characters
-        .regex(/^[a-f0-9]+$/, "Invalid token format.") // Ensures it is a valid hex string
-    }),
-  }),
-  forgotPasswordSchema: z.object({
-    body: z.object({
-      email: z.string().trim().toLowerCase().email("Invalid email address."),
-    })
-  }),
-  changePasswordSchema: z.object({
-    body: z.object({
-      currentPassword: z
-        .string()
-        .trim()
-        .min(4, "Password must be at least 4 characters long.") // Upgraded for security
-        .max(100, "Password is too long."), // Prevents long password Denial of Service (DoS) attacks
-      newPassword: z
-        .string()
-        .trim()
-        .min(4, "Password must be at least 4 characters long.") // Upgraded for security
-        .max(100, "Password is too long.") // Prevents long password Denial of Service (DoS) attacks
-    })
-  }),
-  emailSchema: z.object({
-    body: z.object({
-      email: z.string().trim().toLowerCase().email("Invalid email address.")
-    })
-  }),
-  setPasswordSchema: z.object({
-    body: z.object({
-      token: z.string().trim().min(1, "Setup token is required."),
-      password: z.string().trim().min(4, "Password must be at least 4 characters long.").max(100, "Password is too long.")
-    })
-  }),
-};
-```
-
-## File: src/workers/handlers/battle/bot-chat.handler.js
-```javascript
-import { randomUUID } from "node:crypto";
-import { AppLogger } from "../../../utils/logger.js";
-import {
-    BATTLE_BOT_CHAT,
-    BATTLE_CHAT,
-    BATTLE_EVENTS,
-    BATTLE_TTL_SECONDS
-} from "../../../modules/battle/battle.constants.js";
-import {
-    classifyBotChatIntent,
-    contextualizeBotChatCategory,
-    getBotChatCandidates,
-    getBotChatTypingDelay
-} from "../../../modules/battle/battle.bot-chat.dialogues.js";
-import {
-    APPEND_BOT_CHAT_SCRIPT,
-    BATTLE_KEYS,
-    RESERVE_BOT_CHAT_PHRASE_SCRIPT,
-    redisCall
-} from "../../../modules/battle/battle.redis.js";
-import {
-    scheduleBotChatSend
-} from "../../../modules/battle/battle.jobs.js";
-import { redis } from "../../../config/redis.js";
-import { emitBattlePlayers } from "./socketEmitter.js";
-const getBattleState = async (battleId) => {
-    const raw = await redis.get(BATTLE_KEYS.payload(battleId));
-    if (!raw) return null;
-    try {
-        return JSON.parse(raw);
-    } catch (error) {
-        AppLogger.error("Bot chat found corrupt battle state", error, {
-            component: "battle-bot-chat",
-            battleId
-        });
-        throw error;
-    }
-};
-const releaseBotChatLock = async (battleId, lockToken) => {
-    await redis.eval(
-        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0",
-        1,
-        BATTLE_KEYS.botChatPending(battleId),
-        lockToken
-    );
-};
-export const startBotChat = async ({
-    battleId,
-    botUserId,
-    humanUserId,
-    message,
-    category,
-    roundIndex,
-    proactive = false
-} = {}) => {
-    if (
-        typeof battleId !== "string" ||
-        (typeof category !== "string" && typeof message !== "string")
-    ) {
-        throw new TypeError("Bot-chat job payload is invalid.");
-    }
-    const state = await getBattleState(battleId);
-    if (
-        !state?.isBot ||
-        state.phase !== "active" ||
-        !state.botuserid ||
-        (botUserId && state.botuserid !== botUserId) ||
-        !state.bot_chat_personality
-    ) return;
-    const botId = state.botuserid;
-    const replyToUserId = proactive
-        ? state.players.find((playerId) => playerId !== botId)
-        : humanUserId;
-    if (!replyToUserId || replyToUserId === botId || !state.players.includes(replyToUserId)) return;
-    if (proactive && state.bot_can_proactively_chat !== true) return;
-    const lockToken = randomUUID();
-    const lockKey = BATTLE_KEYS.botChatPending(battleId);
-    const acquired = await redis.set(
-        lockKey,
-        lockToken,
-        "EX",
-        BATTLE_BOT_CHAT.CHAT_PENDING_TTL_SECONDS,
-        "NX"
-    );
-    if (!acquired) return;
-    let scheduled = false;
-    try {
-        let responseCategory = category;
-        if (!proactive && typeof message === "string") {
-            const recentEntries = await redis.lrange(BATTLE_KEYS.chat(battleId), -12, -1);
-            const recentMessages = recentEntries.map((entry) => {
-                try {
-                    return JSON.parse(entry);
-                } catch (error) {
-                    AppLogger.error("Bot chat found a corrupt chat-history entry", error, {
-                        component: "battle-bot-chat",
-                        battleId
-                    });
-                    throw error;
-                }
-            });
-            let skippedCurrentMessage = false;
-            const recentHumanMessages = [];
-            for (const chatMessage of recentMessages.reverse()) {
-                if (chatMessage?.userId !== humanUserId || typeof chatMessage.text !== "string") {
-                    continue;
-                }
-                if (!skippedCurrentMessage && chatMessage.text === message) {
-                    skippedCurrentMessage = true;
-                    continue;
-                }
-                recentHumanMessages.push(chatMessage.text);
-            }
-            recentHumanMessages.reverse();
-            responseCategory = classifyBotChatIntent(message, recentHumanMessages);
-        }
-        const contextualCategory = contextualizeBotChatCategory(
-            state,
-            responseCategory,
-            replyToUserId,
-            roundIndex
-        );
-        const candidates = getBotChatCandidates(state.bot_chat_personality, contextualCategory);
-        const reserved = await redisCall(
-            RESERVE_BOT_CHAT_PHRASE_SCRIPT,
-            [BATTLE_KEYS.payload(battleId), BATTLE_KEYS.botChatState(battleId)],
-            [
-                botId,
-                String(BATTLE_TTL_SECONDS.BATTLE_STATE),
-                ...candidates.map(({ id }) => id)
-            ]
-        );
-        if (reserved[0] === "NOT_ACTIVE" || reserved[0] === "MISSING" || reserved[0] === "EXHAUSTED") return;
-        if (reserved[0] === "CORRUPT") throw new Error(`Battle ${battleId} state is corrupted.`);
-        if (reserved[0] !== "OK") throw new Error(`Unexpected bot phrase reservation result: ${reserved[0]}`);
-        const phrase = candidates.find(({ id }) => id === reserved[1]);
-        if (!phrase) throw new Error("Reserved bot chat phrase is missing from the dialogue bank.");
-        emitBattlePlayers(state, BATTLE_EVENTS.DISPLAY_TYPING, {
-            userId: botId,
-            isTyping: true
-        });
-        await scheduleBotChatSend(
-            battleId,
-            botId,
-            replyToUserId,
-            phrase.text,
-            getBotChatTypingDelay(phrase.text.length),
-            lockToken
-        );
-        scheduled = true;
-    } catch (error) {
-        emitBattlePlayers(state, BATTLE_EVENTS.DISPLAY_TYPING, {
-            userId: botId,
-            isTyping: false
-        });
-        throw error;
-    } finally {
-        if (!scheduled) await releaseBotChatLock(battleId, lockToken);
-    }
-};
-export const sendBotChat = async ({
-    battleId,
-    botUserId,
-    humanUserId,
-    text,
-    lockToken
-} = {}) => {
-    if (
-        typeof battleId !== "string" ||
-        typeof botUserId !== "string" ||
-        typeof humanUserId !== "string" ||
-        typeof text !== "string" ||
-        typeof lockToken !== "string"
-    ) {
-        throw new TypeError("Bot-chat send job payload is invalid.");
-    }
-    try {
-        const state = await getBattleState(battleId);
-        if (
-            !state?.isBot ||
-            state.phase !== "active" ||
-            state.botuserid !== botUserId ||
-            !state.players.includes(humanUserId)
-        ) return;
-        const result = await redisCall(
-            APPEND_BOT_CHAT_SCRIPT,
-            [BATTLE_KEYS.payload(battleId), BATTLE_KEYS.chat(battleId)],
-            [
-                botUserId,
-                text,
-                String(BATTLE_CHAT.HISTORY_LIMIT),
-                String(BATTLE_TTL_SECONDS.BATTLE_STATE)
-            ]
-        );
-        if (result[0] === "NOT_ACTIVE" || result[0] === "MISSING" || result[0] === "NOT_PLAYER") return;
-        if (result[0] === "CORRUPT") throw new Error(`Battle ${battleId} state is corrupted.`);
-        if (result[0] !== "OK") throw new Error(`Unexpected bot chat append result: ${result[0]}`);
-        emitBattlePlayers(state, BATTLE_EVENTS.DISPLAY_TYPING, {
-            userId: botUserId,
-            isTyping: false
-        });
-        emitBattlePlayers(state, BATTLE_EVENTS.CHAT_MESSAGE, JSON.parse(result[1]));
-    } finally {
-        await releaseBotChatLock(battleId, lockToken);
-    }
-};
-```
-
-## File: src/workers/handlers/battle/bot-report.js
-```javascript
-import { randomInt } from "node:crypto";
-export const BOT_REPORT_MAX_POINTS = 5000;
-export const compressBotReport = (report) => {
-    const points = Number(report.battle_points) || 0;
-    if (points <= BOT_REPORT_MAX_POINTS) return false;
-    const scaledPoints = randomInt(1000, 2001);
-    const scale = scaledPoints / points;
-    const counts = report.battle_count;
-    const totalBattles = Math.max(0, Math.round(counts.total * scale));
-    const wins = Math.min(totalBattles, Math.round(counts.win * scale));
-    const draws = Math.min(totalBattles - wins, Math.round(counts.draw * scale));
-    counts.total = totalBattles;
-    counts.win = wins;
-    counts.draw = draws;
-    counts.losses = totalBattles - wins - draws;
-    const performance = report.performance;
-    performance.answered_questions = Math.max(0, Math.round(performance.answered_questions * scale));
-    performance.correct_answers = Math.min(
-        performance.answered_questions,
-        Math.max(0, Math.round(performance.correct_answers * scale))
-    );
-    performance.wrong_answers = Math.max(
-        0,
-        performance.answered_questions - performance.correct_answers
-    );
-    performance.timed_out_answers = Math.max(0, Math.round(performance.timed_out_answers * scale));
-    performance.total_answer_time = Math.round(performance.total_answer_time * scale * 100) / 100;
-    performance.accuracy = performance.answered_questions
-        ? Math.round((performance.correct_answers / performance.answered_questions) * 10000) / 100
-        : 0;
-    report.streak.currentStreak = Math.max(0, Math.round(report.streak.currentStreak * scale));
-    report.streak.longest_streak = Math.max(
-        report.streak.currentStreak,
-        Math.round(report.streak.longest_streak * scale)
-    );
-    report.battle_points = scaledPoints;
-    return true;
-};
-```
-
-## File: src/workers/handlers/battle/matchmaking.handler.js
-```javascript
-import { randomUUID } from "node:crypto";
-import { createBotAnswerPlan } from "../../../modules/battle/battle.bot.js";
-import { createBotChatProfile } from "../../../modules/battle/battle.bot-chat.dialogues.js";
-import mongoose from "mongoose";
-import { User } from "../../../models/user.model.js";
-import { redis } from "../../../config/redis.js";
-import { AppLogger } from "../../../utils/logger.js";
-import {
-    BATTLE_EVENTS,
-    BATTLE_BOT_POOL_KEY,
-    BATTLE_TTL_SECONDS
-} from "../../../modules/battle/battle.constants.js";
-import { getBattleQuestions } from "../../../modules/battle/battle.questions.js";
-import { createBattleState } from "../../../modules/battle/battle.state.js";
-import {
-    scheduleNextQuestion
-} from "../../../modules/battle/battle.jobs.js";
-import {
-    BATTLE_KEYS,
-    ACTIVATE_MATCH_SCRIPT,
-    CLEAN_WAITING_SCRIPT,
-    FINISH_NO_OPPONENT_SCRIPT,
-    MATCH_WITH_BOT_SCRIPT,
-    RESTORE_BOT_MATCH_SCRIPT,
-    ROLLBACK_MATCH_SCRIPT,
-    redisCall
-} from "../../../modules/battle/battle.redis.js";
-import { emitBattlePlayers, emitBattleRoomEvent } from "./socketEmitter.js";
-const USER_KEY_PREFIX = "battle:user:";
-const notifyNoOpponent = (userId, marker) => {
-    emitBattleRoomEvent(userId, BATTLE_EVENTS.NO_OPPONENT_FOUND, {
-        searchId: marker.slice(marker.lastIndexOf("|") + 1)
-    });
-};
-export const matchWithBot = async (
-    { userId, queueKey, marker, subjectCode, chapter } = {},
-    job
-) => {
-    if (
-        typeof userId !== "string" ||
-        typeof queueKey !== "string" ||
-        typeof marker !== "string" ||
-        typeof subjectCode !== "string" ||
-        !Number.isSafeInteger(chapter) ||
-        queueKey !== BATTLE_KEYS.queue(subjectCode, chapter) ||
-        !marker.startsWith(`${queueKey}|`)
-    ) {
-        throw new TypeError("Bot matchmaking job payload is invalid.");
-    }
-    const battleId = `battle-${randomUUID()}`;
-    const result = await redisCall(
-        MATCH_WITH_BOT_SCRIPT,
-        [
-            BATTLE_KEYS.waiting(userId),
-            BATTLE_KEYS.matchupWithBotJob(userId),
-            BATTLE_BOT_POOL_KEY
-        ],
-        [
-            marker,
-            userId,
-            battleId,
-            USER_KEY_PREFIX,
-            String(BATTLE_TTL_SECONDS.BATTLE_OPPONENT)
-        ]
-    );
-    if (result[0] === "STALE" || result[0] === "IN_BATTLE") return;
-    if (result[0] === "OFFLINE") return;
-    if (result[0] === "NO_BOT") {
-        notifyNoOpponent(userId, marker);
-        AppLogger.info("No battle opponent or available bot was found", {
-            component: "battle-matchmaking",
-            userId
-        });
-        return;
-    }
-    if (result[0] === "PROFILE_MISSING") {
-        await redisCall(
-            CLEAN_WAITING_SCRIPT,
-            [BATTLE_KEYS.waiting(userId), BATTLE_KEYS.matchupWithBotJob(userId)],
-            [userId, marker, job?.id || ""]
-        );
-        notifyNoOpponent(userId, marker);
-        return;
-    }
-    if (result[0] !== "MATCH") {
-        throw new Error(`Unexpected bot matchmaking result: ${result[0]}`);
-    }
-    const [, botUserId, socketId, requesterProfileJson] = result;
-    let restoreOnFailure = true;
-    try {
-        if (!mongoose.isValidObjectId(botUserId)) {
-            await redis.srem(BATTLE_BOT_POOL_KEY, botUserId);
-            await redisCall(
-                ROLLBACK_MATCH_SCRIPT,
-                [
-                    BATTLE_KEYS.payload(battleId),
-                    BATTLE_KEYS.inBattle(userId),
-                    BATTLE_KEYS.inBattle(botUserId)
-                ],
-                [battleId]
-            );
-            restoreOnFailure = false;
-            notifyNoOpponent(userId, marker);
-            AppLogger.error("Configured battle bot ID is invalid", new Error("Invalid bot pool entry."), {
-                component: "battle-matchmaking",
-                botUserId
-            });
-            return;
-        }
-        const bot = await User.findOne({
-            _id: botUserId,
-            status: "ACTIVE"
-        }).select("_id username tier avatar");
-        if (!bot) {
-            await redis.srem(BATTLE_BOT_POOL_KEY, botUserId);
-            await redisCall(
-                ROLLBACK_MATCH_SCRIPT,
-                [
-                    BATTLE_KEYS.payload(battleId),
-                    BATTLE_KEYS.inBattle(userId),
-                    BATTLE_KEYS.inBattle(botUserId)
-                ],
-                [battleId]
-            );
-            restoreOnFailure = false;
-            notifyNoOpponent(userId, marker);
-            AppLogger.error("Configured battle bot is missing or inactive", new Error("Invalid bot pool entry."), {
-                component: "battle-matchmaking",
-                botUserId
-            });
-            return;
-        }
-        const [questions, requesterProfile] = await Promise.all([
-            getBattleQuestions(subjectCode, chapter),
-            Promise.resolve(JSON.parse(requesterProfileJson))
-        ]);
-        const botProfile = {
-            _id: bot._id.toString(),
-            username: bot.username,
-            tier: bot.tier,
-            avatar_url: bot.avatar?.url || null
-        };
-        const players = [requesterProfile, botProfile];
-        const state = createBattleState({
-            battleId,
-            subjectCode,
-            chapter,
-            questions,
-            players,
-            botUserId: botProfile._id,
-            botCorrectQuestionIndexes: createBotAnswerPlan(questions.length),
-            botChatProfile: createBotChatProfile()
-        });
-        await redis.set(
-            BATTLE_KEYS.payload(battleId),
-            JSON.stringify(state),
-            "EX",
-            BATTLE_TTL_SECONDS.BATTLE_STATE
-        );
-        const activated = await redisCall(
-            ACTIVATE_MATCH_SCRIPT,
-            [
-                BATTLE_KEYS.inBattle(userId),
-                BATTLE_KEYS.inBattle(botUserId),
-                BATTLE_KEYS.cancelledBattle(battleId)
-            ],
-            [battleId, String(BATTLE_TTL_SECONDS.BATTLE_STATE)]
-        );
-        if (!activated) {
-            throw new ApiError(409, "Bot battle reservation expired before it could start.");
-        }
-        await scheduleNextQuestion(
-            battleId,
-            -1,
-            BATTLE_TTL_SECONDS.BATTLE_START_DELAY * 1000
-        );
-        if (await redis.exists(BATTLE_KEYS.cancelledBattle(battleId))) return;
-        emitBattlePlayers(state, BATTLE_EVENTS.STARTING_BATTLE, (yourUserId) => ({
-            battleId,
-            yourUserId,
-            requestId: yourUserId === userId ? result[4] || null : null,
-            players: players.map((player) => ({
-                userId: player._id,
-                username: player.username,
-                tier: player.tier,
-                avatar_url: player.avatar_url,
-                isBot: player._id === botProfile._id
-            })),
-            total_questions: state.total_questions
-        }));
-        restoreOnFailure = false;
-        AppLogger.info("Battle matched with a configured bot", {
-            component: "battle-matchmaking",
-            userId,
-            botUserId,
-            battleId
-        });
-    } catch (error) {
-        if (error.statusCode && error.statusCode < 500) {
-            const wasCancelled = await redis.exists(BATTLE_KEYS.cancelledBattle(battleId));
-            await redis.del(BATTLE_KEYS.payload(battleId));
-            await redisCall(
-                ROLLBACK_BOT_MATCH_SCRIPT,
-                [
-                    BATTLE_KEYS.inBattle(userId),
-                    BATTLE_KEYS.inBattle(botUserId),
-                    BATTLE_BOT_POOL_KEY
-                ],
-                [battleId, botUserId]
-            );
-            restoreOnFailure = false;
-            if (!wasCancelled) {
-                emitBattleRoomEvent(userId, BATTLE_EVENTS.BATTLE_ERROR, {
-                    message: "Battle could not be started. Please try again."
-                });
-            }
-            return;
-        }
-        if (restoreOnFailure) {
-            await redis.del(BATTLE_KEYS.payload(battleId));
-            const jobId = job?.id
-                || `battle-bot-match-${userId}-${marker.slice(-36)}`;
-            await redisCall(
-                RESTORE_BOT_MATCH_SCRIPT,
-                [
-                    BATTLE_KEYS.inBattle(userId),
-                    BATTLE_KEYS.inBattle(botUserId),
-                    BATTLE_BOT_POOL_KEY,
-                    BATTLE_KEYS.waiting(userId),
-                    queueKey,
-                    BATTLE_KEYS.matchupWithBotJob(userId),
-                    BATTLE_KEYS.cancelRequest(userId, result[4] || ""),
-                    BATTLE_KEYS.searchRequest(userId)
-                ],
-                [
-                    battleId,
-                    botUserId,
-                    marker,
-                    String(BATTLE_TTL_SECONDS.BATTLE_OPPONENT),
-                    String(Date.now()),
-                    userId,
-                    jobId,
-                    String(BATTLE_TTL_SECONDS.JOB_ID),
-                    result[4] || ""
-                ]
-            );
-            const attempts = Number(job?.opts?.attempts || 1);
-            if (job && job.attemptsMade + 1 >= attempts) {
-                const cleaned = await redisCall(
-                    CLEAN_WAITING_SCRIPT,
-                    [BATTLE_KEYS.waiting(userId), BATTLE_KEYS.matchupWithBotJob(userId)],
-                    [userId, marker, jobId]
-                );
-                if (cleaned) {
-                    emitBattleRoomEvent(userId, BATTLE_EVENTS.BATTLE_ERROR, {
-                        message: "Matchmaking is temporarily unavailable. Please try again."
-                    });
-                }
-                AppLogger.error("Bot matchmaking exhausted its retry attempts", error, {
-                    component: "battle-matchmaking",
-                    userId,
-                    battleId,
-                    attempts
-                });
-                return;
-            }
-        }
-        throw error;
-    }
-};
-export const finishNoOpponentSearch = async ({ userId, queueKey, marker } = {}) => {
-    if (typeof userId !== "string" || typeof queueKey !== "string" || typeof marker !== "string") {
-        throw new TypeError("Legacy no-opponent job payload is invalid.");
-    }
-    const finished = await redisCall(
-        FINISH_NO_OPPONENT_SCRIPT,
-        [
-            BATTLE_KEYS.waiting(userId),
-            BATTLE_KEYS.noOpponentJob(userId),
-            queueKey
-        ],
-        [marker, userId]
-    );
-    if (finished) notifyNoOpponent(userId, marker);
-};
-```
-
-## File: src/workers/handlers/battle/round.handler.js
-```javascript
-import { randomInt } from "node:crypto";
-import { mainQueue } from "../../../queues/main.queue.js";
-import { redis } from "../../../config/redis.js";
-import { AppLogger } from "../../../utils/logger.js";
-import {
-    BATTLE_ANSWER_KEYS,
-    BATTLE_EVENTS,
-    BATTLE_TTL_SECONDS
-} from "../../../modules/battle/battle.constants.js";
-import { sanitizeQuestion } from "../../../modules/battle/battle.questions.js";
-import {
-    ADVANCE_BATTLE_ROUND_SCRIPT,
-    BATTLE_KEYS,
-    SUBMIT_BATTLE_ANSWER_SCRIPT,
-    TIMEOUT_BATTLE_ROUND_SCRIPT,
-    redisCall
-} from "../../../modules/battle/battle.redis.js";
-import {
-    scheduleBattleFinalization,
-    scheduleBotAnswer,
-    scheduleBotProactiveChat,
-    scheduleNextQuestion,
-    scheduleRoundTimeout
-} from "../../../modules/battle/battle.jobs.js";
-import { recordBattleAnswer } from "../../../modules/battle/battle.answers.js";
-import { emitBattlePlayers } from "./socketEmitter.js";
-const getState = async (battleId) => {
-    const raw = await redis.get(BATTLE_KEYS.payload(battleId));
-    if (!raw) return null;
-    try {
-        return JSON.parse(raw);
-    } catch (error) {
-        AppLogger.error("Battle worker found corrupt Redis state", error, {
-            component: "battle-rounds",
-            battleId
-        });
-        throw error;
-    }
-};
-const removeRoundTimeout = async (battleId, questionIndex) => {
-    const jobId = `battle-timeout-${battleId}-${questionIndex}`;
-    const job = await mainQueue.getJob(jobId);
-    if (!job) return;
-    const jobState = await job.getState();
-    if (["delayed", "waiting", "waiting-children"].includes(jobState)) {
-        await job.remove();
-    }
-};
-export const advanceBattleQuestion = async ({ battleId, expectedIndex } = {}) => {
-    if (typeof battleId !== "string" || !Number.isInteger(expectedIndex)) {
-        throw new TypeError("Next-question job payload is invalid.");
-    }
-    const result = await redisCall(
-        ADVANCE_BATTLE_ROUND_SCRIPT,
-        [BATTLE_KEYS.payload(battleId)],
-        [
-            String(expectedIndex),
-            String(BATTLE_TTL_SECONDS.BATTLE_STATE),
-            String(BATTLE_TTL_SECONDS.ROUND_TIMEOUT)
-        ]
-    );
-    if (result[0] === "MISSING" || result[0] === "STALE" || result[0] === "NOT_ACTIVE") return;
-    if (result[0] === "CORRUPT") throw new Error(`Battle ${battleId} state is corrupted.`);
-    if (result[0] === "WAITING") return;
-    if (result[0] === "DONE") {
-        await scheduleBattleFinalization(battleId);
-        return;
-    }
-    if (!["OK", "REPLAY"].includes(result[0])) {
-        throw new Error(`Unexpected next-question result: ${result[0]}`);
-    }
-    const state = JSON.parse(result[1]);
-    const index = state.current_index;
-    const question = state.questions[index];
-    if (!question) throw new Error(`Question ${index} is missing from battle ${battleId}.`);
-    await removeRoundTimeout(battleId, index - 1);
-    await scheduleRoundTimeout(
-        battleId,
-        index,
-        result[0] === "REPLAY"
-            ? Math.max(0, Number(result[2]))
-            : BATTLE_TTL_SECONDS.ROUND_TIMEOUT * 1000
-    );
-    if (state.isBot) {
-        const delay = randomInt(
-            BATTLE_TTL_SECONDS.BOT_ANSWER_MIN_DELAY,
-            BATTLE_TTL_SECONDS.BOT_ANSWER_MAX_DELAY + 1
-        );
-        await scheduleBotAnswer(battleId, index, delay * 1000);
-        if (state.bot_can_proactively_chat && index > 0) {
-            const completedRound = index - 1;
-            await scheduleBotProactiveChat(
-                battleId,
-                `round-result-${completedRound}`,
-                "round_result",
-                completedRound
-            ).catch((error) => {
-                AppLogger.error("Could not schedule bot round-result chat", error, {
-                    component: "battle-bot-chat",
-                    battleId,
-                    roundIndex: completedRound
-                });
-            });
-        }
-        if (state.bot_can_proactively_chat && index === 0) {
-            await scheduleBotProactiveChat(battleId, "opening", "greeting").catch((error) => {
-                AppLogger.error("Could not schedule bot opening chat", error, {
-                    component: "battle-bot-chat",
-                    battleId
-                });
-            });
-        } else if (state.bot_can_proactively_chat && index === 4) {
-            await scheduleBotProactiveChat(battleId, "mid-game", "game_state").catch((error) => {
-                AppLogger.error("Could not schedule bot mid-game chat", error, {
-                    component: "battle-bot-chat",
-                    battleId
-                });
-            });
-        } else if (state.bot_can_proactively_chat && index === 8) {
-            await scheduleBotProactiveChat(battleId, "final-question", "close_call").catch((error) => {
-                AppLogger.error("Could not schedule bot final-question chat", error, {
-                    component: "battle-bot-chat",
-                    battleId
-                });
-            });
-        }
-    }
-    emitBattlePlayers(state, BATTLE_EVENTS.NEXT_QUESTION, {
-        battleId,
-        index,
-        question: sanitizeQuestion(question),
-        timeout_seconds: BATTLE_TTL_SECONDS.ROUND_TIMEOUT
-    });
-};
-export const timeoutBattleRound = async ({ battleId, questionIndex } = {}) => {
-    if (typeof battleId !== "string" || !Number.isInteger(questionIndex)) {
-        throw new TypeError("Round-timeout job payload is invalid.");
-    }
-    const result = await redisCall(
-        TIMEOUT_BATTLE_ROUND_SCRIPT,
-        [BATTLE_KEYS.payload(battleId)],
-        [
-            String(questionIndex),
-            String(BATTLE_TTL_SECONDS.ROUND_TIMEOUT),
-            String(BATTLE_TTL_SECONDS.BATTLE_STATE)
-        ]
-    );
-    if (["MISSING", "STALE"].includes(result[0])) return;
-    if (result[0] === "CORRUPT") throw new Error(`Battle ${battleId} state is corrupted.`);
-    const state = await getState(battleId);
-    if (!state) return;
-    if (result[0] === "OK") {
-        emitBattlePlayers(state, BATTLE_EVENTS.ROUND_TIMEOUT, {
-            battleId,
-            question_index: questionIndex,
-            unanswered: JSON.parse(result[1])
-        });
-    } else if (result[0] !== "RESOLVED") {
-        throw new Error(`Unexpected round-timeout result: ${result[0]}`);
-    }
-    await scheduleNextQuestion(
-        battleId,
-        questionIndex,
-        result[0] === "RESOLVED"
-            ? BATTLE_TTL_SECONDS.ROUND_TURN_DELAY * 1000
-            : 0
-    );
-};
-export const submitBotAnswer = async ({ battleId, questionIndex } = {}) => {
-    if (typeof battleId !== "string" || !Number.isInteger(questionIndex)) {
-        throw new TypeError("Bot-answer job payload is invalid.");
-    }
-    const state = await getState(battleId);
-    if (!state?.isBot || state.current_index !== questionIndex || state.phase !== "active") return;
-    const botUserId = state.botuserid;
-    const question = state.questions[questionIndex];
-    const validOptions = BATTLE_ANSWER_KEYS.slice(0, question?.options?.length || 0);
-    if (validOptions.length !== BATTLE_ANSWER_KEYS.length) {
-        throw new Error(`Bot question ${questionIndex} does not have four valid options.`);
-    }
-    const shouldAnswerCorrectly =
-        state.bot_correct_question_indexes?.includes(questionIndex) === true;
-    const wrongAnswers = validOptions.filter((option) => option !== question.answer);
-    if (!shouldAnswerCorrectly && !wrongAnswers.length) {
-        throw new Error(`Bot question ${questionIndex} has no incorrect option.`);
-    }
-    const answer = shouldAnswerCorrectly
-        ? question.answer
-        : wrongAnswers[randomInt(wrongAnswers.length)];
-    let result;
-    try {
-        result = await recordBattleAnswer({
-            battleId,
-            userId: botUserId,
-            questionIndex,
-            answer
-        });
-    } catch (error) {
-        if (error.statusCode === 409 || error.statusCode === 404) return;
-        throw error;
-    }
-    if (result.answeredCount === result.playerCount) {
-        await scheduleNextQuestion(
-            battleId,
-            questionIndex,
-            BATTLE_TTL_SECONDS.ROUND_TURN_DELAY * 1000
-        );
-    }
-    emitBattlePlayers(state, BATTLE_EVENTS.PLAYER_ANSWERED, (playerId) => ({
-        userId: botUserId,
-        question_index: questionIndex,
-        correct: playerId !== botUserId ? result.correct : undefined
-    }));
-};
-```
-
-## File: src/workers/handlers/battle/socketEmitter.js
-```javascript
-import { Emitter } from "@socket.io/redis-emitter";
-import Redis from "ioredis";
-import { dbConfig } from "../../../config/env.js";
-import { AppLogger } from "../../../utils/logger.js";
-const ADAPTER_KEY = "socket.io";
-const NAMESPACE = "/battle";
-let redisClient;
-let battleEmitter;
-export const createBattleEmitter = (client) =>
-    new Emitter(client, { key: ADAPTER_KEY }).of(NAMESPACE);
-export const initializeBattleEmitter = async () => {
-    if (battleEmitter) return;
-    const client = new Redis(dbConfig.redis.url, {
-        connectionName: "khelba-battle-emitter",
-        connectTimeout: 5000,
-        maxRetriesPerRequest: null,
-        retryStrategy: (times) => Math.min(times * 100, 2000)
-    });
-    client.on("error", (error) => {
-        AppLogger.error("Battle worker Socket.IO emitter Redis error", error, {
-            component: "battle-socket-emitter"
-        });
-    });
-    let timeout;
-    try {
-        await Promise.race([
-            client.ping(),
-            new Promise((_, reject) => {
-                timeout = setTimeout(
-                    () => reject(new Error("Battle worker Socket.IO emitter readiness timed out.")),
-                    10000
-                );
-            })
-        ]);
-        redisClient = client;
-        battleEmitter = createBattleEmitter(client);
-    } catch (error) {
-        client.disconnect();
-        throw error;
-    } finally {
-        clearTimeout(timeout);
-    }
-};
-export const emitBattleRoomEvent = (roomId, eventName, payload) => {
-    if (!battleEmitter) {
-        throw new Error("Battle worker Socket.IO emitter is not initialized.");
-    }
-    if (typeof roomId !== "string" || roomId.length === 0) {
-        throw new TypeError("A battle room ID is required.");
-    }
-    if (typeof eventName !== "string" || eventName.length === 0) {
-        throw new TypeError("A battle event name is required.");
-    }
-    return battleEmitter.to(roomId).emit(eventName, payload);
-};
-export const emitBattlePlayers = (state, eventName, payload) => {
-    if (!state || !Array.isArray(state.players)) {
-        throw new TypeError("Battle player list is missing.");
-    }
-    const recipients = state.players.filter((userId) =>
-        !state.isBot || userId !== state.botuserid
-    );
-    for (const userId of recipients) {
-        const recipientPayload = typeof payload === "function"
-            ? payload(userId)
-            : payload;
-        emitBattleRoomEvent(userId, eventName, recipientPayload);
-    }
-};
-export const closeBattleEmitter = async () => {
-    const client = redisClient;
-    redisClient = undefined;
-    battleEmitter = undefined;
-    if (client) await client.quit();
-};
-```
-
 ## File: src/workers/handlers/battle/terminal.handler.js
 ```javascript
 import mongoose from "mongoose";
@@ -11556,7 +13189,7 @@ import { calculateBattleResult } from "../../../modules/battle/battle.scoring.js
 import { scheduleBattleFinalization } from "../../../modules/battle/battle.jobs.js";
 import { emitBattlePlayers } from "./socketEmitter.js";
 import { calculateStreak } from "../../../utils/streak.js";
-import {pruneOldBattlesForPlayers} from "../../../modules/battle/battle.retention.js";
+import { pruneOldBattlesForPlayers } from "../../../modules/battle/battle.retention.js";
 const updateReport = async ({ userId, result, date, isBot }, session) => {
     let report = await BattleReport.findOne({ user_id: userId }).session(session);
     if (!report) report = new BattleReport({ user_id: userId });
@@ -11646,6 +13279,7 @@ const persistBattle = async (state) => {
     const session = await mongoose.startSession();
     let inserted = false;
     try {
+        // 1. CRITICAL PATH: Keep the transaction short and fast
         await session.withTransaction(async () => {
             const existing = await BattleHistory.findOne({ battleId: state.battleId })
                 .session(session)
@@ -11661,12 +13295,15 @@ const persistBattle = async (state) => {
                 }, session);
             }
             inserted = true;
-            try {
-                pruneOldBattlesForPlayers(state.players);
-            } catch (error) {
-                AppLogger.error("Failed to prune old Battle Histories", error)
-            }
         });
+        // 2. FIX: Move pruning OUTSIDE the transaction to prevent timeouts and lock escalation
+        if (inserted) {
+            try {
+                await pruneOldBattlesForPlayers(state.players);
+            } catch (error) {
+                AppLogger.error("Failed to prune old Battle Histories", error);
+            }
+        }
     } catch (error) {
         if (error?.code !== 11000) throw error;
         const existing = await BattleHistory.findOne({ battleId: state.battleId }).select("_id");
@@ -11800,341 +13437,6 @@ export const finalizeBattle = async ({ battleId } = {}) => {
 };
 ```
 
-## File: src/workers/handlers/email.handler.js
-```javascript
-import nodemailer from "nodemailer";
-import { AppLogger } from "../../utils/logger.js";
-import { mailConfig } from "../../config/env.js";
-const emailUser = mailConfig.smtp.user;
-const emailPass = mailConfig.smtp.pass;
-const COMPONENT_NAME = "email-handler";
-const transporter = nodemailer.createTransport({
-    service: "gmail",
-    auth: {
-        user: emailUser,
-        pass: emailPass,
-    },
-    pool: true,
-    maxConnections: 5,
-    maxMessages: 100,
-    connectionTimeout: 10000,
-    greetingTimeout: 10000,
-    socketTimeout: 15000,
-});
-transporter.verify((error) => {
-    if (error) {
-        AppLogger.error("SMTP transporter connection failed to initialize", error, { component: COMPONENT_NAME });
-    } else {
-        AppLogger.info("SMTP transporter ready to deliver verification emails", { component: COMPONENT_NAME });
-    }
-});
-export const sendVerificationEmail = async ({ email, verificationUrl } = {}) => {
-    if (!email || !email.includes("@")) {
-        throw new Error(`Invalid recipient address provided: "${email}"`);
-    }
-    if (!verificationUrl || !verificationUrl.startsWith("http")) {
-        throw new Error("Invalid verification URL provided.");
-    }
-    const maskedEmail = email.replace(/(?<=.).(?=.*@)/g, "*");
-    const mailOptions = {
-        from: `"Khelba" <${emailUser}>`,
-        to: email,
-        subject: "Verify Your Email Address",
-        text: `Welcome to Khelba!\n\nPlease verify your email address by copying and pasting this link into your browser:\n\n${verificationUrl}\n\nThis link expires in 15 minutes.`,
-        html: `
-      <div style="font-family:sans-serif;padding:20px;color:#333;max-width:600px;margin:0 auto;border:1px solid #eee;border-radius:8px;">
-        <h2 style="color:#111;">Welcome to Khelba!</h2>
-        <p>Please verify your email address.</p>
-        <p style="margin:30px 0;">
-          <a href="${verificationUrl}" target="_blank" style="background:#000;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:bold;display:inline-block;">
-            Verify Email
-          </a>
-        </p>
-        <p style="font-size:12px;color:#666;border-top:1px solid #eee;padding-top:15px;">
-          This link expires in 15 minutes. If you did not request this, you can safely ignore this email.
-        </p>
-      </div>
-    `,
-    };
-    try {
-        const info = await transporter.sendMail(mailOptions);
-        AppLogger.info("Verification email delivered successfully", {
-            component: COMPONENT_NAME,
-            messageId: info.messageId,
-            recipient: maskedEmail,
-        });
-        return info;
-    } catch (error) {
-        AppLogger.error("Mailer encountered a delivery execution failure for verification", error, {
-            component: COMPONENT_NAME,
-            recipient: maskedEmail,
-        });
-        throw error;
-    }
-};
-export const sendPasswordResetEmail = async ({ email, resetUrl } = {}) => {
-    if (!email || !email.includes("@")) {
-        throw new Error(`Invalid recipient address provided: "${email}"`);
-    }
-    if (!resetUrl || !resetUrl.startsWith("http")) {
-        throw new Error("Invalid reset URL provided.");
-    }
-    const maskedEmail = email.replace(/(?<=.).(?=.*@)/g, "*");
-    const mailOptions = {
-        from: `"Khelba" <${emailUser}>`,
-        to: email,
-        subject: "Reset Your Password",
-        text: `Reset Password: \n\nSubmit reset password verification by copying and pasting this link into your browser:\n\n${resetUrl}\n\nThis link expires in 15 minutes.`,
-        html: `
-      <div style="font-family: sans-serif; padding: 20px; color: #333; max-width: 600px; margin: 0 auto; border: 1px solid #eee; border-radius: 8px;">
-        <h2 style="color: #111;">Password Reset Request</h2>
-        <p>You requested a secure password reset validation lock change. Click the button below to configure your new credentials:</p>
-        <p style="margin: 30px 0;">
-          <a href="${resetUrl}" style="background-color: #000; color: #fff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;" target="_blank">Reset Password</a>
-        </p>
-        <p style="font-size: 12px; color: #666; border-top: 1px solid #eee; padding-top: 15px;">This secure system tracking link expires automatically within 15 minutes. If you did not make this request, please ignore this email.</p>
-      </div>
-    `,
-    };
-    try {
-        const info = await transporter.sendMail(mailOptions);
-        AppLogger.info("Password reset email delivered successfully", {
-            component: COMPONENT_NAME,
-            messageId: info.messageId,
-            recipient: maskedEmail,
-        });
-        return info;
-    } catch (error) {
-        AppLogger.error("Mailer encountered a delivery execution failure for password reset", error, {
-            component: COMPONENT_NAME,
-            recipient: maskedEmail,
-        });
-        throw error;
-    }
-};
-```
-
-## File: src/workers/jobRegistry.js
-```javascript
-import { ApiError } from "../utils/ApiError.js";
-import { GET_JOB_NAME } from "../constants/jobs.constants.js";
-import { sendPasswordResetEmail, sendVerificationEmail } from "./handlers/email.handler.js";
-import { BATTLE_JOBS } from "../modules/battle/battle.constants.js";
-import { matchWithBot } from "./handlers/battle/matchmaking.handler.js";
-import {
-    advanceBattleQuestion,
-    submitBotAnswer,
-    timeoutBattleRound
-} from "./handlers/battle/round.handler.js";
-import { finalizeBattle, forfeitBattle } from "./handlers/battle/terminal.handler.js";
-import { finishNoOpponentSearch } from "./handlers/battle/matchmaking.handler.js";
-import { sendBotChat, startBotChat } from "./handlers/battle/bot-chat.handler.js";
-// Central mapping where BullMQ job names link directly to operational methods
-const REGISTRY = {
-    [GET_JOB_NAME.sendPasswordResetEmail]: sendPasswordResetEmail,
-    [GET_JOB_NAME.sendVerificationEmail]: sendVerificationEmail,
-    [BATTLE_JOBS.MATCHUP_WITH_BOT]: matchWithBot,
-    [BATTLE_JOBS.NO_OPPONENT_FOUND]: finishNoOpponentSearch,
-    [BATTLE_JOBS.NEXT_QUESTION]: advanceBattleQuestion,
-    [BATTLE_JOBS.ROUND_TIMEOUT]: timeoutBattleRound,
-    [BATTLE_JOBS.BOT_SUBMIT_ANSWER]: submitBotAnswer,
-    [BATTLE_JOBS.BOT_CHAT]: startBotChat,
-    [BATTLE_JOBS.BOT_CHAT_SEND]: sendBotChat,
-    [BATTLE_JOBS.FORFEIT_BATTLE]: forfeitBattle,
-    [BATTLE_JOBS.FINALIZE_BATTLE]: finalizeBattle,
-};
-export const JobRegistry = {
-    /**
-     * Resolves and extracts a processor mapping matching the incoming job.name routing key.
-     * @param {string} jobName 
-     * @returns {Function}
-     */
-    getProcessor(jobName) {
-        const processor = REGISTRY[jobName];
-        if (!processor) {
-            throw new ApiError(400, `No job processor registered for job name: ${jobName}`);
-        }
-        return processor;
-    }
-};
-```
-
-## File: src/workers/start.js
-```javascript
-process.env.PROCESS_TYPE = "job_worker";
-await import("./worker.js");
-```
-
-## File: src/workers/worker.js
-```javascript
-import { Worker } from "bullmq";
-import { serverConfig } from "../config/env.js";
-import { AppLogger } from "../utils/logger.js";
-import { connectDB, closeDB } from "../config/db.js";
-import { QUEUE_NAME, redisConnectionOptions } from "../config/queue.js";
-import { JobRegistry } from "./jobRegistry.js";
-import { decryptQueuePayload } from "../utils/queuePayload.js";
-import { closeBattleEmitter, initializeBattleEmitter } from "./handlers/battle/socketEmitter.js";
-import { shutdownTelemetry } from "../observability.js";
-let worker = null;
-let isShuttingDown = false;
-const startWorkerEnvironment = async () => {
-    await connectDB();
-    await initializeBattleEmitter();
-    worker = new Worker(
-        QUEUE_NAME,
-        async (job) => {
-            // job.name is the action route; job.data is strictly the payload
-            const { name, data } = job;
-            if (!name) {
-                throw new Error(`Job ID ${job.id} rejected: Missing required job name.`);
-            }
-            try {
-                const processJob = JobRegistry.getProcessor(name);
-                const payload = data?.encryptedPayload
-                    ? await decryptQueuePayload(data.encryptedPayload)
-                    : data;
-                await processJob(payload, job);
-            } catch (error) {
-                AppLogger.error("Task execution pipeline failure", error, {
-                    jobId: job.id,
-                    jobName: name
-                });
-                throw error; // Let BullMQ handle native retries
-            }
-        },
-        {
-            connection: redisConnectionOptions,
-            concurrency: serverConfig.worker.concurrency || 1,
-            lockDuration: serverConfig.worker.lockDurationMS || 30000,
-            limiter: serverConfig.worker.limitMax ? {
-                max: serverConfig.worker.limitMax,
-                duration: serverConfig.worker.limitDurationMS || 1000
-            } : undefined
-        }
-    );
-    // Operational Telemetry
-    worker.on("active", (job) => {
-        AppLogger.info("Job processing started", { jobId: job.id, jobName: job.name });
-    });
-    worker.on("completed", (job) => {
-        AppLogger.info("Job execution completed successfully", { jobId: job.id, jobName: job.name });
-    });
-    worker.on("failed", (job, err) => {
-        AppLogger.error("Job execution pipeline hard fault", err, {
-            jobId: job?.id,
-            jobName: job?.name,
-            attemptsMade: job?.attemptsMade
-        });
-    });
-    worker.on("stalled", (jobId, prev) => {
-        AppLogger.warn("Job has stalled and will be re-processed", { jobId, previousState: prev });
-    });
-    worker.on("error", (err) => {
-        AppLogger.error("BullMQ internal connection or operational failure", err);
-    });
-    await worker.waitUntilReady();
-    AppLogger.info("Infrastructure worker process context fully online", {
-        service: serverConfig.serviceName,
-        queueName: QUEUE_NAME
-    });
-};
-// Double shutdown protection guard
-const initiateGracefulShutdown = async (signal) => {
-    if (isShuttingDown) {
-        AppLogger.warn(`Shutdown already in progress. Ignoring duplicate signal: ${signal}`);
-        return;
-    }
-    isShuttingDown = true;
-    AppLogger.info(`System termination instruction caught via ${signal}. Safe closure initiated...`);
-    const forceKillTimeout = setTimeout(() => {
-        AppLogger.fatal("Worker graceful shutdown exceeded its hard limit.", new Error("Worker shutdown timed out."));
-        process.exit(1);
-    }, 25000);
-    try {
-        if (worker) {
-            await worker.close(); // Waits for active jobs to finish
-            AppLogger.info("BullMQ worker instance closed cleanly.");
-        }
-        await closeBattleEmitter();
-        await closeDB();
-        clearTimeout(forceKillTimeout);
-        await shutdownTelemetry();
-        process.exit(0);
-    } catch (error) {
-        clearTimeout(forceKillTimeout);
-        AppLogger.error("Error occurred during graceful worker shutdown sequence", error);
-        await shutdownTelemetry().catch((telemetryError) => {
-            AppLogger.error("OpenTelemetry shutdown failed", telemetryError);
-        });
-        process.exit(1);
-    }
-};
-process.on("SIGTERM", () => initiateGracefulShutdown("SIGTERM"));
-process.on("SIGINT", () => initiateGracefulShutdown("SIGINT"));
-process.on("unhandledRejection", (reason) => {
-    AppLogger.fatal("Unhandled worker promise rejection", reason, { component: "worker" });
-    initiateGracefulShutdown("UNHANDLED_REJECTION");
-});
-process.on("uncaughtException", (error) => {
-    AppLogger.fatal("Uncaught worker exception", error, { component: "worker" });
-    initiateGracefulShutdown("UNCAUGHT_EXCEPTION");
-});
-startWorkerEnvironment().catch((err) => {
-    AppLogger.error("Bootstrap sequence hard crash during worker initialization", err);
-    shutdownTelemetry()
-        .catch((telemetryError) => {
-            AppLogger.error("OpenTelemetry shutdown failed", telemetryError);
-        })
-        .finally(() => process.exit(1));
-});
-```
-
-## File: src/observability.js
-```javascript
-import "dotenv/config";
-import { NodeSDK } from "@opentelemetry/sdk-node";
-import { OTLPLogExporter } from "@opentelemetry/exporter-logs-otlp-http";
-import { OTLPMetricExporter } from "@opentelemetry/exporter-metrics-otlp-http";
-import { HttpInstrumentation } from "@opentelemetry/instrumentation-http";
-import { PinoInstrumentation } from "@opentelemetry/instrumentation-pino";
-import { RuntimeNodeInstrumentation } from "@opentelemetry/instrumentation-runtime-node";
-import { BatchLogRecordProcessor } from "@opentelemetry/sdk-logs";
-import { PeriodicExportingMetricReader } from "@opentelemetry/sdk-metrics";
-const sdk = new NodeSDK({
-    serviceName: process.env.OTEL_SERVICE_NAME || process.env.PROCESS_TYPE || "khelba",
-    logRecordProcessors: [
-        new BatchLogRecordProcessor({
-            exporter: new OTLPLogExporter()
-        })
-    ],
-    metricReaders: [
-        new PeriodicExportingMetricReader({
-            exporter: new OTLPMetricExporter(),
-            exportIntervalMillis: 10000
-        })
-    ],
-    instrumentations: [
-        new HttpInstrumentation(),
-        new PinoInstrumentation({ disableLogSending: false }),
-        new RuntimeNodeInstrumentation()
-    ]
-});
-sdk.start();
-export const shutdownTelemetry = () => sdk.shutdown();
-```
-
-## File: src/telemetry-preload.js
-```javascript
-import { register } from "node:module";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
-const cwd = process.cwd();
-const parentUrl = pathToFileURL(cwd.endsWith(path.sep) ? cwd : `${cwd}${path.sep}`);
-register("@opentelemetry/instrumentation/hook.mjs", parentUrl);
-await import("./observability.js");
-```
-
 ## File: app.js
 ```javascript
 import "./src/config/env.js";
@@ -12164,23 +13466,23 @@ export const app = express();
 app.set('trust proxy', 1);
 app.use(helmet());
 // 2. IDENTIFICATION LAYER & LOGGING
-app.use(
-    pinoHttp({
-        logger,
-        genReqId: (req) => req.headers["x-request-id"] || crypto.randomUUID(),
-        customLogLevel: (req, res, err) => {
-            if (res.statusCode >= 500 || err) return "error";
-            if (res.statusCode >= 400) return "warn";
-            return "info";
-        },
-        customSuccessMessage: (req, res, responseTime) => `HTTP ${req.method} ${safeRequestUrl(req.url)} completed with status ${res.statusCode} in ${responseTime}ms`,
-        customErrorMessage: (req, res, err) => `HTTP ${req.method} ${safeRequestUrl(req.url)} failed with status code ${res.statusCode}`,
-        serializers: {
-            req: (req) => ({ id: req.id, method: req.method, url: safeRequestUrl(req.url) }),
-            res: (res) => ({ statusCode: res.statusCode })
-        }
-    })
-);
+// app.use(
+//     pinoHttp({
+//         logger,
+//         genReqId: (req) => req.headers["x-request-id"] || crypto.randomUUID(),
+//         customLogLevel: (req, res, err) => {
+//             if (res.statusCode >= 500 || err) return "error";
+//             if (res.statusCode >= 400) return "warn";
+//             return "info";
+//         },
+//         customSuccessMessage: (req, res, responseTime) => `HTTP ${req.method} ${safeRequestUrl(req.url)} completed with status ${res.statusCode} in ${responseTime}ms`,
+//         customErrorMessage: (req, res, err) => `HTTP ${req.method} ${safeRequestUrl(req.url)} failed with status code ${res.statusCode}`,
+//         serializers: {
+//             req: (req) => ({ id: req.id, method: req.method, url: safeRequestUrl(req.url) }),
+//             res: (res) => ({ statusCode: res.statusCode })
+//         }
+//     })
+// );
 app.use(contextMiddleware);
 // 3. GLOBAL NETWORK & SHUTDOWN SENTINELS
 app.use(cors({
@@ -12293,6 +13595,8 @@ services:
     container_name: background-worker
     restart: always
     stop_grace_period: 30s
+    env_file:
+      - .env
     command: ["node", "/app/docker/development-entrypoint.cjs", "node", "--watch", "--import", "./src/telemetry-preload.js", "src/workers/start.js"]
     environment:
       PROCESS_TYPE: job_worker
@@ -12369,36 +13673,6 @@ services:
       - prometheus
 ```
 
-## File: Dockerfile
-```dockerfile
-# Stage 1: Shared Base Environment
-FROM node:22-alpine AS base
-WORKDIR /app
-COPY package*.json ./
-
-# Stage 2: Development Stage (Used locally by Docker Compose)
-FROM base AS development
-RUN npm ci --omit=dev
-COPY . .
-CMD ["npm", "start"]
-
-# Stage 3: Production Dependency Isolator
-FROM base AS build
-RUN npm ci --omit=dev
-
-# Stage 4: Final Lean Production Image
-FROM node:22-alpine AS production
-WORKDIR /app
-USER node
-
-# FIX: Copy project files first, then overlay the sanitized node_modules
-COPY --chown=node:node package*.json ./
-COPY --chown=node:node . .
-COPY --chown=node:node --from=build /app/node_modules ./node_modules
-
-CMD ["node", "--import", "./src/telemetry-preload.js", "server.js"]
-```
-
 ## File: package.json
 ```json
 {
@@ -12448,6 +13722,7 @@ CMD ["node", "--import", "./src/telemetry-preload.js", "server.js"]
     "mongoose": "^9.10.4",
     "multer": "^2.4.0",
     "natural": "^8.1.1",
+    "node-cron": "^4.6.0",
     "nodemailer": "^10.0.14",
     "passport": "^0.7.0",
     "passport-google-oauth20": "^2.0.0",
@@ -12469,7 +13744,8 @@ CMD ["node", "--import", "./src/telemetry-preload.js", "server.js"]
 ```javascript
 import { createServer } from "node:http";
 import { redis, closeRedis } from "./src/config/redis.js";
-import { connectDB, closeDB } from "./src/config/db.js";
+// UPDATED: Import the specific connection functions for the Triple DB architecture
+import { connectMainDB, connectMcqDB, connectCqDB, closeDB } from "./src/config/db.js";
 import { AppLogger } from "./src/utils/logger.js";
 import { mainQueue, closeMainQueue } from "./src/queues/main.queue.js";
 import { createSocketServer } from "./src/socket/index.js";
@@ -12477,13 +13753,16 @@ import { shutdownState } from "./shutdownState.js";
 import { serverConfig } from "./src/config/env.js";
 import { waitForRedisReady } from "./src/utils/waitForRedisReady.js";
 import { shutdownTelemetry } from "./src/observability.js";
-import { initBadgeScheduler } from "./modules/profile/badges/badge.cron.js";
+import { initBadgeScheduler } from "./src/modules/profile/badges/badge.cron.js";
 let server;
 let socketRuntime;
 const startServer = async () => {
     try {
-        await connectDB();
-        AppLogger.info("Database cluster driver verified successfully", { component: "api-server-bootstrap" });
+        const mainDatabaseConnected = await connectMainDB();
+        if (!mainDatabaseConnected || shutdownState.isShuttingDown) return;
+        await Promise.all([connectMcqDB(), connectCqDB()]);
+        if (shutdownState.isShuttingDown) return;
+        AppLogger.info("Database connection supervision initialized", { component: "api-server-bootstrap" });
         await waitForRedisReady(redis);
         const pong = await redis.ping();
         AppLogger.info("Cache broker verification completed successfully", { pingResponse: pong, component: "api-server-bootstrap" });
@@ -12528,8 +13807,10 @@ const shutdownServer = async (signal) => {
             if (!server?.listening) return resolve();
             server.close((error) => error ? reject(error) : resolve());
         });
+        // src/server.js (Inside shutdownServer function)
         const shutdownTasks = [
-            socketRuntime ? socketRuntime.close() : closeHttpServer(),
+            closeHttpServer(), // <--- ALWAYS close the HTTP server first
+            socketRuntime ? socketRuntime.close() : Promise.resolve(),
             closeMainQueue(),
             closeDB(),
             closeRedis()
@@ -12564,11 +13845,4 @@ process.on("uncaughtException", (error) => {
     shutdownServer("UNCAUGHT_EXCEPTION");
 });
 startServer();
-```
-
-## File: shutdownState.js
-```javascript
-export const shutdownState = {
-    isShuttingDown: false
-}
 ```

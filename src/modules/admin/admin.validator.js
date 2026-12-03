@@ -76,5 +76,10 @@ export const AdminValidator = {
     params: z.object({})
   }),
   getUserSupportData: z.object({ body: z.object({}), query: z.object({}), params: z.object({ userId: objectId }) }),
-  broadcastAnnouncement: z.object({ body: z.object({ message: z.string().trim().min(1).max(500) }), query: z.object({}), params: z.object({}) })
+  broadcastAnnouncement: z.object({ body: z.object({ message: z.string().trim().min(1).max(500) }), query: z.object({}), params: z.object({}) }),
+  retryDatabaseConnection: z.object({
+    body: z.object({}),
+    query: z.object({}),
+    params: z.object({ database: z.enum(["main", "mcq", "cq"]) })
+  })
 };

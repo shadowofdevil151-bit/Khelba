@@ -35,3 +35,12 @@ docker-compose*.yml
 deployment/
 prometheus/
 *.sh
+
+node_modules
+npm-debug.log
+.env
+.git
+.gitignore
+monitoring/
+dev/
+scripts/

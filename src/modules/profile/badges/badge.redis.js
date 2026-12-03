@@ -37,7 +37,6 @@ function resolveEquippedStyle(preferredStyle, badges) {
 
 export async function syncBadgesToRedis() {
   const badgeStates = await BadgeState.find({}).lean();
-
   const userBadgeEntriesMap = new Map();
   const allHolderUserIds = new Set();
 
@@ -46,11 +45,9 @@ export async function syncBadgesToRedis() {
     for (const h of holders) {
       const uid = String(h.userId);
       allHolderUserIds.add(uid);
-
       if (!userBadgeEntriesMap.has(uid)) {
         userBadgeEntriesMap.set(uid, []);
       }
-
       userBadgeEntriesMap.get(uid).push({
         slug: state.badgeSlug,
         rank: h.rank,
@@ -68,7 +65,6 @@ export async function syncBadgesToRedis() {
           .select("_id activeBadgeStyle name username avatar")
           .lean()
       : [];
-
   const userDocMap = new Map(users.map((u) => [String(u._id), u]));
 
   const hashEntries = {};
@@ -79,7 +75,6 @@ export async function syncBadgesToRedis() {
       userDoc?.activeBadgeStyle ?? null,
       sortedBadges
     );
-
     hashEntries[uid] = JSON.stringify({
       badges: sortedBadges,
       equippedStyle,
@@ -99,7 +94,6 @@ export async function syncBadgesToRedis() {
   const championsList = orderedSlugs.map((slug) => {
     const state = stateBySlug.get(slug);
     const holders = Array.isArray(state?.holders) ? state.holders : [];
-
     return {
       badgeSlug: slug,
       maxHolders: state?.maxHolders ?? 1,
@@ -126,9 +120,7 @@ export async function syncBadgesToRedis() {
     };
   });
 
-// ... (Keep all the existing logic that builds hashEntries and championsList) ...
-
-  // FIX 4: Atomic Redis update to prevent cache flickering
+  // ATOMIC UPDATE FIX: Prevents cache flickering
   const tempKey = `${REDIS_KEYS.ACTIVE_BY_USER}:temp`;
   if (Object.keys(hashEntries).length > 0) {
     await redis.hset(tempKey, hashEntries);
@@ -145,26 +137,20 @@ export async function syncBadgesToRedis() {
   };
 }
 
-// ... (Keep getUsersBadgeMap, getUserBadges, getChampionsList exactly as they are) ...
-
-
 export async function getUsersBadgeMap(userIds = []) {
   const normalizedIds = Array.from(
     new Set((userIds || []).filter(Boolean).map((id) => String(id)))
   );
-
   const result = {};
   for (const id of normalizedIds) {
     result[id] = { badges: [], equippedStyle: null };
   }
-
   if (normalizedIds.length === 0) return result;
 
   const rawValues = await redis.hmget(
     REDIS_KEYS.ACTIVE_BY_USER,
     ...normalizedIds
   );
-
   normalizedIds.forEach((id, idx) => {
     const raw = rawValues?.[idx];
     if (!raw) return;
@@ -179,7 +165,6 @@ export async function getUsersBadgeMap(userIds = []) {
       result[id] = { badges: [], equippedStyle: null };
     }
   });
-
   return result;
 }
 
@@ -203,11 +188,9 @@ export async function getChampionsList() {
   return refreshed ? JSON.parse(refreshed) : [];
 }
 
-// ... (keep all existing code) ...
-
 /**
  * INSTANTLY removes a user's badge from the Redis cache.
- * Call this immediately if a user is banned, deleted, or restricted by an admin.
+ * Call this immediately if a user is banned, deleted, or restricted.
  */
 export async function revokeUserBadgeCache(userId) {
   if (!userId) return;

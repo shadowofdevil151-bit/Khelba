@@ -1,4 +1,10 @@
 import mongoose from "mongoose";
+// UPDATED: Import the specific MCQ connection
+import { mcqConnection } from "../config/db.js";
+
+// Graceful fallback: If MCQ DB is not configured, use the Main DB connection 
+// to prevent startup crashes.
+const connection = mcqConnection || mongoose;
 
 const questionSchema = new mongoose.Schema(
     {
@@ -26,7 +32,6 @@ const questionSchema = new mongoose.Schema(
         subject_code: { type: String, required: true },
         chapter: { type: Number, required: true },
         answer: { type: String, required: true }, // Expecting: "ক", "খ", "গ", or "ঘ"
-
         // --- Verification tracking ---
         verification: {
             status: {
@@ -38,7 +43,6 @@ const questionSchema = new mongoose.Schema(
             verifiedAt: { type: Date, default: null },
             note: { type: String, default: null }
         },
-
         explanation:{
             type: String,
             default:null
@@ -54,8 +58,8 @@ const questionSchema = new mongoose.Schema(
 // ==========================================
 //           PERFORMANCE INDEXES             
 // ==========================================
-
 // Primary query read path for battle logic loops
 questionSchema.index({ subject_code: 1, chapter: 1 });
 
-export const Mcq = mongoose.model("Mcq", questionSchema);
+// CRITICAL: Bind strictly to the MCQ DB connection
+export const Mcq = connection.model("Mcq", questionSchema);

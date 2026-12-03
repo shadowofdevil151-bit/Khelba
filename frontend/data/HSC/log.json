@@ -1,0 +1,49 @@
+{
+  "name": "যুক্তিবিদ্যা",
+  "shortCode": "LOG",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-121",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/LOG-1st",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "যুক্তিবিদ্যা পরিচিতি"
+        },
+        {
+          "number": 2,
+          "title": "যুক্তিবিদ্যার প্রাথমিক দিক"
+        },
+        {
+          "number": 3,
+          "title": "যুক্তির মৌলিক উপাদান: পদ ও বাক্য"
+        },
+        {
+          "number": 4,
+          "title": "বিধেয়ক"
+        },
+        {
+          "number": 5,
+          "title": "অনুমান"
+        }
+      ]
+    },
+    {
+      "paper": 2,
+      "code": "HSC-122",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/LOG-2nd",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": []
+    }
+  ]
+}

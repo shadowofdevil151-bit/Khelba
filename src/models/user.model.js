@@ -118,6 +118,7 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ role: 1, createdAt: -1 });
+userSchema.index({ status: 1, createdAt: -1 }); 
 
 userSchema.pre("save", async function () {
     if (!this.isModified("password")) return;
@@ -139,7 +140,12 @@ userSchema.methods.generateAccessToken = async function (sessionId) {
         sessionId: sessionId.toString(),
         role: this.role,
         tokenVersion: this.tokenVersion,
-        tier: this.tier
+        tier: this.tier,
+        profile: {
+            education_level: this.profile?.education_level || "HSC",
+            education_year: this.profile?.education_year || 1,
+            education_stream: this.profile?.education_stream || "SCIENCE"
+        }
     })
         .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
         .setExpirationTime(`${ACCESS_TOKEN_EXPIRY}s`)

@@ -39,5 +39,6 @@ const battleReportSchema = new mongoose.Schema(
 
 battleReportSchema.index({ battle_points: -1, user_id: 1 });
 battleReportSchema.index({ "streak.currentStreak": -1 });
+battleReportSchema.index({ "battle_count.win": -1 });
 
 export const BattleReport = mongoose.model("BattleReport", battleReportSchema);

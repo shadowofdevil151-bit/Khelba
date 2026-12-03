@@ -99,7 +99,7 @@ select option { background: #242424; color: #e7edf7; }
 .dashboard-leaderboard-row { animation: dashboard-rise-in .4s ease both; }
 .dashboard-leaderboard-row:hover .dashboard-leaderboard-avatar { transform: scale(1.06); }
 .notes-subject-card { isolation: isolate; }
-.notes-subject-backdrop { background: linear-gradient(135deg, #252b3a, #171923 72%); }
+/* .notes-subject-backdrop { background: linear-gradient(135deg, #252b3a, #171923 72%); }
 .notes-subject-backdrop-PHY { background: radial-gradient(ellipse at 84% 48%, rgba(14, 165, 233, .48), transparent 55%), linear-gradient(125deg, #164d70, #172032 74%); }
 .notes-subject-backdrop-CHM { background: radial-gradient(ellipse at 84% 48%, rgba(16, 185, 129, .44), transparent 55%), linear-gradient(125deg, #145641, #17251f 74%); }
 .notes-subject-backdrop-BLG { background: radial-gradient(ellipse at 84% 48%, rgba(163, 230, 53, .42), transparent 55%), linear-gradient(125deg, #435819, #20281c 74%); }
@@ -121,7 +121,7 @@ select option { background: #242424; color: #e7edf7; }
 .notes-subject-backdrop-LGC { background: radial-gradient(ellipse at 84% 48%, rgba(217, 70, 239, .46), transparent 55%), linear-gradient(125deg, #672a75, #29202e 74%); }
 .notes-subject-backdrop-PSY { background: radial-gradient(ellipse at 84% 48%, rgba(244, 114, 182, .46), transparent 55%), linear-gradient(125deg, #71305b, #2b1f2c 74%); }
 .notes-subject-backdrop-SOC { background: radial-gradient(ellipse at 84% 48%, rgba(56, 189, 248, .46), transparent 55%), linear-gradient(125deg, #155b7c, #1e2732 74%); }
-.notes-subject-backdrop-SW { background: radial-gradient(ellipse at 84% 48%, rgba(59, 130, 246, .48), transparent 55%), linear-gradient(125deg, #204f94, #1e2632 74%); }
+.notes-subject-backdrop-SW { background: radial-gradient(ellipse at 84% 48%, rgba(59, 130, 246, .48), transparent 55%), linear-gradient(125deg, #204f94, #1e2632 74%); } */
 .notes-chapter-row { text-decoration: none; }
 .notes-empty { background-image: radial-gradient(circle at 50% 0%, rgba(56, 189, 248, .08), transparent 60%); }
 .notes-reader { background-color: #292929; }
@@ -171,7 +171,7 @@ select option { background: #242424; color: #e7edf7; }
     .dashboard-leaderboard-row { transition: none; }
 }
 
-.academy-subject-card {
+/* .academy-subject-card {
     background:
         radial-gradient(ellipse at 100% 0%, var(--academy-glow), transparent 58%),
         linear-gradient(225deg, var(--academy-wash), transparent 68%),
@@ -182,8 +182,8 @@ select option { background: #242424; color: #e7edf7; }
 .academy-subject-card:hover {
     filter: brightness(1.1);
     box-shadow: 0 14px 36px rgba(0, 0, 0, .28);
-}
-.academy-subject-card-ACC { --academy-accent: rgba(245, 158, 11, .55); --academy-glow: rgba(245, 158, 11, .27); --academy-wash: rgba(251, 191, 36, .12); }
+} */
+/* .academy-subject-card-ACC { --academy-accent: rgba(245, 158, 11, .55); --academy-glow: rgba(245, 158, 11, .27); --academy-wash: rgba(251, 191, 36, .12); }
 .academy-subject-card-AS { --academy-accent: rgba(132, 204, 22, .55); --academy-glow: rgba(132, 204, 22, .25); --academy-wash: rgba(190, 242, 100, .11); }
 .academy-subject-card-BLG { --academy-accent: rgba(34, 197, 94, .55); --academy-glow: rgba(34, 197, 94, .25); --academy-wash: rgba(74, 222, 128, .11); }
 .academy-subject-card-BNG { --academy-accent: rgba(236, 72, 153, .55); --academy-glow: rgba(236, 72, 153, .26); --academy-wash: rgba(244, 114, 182, .12); }
@@ -204,8 +204,126 @@ select option { background: #242424; color: #e7edf7; }
 .academy-subject-card-PSY { --academy-accent: rgba(236, 72, 153, .55); --academy-glow: rgba(236, 72, 153, .26); --academy-wash: rgba(244, 114, 182, .12); }
 .academy-subject-card-SOC { --academy-accent: rgba(56, 189, 248, .55); --academy-glow: rgba(56, 189, 248, .26); --academy-wash: rgba(125, 211, 252, .12); }
 .academy-subject-card-STAT { --academy-accent: rgba(163, 230, 53, .55); --academy-glow: rgba(163, 230, 53, .25); --academy-wash: rgba(190, 242, 100, .11); }
-.academy-subject-card-SW { --academy-accent: rgba(59, 130, 246, .55); --academy-glow: rgba(59, 130, 246, .27); --academy-wash: rgba(96, 165, 250, .12); }
+.academy-subject-card-SW { --academy-accent: rgba(59, 130, 246, .55); --academy-glow: rgba(59, 130, 246, .27); --academy-wash: rgba(96, 165, 250, .12); } */
+/* ══════════════════════════════════════════════════════════════
+   ACADEMY SUBJECT CARDS (Unique Themed Colors)
+   ══════════════════════════════════════════════════════════════ */
+.academy-subject-card {
+  background:
+    radial-gradient(ellipse at 100% 0%, var(--academy-glow), transparent 58%),
+    linear-gradient(225deg, var(--academy-wash), transparent 68%),
+    #111318;
+  border-top-color: var(--academy-accent);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .14);
+}
+.academy-subject-card:hover {
+  filter: brightness(1.1);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, .28);
+}
 
+/* --- Science --- */
+.academy-subject-card-PHY { --academy-accent: rgba(56, 189, 248, .55); --academy-glow: rgba(56, 189, 248, .25); --academy-wash: rgba(125, 211, 252, .10); }
+.academy-subject-card-CHM { --academy-accent: rgba(52, 211, 153, .55); --academy-glow: rgba(52, 211, 153, .25); --academy-wash: rgba(110, 231, 183, .10); }
+.academy-subject-card-BIO { --academy-accent: rgba(163, 230, 53, .55); --academy-glow: rgba(163, 230, 53, .25); --academy-wash: rgba(190, 242, 100, .10); }
+.academy-subject-card-HMT { --academy-accent: rgba(167, 139, 250, .55); --academy-glow: rgba(167, 139, 250, .25); --academy-wash: rgba(196, 181, 253, .10); }
+.academy-subject-card-MAT { --academy-accent: rgba(129, 140, 248, .55); --academy-glow: rgba(129, 140, 248, .25); --academy-wash: rgba(165, 180, 252, .10); }
+.academy-subject-card-ICT { --academy-accent: rgba(232, 121, 249, .55); --academy-glow: rgba(232, 121, 249, .25); --academy-wash: rgba(240, 171, 252, .10); }
+.academy-subject-card-SCI { --academy-accent: rgba(45, 212, 191, .55); --academy-glow: rgba(45, 212, 191, .25); --academy-wash: rgba(94, 234, 212, .10); }
+.academy-subject-card-STA { --academy-accent: rgba(250, 204, 21, .55); --academy-glow: rgba(250, 204, 21, .25); --academy-wash: rgba(253, 224, 71, .10); }
+
+/* --- Commerce --- */
+.academy-subject-card-ACC { --academy-accent: rgba(251, 191, 36, .55); --academy-glow: rgba(251, 191, 36, .25); --academy-wash: rgba(252, 211, 77, .10); }
+.academy-subject-card-BOM { --academy-accent: rgba(251, 146, 60, .55); --academy-glow: rgba(251, 146, 60, .25); --academy-wash: rgba(253, 186, 116, .10); }
+.academy-subject-card-BUS { --academy-accent: rgba(253, 224, 71, .55); --academy-glow: rgba(253, 224, 71, .25); --academy-wash: rgba(254, 240, 138, .10); }
+.academy-subject-card-FIN { --academy-accent: rgba(74, 222, 128, .55); --academy-glow: rgba(74, 222, 128, .25); --academy-wash: rgba(134, 239, 172, .10); }
+.academy-subject-card-FBI { --academy-accent: rgba(34, 211, 238, .55); --academy-glow: rgba(34, 211, 238, .25); --academy-wash: rgba(103, 232, 249, .10); }
+.academy-subject-card-PMM { --academy-accent: rgba(251, 113, 133, .55); --academy-glow: rgba(251, 113, 133, .25); --academy-wash: rgba(253, 164, 175, .10); }
+
+/* --- Arts & Humanities --- */
+.academy-subject-card-BNG { --academy-accent: rgba(244, 114, 182, .55); --academy-glow: rgba(244, 114, 182, .25); --academy-wash: rgba(249, 168, 212, .10); }
+.academy-subject-card-ENG { --academy-accent: rgba(96, 165, 250, .55); --academy-glow: rgba(96, 165, 250, .25); --academy-wash: rgba(147, 197, 253, .10); }
+.academy-subject-card-ECO { --academy-accent: rgba(94, 234, 212, .55); --academy-glow: rgba(94, 234, 212, .25); --academy-wash: rgba(153, 246, 228, .10); }
+.academy-subject-card-GEO { --academy-accent: rgba(34, 197, 94, .55); --academy-glow: rgba(34, 197, 94, .25); --academy-wash: rgba(74, 222, 128, .10); }
+.academy-subject-card-BGS { --academy-accent: rgba(14, 165, 233, .55); --academy-glow: rgba(14, 165, 233, .25); --academy-wash: rgba(56, 189, 248, .10); }
+.academy-subject-card-HIS { --academy-accent: rgba(245, 158, 11, .55); --academy-glow: rgba(245, 158, 11, .25); --academy-wash: rgba(251, 191, 36, .10); }
+.academy-subject-card-CIV { --academy-accent: rgba(203, 213, 225, .55); --academy-glow: rgba(203, 213, 225, .25); --academy-wash: rgba(226, 232, 240, .10); }
+.academy-subject-card-CCG { --academy-accent: rgba(99, 102, 241, .55); --academy-glow: rgba(99, 102, 241, .25); --academy-wash: rgba(129, 140, 248, .10); }
+.academy-subject-card-PSY { --academy-accent: rgba(249, 168, 212, .55); --academy-glow: rgba(249, 168, 212, .25); --academy-wash: rgba(251, 207, 232, .10); }
+.academy-subject-card-SOC { --academy-accent: rgba(125, 211, 252, .55); --academy-glow: rgba(125, 211, 252, .25); --academy-wash: rgba(186, 230, 253, .10); }
+.academy-subject-card-LOG { --academy-accent: rgba(192, 132, 252, .55); --academy-glow: rgba(192, 132, 252, .25); --academy-wash: rgba(216, 180, 254, .10); }
+.academy-subject-card-SWK { --academy-accent: rgba(139, 92, 246, .55); --academy-glow: rgba(139, 92, 246, .25); --academy-wash: rgba(167, 139, 250, .10); }
+.academy-subject-card-ISL { --academy-accent: rgba(16, 185, 129, .55); --academy-glow: rgba(16, 185, 129, .25); --academy-wash: rgba(52, 211, 153, .10); }
+.academy-subject-card-HIN { --academy-accent: rgba(249, 115, 22, .55); --academy-glow: rgba(249, 115, 22, .25); --academy-wash: rgba(251, 146, 60, .10); }
+.academy-subject-card-IHC { --academy-accent: rgba(216, 180, 254, .55); --academy-glow: rgba(216, 180, 254, .25); --academy-wash: rgba(233, 213, 255, .10); }
+.academy-subject-card-ARB { --academy-accent: rgba(190, 242, 100, .55); --academy-glow: rgba(190, 242, 100, .25); --academy-wash: rgba(217, 249, 157, .10); }
+.academy-subject-card-SAN { --academy-accent: rgba(214, 211, 209, .55); --academy-glow: rgba(214, 211, 209, .25); --academy-wash: rgba(231, 229, 228, .10); }
+.academy-subject-card-PAL { --academy-accent: rgba(212, 212, 216, .55); --academy-glow: rgba(212, 212, 216, .25); --academy-wash: rgba(228, 228, 231, .10); }
+
+/* --- Vocational / Others --- */
+.academy-subject-card-AGR { --academy-accent: rgba(134, 239, 172, .55); --academy-glow: rgba(134, 239, 172, .25); --academy-wash: rgba(187, 247, 208, .10); }
+.academy-subject-card-HMS { --academy-accent: rgba(253, 164, 175, .55); --academy-glow: rgba(253, 164, 175, .25); --academy-wash: rgba(254, 205, 211, .10); }
+.academy-subject-card-FNT { --academy-accent: rgba(253, 186, 116, .55); --academy-glow: rgba(253, 186, 116, .25); --academy-wash: rgba(254, 215, 170, .10); }
+.academy-subject-card-CHD { --academy-accent: rgba(186, 230, 253, .55); --academy-glow: rgba(186, 230, 253, .25); --academy-wash: rgba(224, 242, 254, .10); }
+.academy-subject-card-ARC { --academy-accent: rgba(240, 171, 252, .55); --academy-glow: rgba(240, 171, 252, .25); --academy-wash: rgba(243, 195, 253, .10); }
+.academy-subject-card-DRA { --academy-accent: rgba(248, 113, 113, .55); --academy-glow: rgba(248, 113, 113, .25); --academy-wash: rgba(252, 165, 165, .10); }
+.academy-subject-card-HCM { --academy-accent: rgba(196, 181, 253, .55); --academy-glow: rgba(196, 181, 253, .25); --academy-wash: rgba(221, 214, 254, .10); }
+.academy-subject-card-LMS { --academy-accent: rgba(147, 197, 253, .55); --academy-glow: rgba(147, 197, 253, .25); --academy-wash: rgba(191, 219, 254, .10); }
+.academy-subject-card-HMF { --academy-accent: rgba(251, 207, 232, .55); --academy-glow: rgba(251, 207, 232, .25); --academy-wash: rgba(252, 231, 243, .10); }
+
+
+/* ══════════════════════════════════════════════════════════════
+   NOTES SUBJECT BACKDROPS (Unique Themed Gradients)
+   ══════════════════════════════════════════════════════════════ */
+.notes-subject-backdrop { background: linear-gradient(135deg, #252b3a, #171923 72%); }
+
+/* --- Science --- */
+.notes-subject-backdrop-PHY { background: radial-gradient(ellipse at 84% 48%, rgba(56, 189, 248, .45), transparent 55%), linear-gradient(125deg, #0c4a6e, #0f172a 74%); }
+.notes-subject-backdrop-CHM { background: radial-gradient(ellipse at 84% 48%, rgba(52, 211, 153, .45), transparent 55%), linear-gradient(125deg, #064e3b, #022c22 74%); }
+.notes-subject-backdrop-BIO { background: radial-gradient(ellipse at 84% 48%, rgba(163, 230, 53, .40), transparent 55%), linear-gradient(125deg, #365314, #1a2e05 74%); }
+.notes-subject-backdrop-HMT { background: radial-gradient(ellipse at 84% 48%, rgba(167, 139, 250, .45), transparent 55%), linear-gradient(125deg, #4c1d95, #2e1065 74%); }
+.notes-subject-backdrop-MAT { background: radial-gradient(ellipse at 84% 48%, rgba(129, 140, 248, .45), transparent 55%), linear-gradient(125deg, #312e81, #1e1b4b 74%); }
+.notes-subject-backdrop-ICT { background: radial-gradient(ellipse at 84% 48%, rgba(232, 121, 249, .45), transparent 55%), linear-gradient(125deg, #701a75, #4a044e 74%); }
+.notes-subject-backdrop-SCI { background: radial-gradient(ellipse at 84% 48%, rgba(45, 212, 191, .40), transparent 55%), linear-gradient(125deg, #134e4a, #042f2e 74%); }
+.notes-subject-backdrop-STA { background: radial-gradient(ellipse at 84% 48%, rgba(250, 204, 21, .40), transparent 55%), linear-gradient(125deg, #713f12, #422006 74%); }
+
+/* --- Commerce --- */
+.notes-subject-backdrop-ACC { background: radial-gradient(ellipse at 84% 48%, rgba(251, 191, 36, .45), transparent 55%), linear-gradient(125deg, #78350f, #451a03 74%); }
+.notes-subject-backdrop-BOM { background: radial-gradient(ellipse at 84% 48%, rgba(251, 146, 60, .45), transparent 55%), linear-gradient(125deg, #7c2d12, #431407 74%); }
+.notes-subject-backdrop-BUS { background: radial-gradient(ellipse at 84% 48%, rgba(253, 224, 71, .40), transparent 55%), linear-gradient(125deg, #854d0e, #422006 74%); }
+.notes-subject-backdrop-FIN { background: radial-gradient(ellipse at 84% 48%, rgba(74, 222, 128, .40), transparent 55%), linear-gradient(125deg, #14532d, #052e16 74%); }
+.notes-subject-backdrop-FBI { background: radial-gradient(ellipse at 84% 48%, rgba(34, 211, 238, .45), transparent 55%), linear-gradient(125deg, #164e63, #083344 74%); }
+.notes-subject-backdrop-PMM { background: radial-gradient(ellipse at 84% 48%, rgba(251, 113, 133, .45), transparent 55%), linear-gradient(125deg, #881337, #4c0519 74%); }
+
+/* --- Arts & Humanities --- */
+.notes-subject-backdrop-BNG { background: radial-gradient(ellipse at 84% 48%, rgba(244, 114, 182, .45), transparent 55%), linear-gradient(125deg, #831843, #500724 74%); }
+.notes-subject-backdrop-ENG { background: radial-gradient(ellipse at 84% 48%, rgba(96, 165, 250, .45), transparent 55%), linear-gradient(125deg, #1e3a8a, #172554 74%); }
+.notes-subject-backdrop-ECO { background: radial-gradient(ellipse at 84% 48%, rgba(94, 234, 212, .40), transparent 55%), linear-gradient(125deg, #134e4a, #042f2e 74%); }
+.notes-subject-backdrop-GEO { background: radial-gradient(ellipse at 84% 48%, rgba(34, 197, 94, .45), transparent 55%), linear-gradient(125deg, #14532d, #052e16 74%); }
+.notes-subject-backdrop-BGS { background: radial-gradient(ellipse at 84% 48%, rgba(14, 165, 233, .45), transparent 55%), linear-gradient(125deg, #0c4a6e, #082f49 74%); }
+.notes-subject-backdrop-HIS { background: radial-gradient(ellipse at 84% 48%, rgba(245, 158, 11, .45), transparent 55%), linear-gradient(125deg, #78350f, #451a03 74%); }
+.notes-subject-backdrop-CIV { background: radial-gradient(ellipse at 84% 48%, rgba(203, 213, 225, .35), transparent 55%), linear-gradient(125deg, #334155, #1e293b 74%); }
+.notes-subject-backdrop-CCG { background: radial-gradient(ellipse at 84% 48%, rgba(99, 102, 241, .45), transparent 55%), linear-gradient(125deg, #3730a3, #1e1b4b 74%); }
+.notes-subject-backdrop-PSY { background: radial-gradient(ellipse at 84% 48%, rgba(249, 168, 212, .45), transparent 55%), linear-gradient(125deg, #831843, #500724 74%); }
+.notes-subject-backdrop-SOC { background: radial-gradient(ellipse at 84% 48%, rgba(125, 211, 252, .40), transparent 55%), linear-gradient(125deg, #0369a1, #0c4a6e 74%); }
+.notes-subject-backdrop-LOG { background: radial-gradient(ellipse at 84% 48%, rgba(192, 132, 252, .45), transparent 55%), linear-gradient(125deg, #581c87, #3b0764 74%); }
+.notes-subject-backdrop-SWK { background: radial-gradient(ellipse at 84% 48%, rgba(139, 92, 246, .45), transparent 55%), linear-gradient(125deg, #4c1d95, #2e1065 74%); }
+.notes-subject-backdrop-ISL { background: radial-gradient(ellipse at 84% 48%, rgba(16, 185, 129, .45), transparent 55%), linear-gradient(125deg, #064e3b, #022c22 74%); }
+.notes-subject-backdrop-HIN { background: radial-gradient(ellipse at 84% 48%, rgba(249, 115, 22, .45), transparent 55%), linear-gradient(125deg, #7c2d12, #431407 74%); }
+.notes-subject-backdrop-IHC { background: radial-gradient(ellipse at 84% 48%, rgba(216, 180, 254, .40), transparent 55%), linear-gradient(125deg, #581c87, #3b0764 74%); }
+.notes-subject-backdrop-ARB { background: radial-gradient(ellipse at 84% 48%, rgba(190, 242, 100, .40), transparent 55%), linear-gradient(125deg, #3f6212, #1a2e05 74%); }
+.notes-subject-backdrop-SAN { background: radial-gradient(ellipse at 84% 48%, rgba(214, 211, 209, .30), transparent 55%), linear-gradient(125deg, #44403c, #292524 74%); }
+.notes-subject-backdrop-PAL { background: radial-gradient(ellipse at 84% 48%, rgba(212, 212, 216, .30), transparent 55%), linear-gradient(125deg, #3f3f46, #27272a 74%); }
+
+/* --- Vocational / Others --- */
+.notes-subject-backdrop-AGR { background: radial-gradient(ellipse at 84% 48%, rgba(134, 239, 172, .40), transparent 55%), linear-gradient(125deg, #166534, #14532d 74%); }
+.notes-subject-backdrop-HMS { background: radial-gradient(ellipse at 84% 48%, rgba(253, 164, 175, .45), transparent 55%), linear-gradient(125deg, #881337, #4c0519 74%); }
+.notes-subject-backdrop-FNT { background: radial-gradient(ellipse at 84% 48%, rgba(253, 186, 116, .45), transparent 55%), linear-gradient(125deg, #7c2d12, #431407 74%); }
+.notes-subject-backdrop-CHD { background: radial-gradient(ellipse at 84% 48%, rgba(186, 230, 253, .40), transparent 55%), linear-gradient(125deg, #075985, #0c4a6e 74%); }
+.notes-subject-backdrop-ARC { background: radial-gradient(ellipse at 84% 48%, rgba(240, 171, 252, .45), transparent 55%), linear-gradient(125deg, #701a75, #4a044e 74%); }
+.notes-subject-backdrop-DRA { background: radial-gradient(ellipse at 84% 48%, rgba(248, 113, 113, .45), transparent 55%), linear-gradient(125deg, #7f1d1d, #450a0a 74%); }
+.notes-subject-backdrop-HCM { background: radial-gradient(ellipse at 84% 48%, rgba(196, 181, 253, .40), transparent 55%), linear-gradient(125deg, #4c1d95, #2e1065 74%); }
+.notes-subject-backdrop-LMS { background: radial-gradient(ellipse at 84% 48%, rgba(147, 197, 253, .40), transparent 55%), linear-gradient(125deg, #1e3a8a, #172554 74%); }
+.notes-subject-backdrop-HMF { background: radial-gradient(ellipse at 84% 48%, rgba(251, 207, 232, .40), transparent 55%), linear-gradient(125deg, #831843, #500724 74%); }
 /* ---------- Social section (additive) ---------- */
 .social-btn-primary {
     @apply inline-flex items-center justify-center gap-2 rounded-xl
@@ -361,4 +479,21 @@ select option { background: #242424; color: #e7edf7; }
 @media (prefers-reduced-motion: reduce) {
     .kl-overlay-backdrop,
     .kl-drawer { animation: none !important; }
+}
+/* Save mobile GPUs from backdrop-blur jank */
+@media (max-width: 767px) {
+  .backdrop-blur-sm,
+  .backdrop-blur-md,
+  .backdrop-blur-xl,
+  .backdrop-blur-2xl,
+  .backdrop-blur-xs {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
+@media (max-width: 639px) {
+    .academy-subject-card .lucide-book-open {
+        display: none !important;
+    }
 }

@@ -1,0 +1,28 @@
+{
+  "name": "মনোবিজ্ঞান",
+  "shortCode": "PSY",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-123",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/PSY-1st",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": []
+    },
+    {
+      "paper": 2,
+      "code": "HSC-124",
+      "streams": [
+        "ARTS"
+      ],
+      "notesFolder": "/hsc-notes/PSY-2nd",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": []
+    }
+  ]
+}

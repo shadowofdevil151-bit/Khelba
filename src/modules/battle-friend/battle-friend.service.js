@@ -27,9 +27,10 @@ const requesterIndexTtl = ttl + 30;
 const claimInviteScript = `
 local invite = redis.call('GET', KEYS[1])
 if not invite then return nil end
+local pttl = redis.call('PTTL', KEYS[1])
 redis.call('DEL', KEYS[1])
-redis.call('SET', KEYS[2], invite, 'EX', ARGV[1])
-return invite
+redis.call('SET', KEYS[2], invite, 'PX', pttl)
+return {invite, tostring(pttl)}
 `;
 
 export const FriendBattleService = {
@@ -115,25 +116,33 @@ export const FriendBattleService = {
         return { requestId, matchId: requestId, online, expiresIn: ttl, expiresAt };
     },
     async cancel(userId, requestId) {
-        const raw = await redis.eval(
+        const rawResult = await redis.eval(
             claimInviteScript,
             2,
             key(requestId),
             processingKey(requestId),
-            "300"
+            "300000" // 300 seconds in milliseconds for PX
         );
-        if (!raw) {
+        if (!rawResult) {
             if (await redis.exists(processingKey(requestId))) {
                 throw new ApiError(409, "Battle invitation is already being processed.");
             }
             return { requestId, status: "expired" };
         }
+
+        const raw = rawResult[0];
+        const remainingPttl = Number(rawResult[1]);
         const request = JSON.parse(raw);
+
         if (request.from !== String(userId)) {
-            await redis.set(key(requestId), raw, "EX", ttl, "NX");
+            // FIX: Restore the exact remaining TTL instead of resetting to 120s
+            if (remainingPttl > 0) {
+                await redis.set(key(requestId), raw, "PX", remainingPttl, "NX");
+            }
             await redis.del(processingKey(requestId));
             throw new ApiError(403, "Only the requester can cancel this request.");
         }
+        // ... (rest of the function remains exactly the same) ...
         try {
             await redis.srem(requesterIndexKey(userId), requestId);
             await NotificationService.resolveFriendBattleRequest(requestId, userId, "friend_battle_abandoned", "cancelled");

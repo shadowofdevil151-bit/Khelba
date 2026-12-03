@@ -6,6 +6,8 @@ import Link from "next/link";
 import { CheckCircle2, Eye, EyeOff, LockKeyhole, Mail, ShieldCheck } from "lucide-react";
 import { api, tokenStore } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
+import { classOptionsForLevel, educationLevels, educationStreams, educationYearForClass } from "@/lib/education";
+import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
 
 export default function SetPasswordPage() {
     const router = useRouter();
@@ -14,6 +16,11 @@ export default function SetPasswordPage() {
     const { setUser } = useAuth();
     const [password, setPassword] = useState("");
     const [confirmPassword, setConfirmPassword] = useState("");
+    const [education, setEducation] = useState({
+        education_level: "",
+        education_stream: "",
+        class_level: ""
+    });
     const [showPassword, setShowPassword] = useState(false);
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
@@ -68,12 +75,23 @@ export default function SetPasswordPage() {
             setError("দুটি পাসওয়ার্ড মিলছে না।");
             return;
         }
+        const education_year = educationYearForClass(education.education_level, education.class_level);
+        if (!education_year || !education.education_stream) {
+            setError("শিক্ষার স্তর, শ্রেণি ও বিভাগ নির্বাচন করুন।");
+            return;
+        }
 
         setLoading(true);
         try {
             const body = await api("/auth/set-password", {
                 method: "POST",
-                body: JSON.stringify({ token, password })
+                body: JSON.stringify({
+                    token,
+                    password,
+                    education_level: education.education_level,
+                    education_year,
+                    education_stream: education.education_stream
+                })
             });
             const accessToken = body.data?.accessToken;
             const userProfile = body.data?.userProfile;
@@ -171,6 +189,29 @@ export default function SetPasswordPage() {
                                 />
                             </label>
 
+                            <label className="block text-sm text-paper/60">
+                                শিক্ষার স্তর
+                                <select className="field mt-2 w-full" required value={education.education_level} onChange={(event) => setEducation((current) => ({ ...current, education_level: event.target.value, class_level: "" }))}>
+                                    <option value="">স্তর নির্বাচন করুন</option>
+                                    {educationLevels.map((level) => <option key={level.value} value={level.value}>{level.label}</option>)}
+                                </select>
+                            </label>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                                <label className="block text-sm text-paper/60">
+                                    শ্রেণি
+                                    <select className="field mt-2 w-full" required disabled={!education.education_level} value={education.class_level} onChange={(event) => setEducation((current) => ({ ...current, class_level: event.target.value }))}>
+                                        <option value="">শ্রেণি নির্বাচন করুন</option>
+                                        {classOptionsForLevel(education.education_level).map((classOption) => <option key={classOption.value} value={classOption.value}>{formatBanglaNumber(Number(classOption.value))}</option>)}
+                                    </select>
+                                </label>
+                                <label className="block text-sm text-paper/60">
+                                    শিক্ষা বিভাগ
+                                    <select className="field mt-2 w-full" required value={education.education_stream} onChange={(event) => setEducation((current) => ({ ...current, education_stream: event.target.value }))}>
+                                        <option value="">বিভাগ নির্বাচন করুন</option>
+                                        {educationStreams.map((stream) => <option key={stream.value} value={stream.value}>{stream.label}</option>)}
+                                    </select>
+                                </label>
+                            </div>
                             <p className="px-1 text-xs text-paper/45">পাসওয়ার্ড ৪–১০০ অক্ষরের হতে হবে।</p>
                             <button className="primary w-full" disabled={loading} style={{ height: "52px", fontSize: "16px" }}>
                                 {loading ? "পাসওয়ার্ড সেট হচ্ছে…" : "পাসওয়ার্ড সেট করুন"}

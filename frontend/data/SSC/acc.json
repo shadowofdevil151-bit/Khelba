@@ -1,0 +1,66 @@
+{
+  "name": "হিসাববিজ্ঞান",
+  "shortCode": "ACC",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "SSC-146",
+      "streams": [
+        "COMMERCE"
+      ],
+      "notesFolder": "/ssc-notes/acc",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "হিসাববিজ্ঞান পরিচিতি"
+        },
+        {
+          "number": 2,
+          "title": "লেনদেন"
+        },
+        {
+          "number": 3,
+          "title": "দু তরফা দাখিলা পদ্ধতি"
+        },
+        {
+          "number": 4,
+          "title": "মূলধন ও মুনাফা জাতীয় লেনদেন"
+        },
+        {
+          "number": 5,
+          "title": "হিসাব"
+        },
+        {
+          "number": 6,
+          "title": "জাবেদা"
+        },
+        {
+          "number": 7,
+          "title": "খতিয়ান"
+        },
+        {
+          "number": 8,
+          "title": "নগদান বই"
+        },
+        {
+          "number": 9,
+          "title": "রেওয়ামিল"
+        },
+        {
+          "number": 10,
+          "title": "আর্থিক বিবরণী"
+        },
+        {
+          "number": 11,
+          "title": "পণ্যের ক্রয়মূল্য, উৎপাদন ব্যয় ও বিক্রয়মূল্য"
+        },
+        {
+          "number": 12,
+          "title": "পারিবারিক ও আত্মকর্মসংস্থানমূলক উদ্যোগের হিসাব"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+{
+  "name": "জীববিজ্ঞান",
+  "shortCode": "BIO",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "SSC-138",
+      "streams": [
+        "SCIENCE"
+      ],
+      "notesFolder": "/ssc-notes/bio",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "জীবনপাঠ"
+        },
+        {
+          "number": 2,
+          "title": "জীবকোষ ও টিস্যু"
+        },
+        {
+          "number": 3,
+          "title": "কোষ বিভাজন"
+        },
+        {
+          "number": 4,
+          "title": "জীবনীশক্তি"
+        },
+        {
+          "number": 5,
+          "title": "খাদ্য, পুষ্টি এবং পরিপাক"
+        },
+        {
+          "number": 6,
+          "title": "জীবে পরিবহণ"
+        },
+        {
+          "number": 7,
+          "title": "গ্যাসীয় বিনিময়"
+        },
+        {
+          "number": 8,
+          "title": "রেচন প্রক্রিয়া"
+        },
+        {
+          "number": 9,
+          "title": "দৃঢ়তা প্রদান ও চলন"
+        },
+        {
+          "number": 10,
+          "title": "সমন্বয়"
+        },
+        {
+          "number": 11,
+          "title": "জীবের প্রজনন"
+        },
+        {
+          "number": 12,
+          "title": "জীবের বংশগতি ও জৈব অভিব্যক্তি"
+        },
+        {
+          "number": 13,
+          "title": "জীবের পরিবেশ"
+        },
+        {
+          "number": 14,
+          "title": "জীবপ্রযুক্তি"
+        }
+      ]
+    }
+  ]
+}

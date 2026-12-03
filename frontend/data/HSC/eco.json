@@ -1,0 +1,112 @@
+{
+  "name": "অর্থনীতি",
+  "shortCode": "ECO",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "HSC-109",
+      "streams": [
+        "ARTS",
+        "COMMERCE"
+      ],
+      "notesFolder": "/hsc-notes/ECO-1st",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "মৌলিক অর্থনৈতিক সমস্যা এবং এর সমাধান"
+        },
+        {
+          "number": 2,
+          "title": "ভোগ ও উৎপাদকের আচরণ"
+        },
+        {
+          "number": 3,
+          "title": "উৎপাদন, উৎপাদন ব্যয় ও আয়"
+        },
+        {
+          "number": 4,
+          "title": "বাজার"
+        },
+        {
+          "number": 5,
+          "title": "শ্রম বাজার"
+        },
+        {
+          "number": 6,
+          "title": "মূলধন"
+        },
+        {
+          "number": 7,
+          "title": "সংগঠন"
+        },
+        {
+          "number": 8,
+          "title": "খাজনা"
+        },
+        {
+          "number": 9,
+          "title": "সুদ"
+        },
+        {
+          "number": 10,
+          "title": "মুনাফা"
+        }
+      ]
+    },
+    {
+      "paper": 2,
+      "code": "HSC-110",
+      "streams": [
+        "ARTS",
+        "COMMERCE"
+      ],
+      "notesFolder": "/hsc-notes/ECO-2nd",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "বাংলাদেশের অর্থনীতির পরিচিতি"
+        },
+        {
+          "number": 2,
+          "title": "বাংলাদেশের কৃষি"
+        },
+        {
+          "number": 3,
+          "title": "বাংলাদেশের শিল্প"
+        },
+        {
+          "number": 4,
+          "title": "জনসংখ্যা, মানবসম্পদ ও আত্মকর্মসংস্থান"
+        },
+        {
+          "number": 5,
+          "title": "খাদ্য নিরাপত্তা"
+        },
+        {
+          "number": 6,
+          "title": "অর্থসংস্থান"
+        },
+        {
+          "number": 7,
+          "title": "মুদ্রাস্ফীতি"
+        },
+        {
+          "number": 8,
+          "title": "আন্তর্জাতিক বাণিজ্য"
+        },
+        {
+          "number": 9,
+          "title": "সরকারি অর্থব্যবস্থা"
+        },
+        {
+          "number": 10,
+          "title": "উন্নয়ন পরিকল্পনা"
+        }
+      ]
+    }
+  ]
+}

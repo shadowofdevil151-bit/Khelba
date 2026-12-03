@@ -2,8 +2,13 @@ import mongoose from "mongoose";
 import { redis } from "../../config/redis.js";
 import { mainQueue } from "../../queues/main.queue.js";
 import { getBattleSocketConnections } from "../../config/metrics.js";
+import { getMongoConnectionHealth, retryMongoConnection } from "../../config/db.js";
 
 export const AdminHealthService = {
+  getDatabaseHealth() {
+    return getMongoConnectionHealth();
+  },
+
   async getSystemHealth() {
     // 1. Node.js & Socket Metrics
     const mem = process.memoryUsage();
@@ -43,30 +48,52 @@ export const AdminHealthService = {
     } catch (e) { /* ignore */ }
 
     // 4. MongoDB Metrics
-    let mongoMetrics = { status: "error", dataSize: null, collections: {} };
+    const databases = await getMongoConnectionHealth();
+    const mainDatabase = databases.find((database) => database.name === "main");
+    let mongoMetrics = {
+      status: mainDatabase?.status === "connected" ? "ok" : "error",
+      dataSize: null,
+      collections: {},
+      databases
+    };
+
     try {
+      if (mainDatabase?.status !== "connected") {
+        throw new Error("Main database is not connected.");
+      }
       const db = mongoose.connection.db;
       const stats = await db.stats();
       const collections = await db.listCollections().toArray();
-      
-      const collStats = {};
-      for (const coll of collections) {
-        const cStats = await db.collection(coll.name).stats();
-        collStats[coll.name] = {
-          count: cStats.count,
-          size: `${Math.round(cStats.size / 1024 / 1024)} MB`,
-          avgObjSize: cStats.avgObjSize
-        };
-      }
-      
+      const collStatsArray = await Promise.all(
+        collections.map(async (coll) => {
+          const cStats = await db.collection(coll.name).stats();
+          return [
+            coll.name,
+            {
+              count: cStats.count,
+              size: `${Math.round(cStats.size / 1024 / 1024)} MB`,
+              avgObjSize: cStats.avgObjSize
+            }
+          ];
+        })
+      );
+      const collStats = Object.fromEntries(collStatsArray);
+
       mongoMetrics = {
         status: "ok",
         dataSize: `${Math.round(stats.dataSize / 1024 / 1024)} MB`,
         storageSize: `${Math.round(stats.storageSize / 1024 / 1024)} MB`,
-        collections: collStats
+        collections: collStats,
+        databases
       };
-    } catch (e) { /* ignore */ }
+    } catch (error) {
+      mongoMetrics.error = error?.name || "MongoDB health metrics unavailable";
+    }
 
     return { node: nodeMetrics, redis: redisMetrics, queue: queueMetrics, mongo: mongoMetrics };
-  }
+  },
+
+  retryDatabaseConnection(name) {
+    return retryMongoConnection(name);
+  },
 };

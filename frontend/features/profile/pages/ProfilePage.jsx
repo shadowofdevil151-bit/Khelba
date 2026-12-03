@@ -7,12 +7,14 @@ import { api } from "@/lib/api";
 import LoadingState from "@/components/LoadingState";
 import { useAuth } from "@/hooks/useAuth";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
+import { classForEducationYear, classOptionsForLevel, educationLevelLabel, educationYearForClass, educationLevels, educationStreams } from "@/lib/education";
 
 const MAX_AVATAR_SIZE = 5 * 1024 * 1024;
 const DEFAULT_FORM = {
     username: "",
     bio: "",
     education_stream: "SCIENCE",
+    education_level: "HSC",
     institution: "",
     class_level: "11"
 };
@@ -28,8 +30,9 @@ function formFromUser(account) {
         username: account?.username || "",
         bio: profile.bio || "",
         education_stream: profile.education_stream || "SCIENCE",
+        education_level: profile.education_level || "HSC",
         institution: profile.institution || "",
-        class_level: Number(profile.education_year) === 2 ? "12" : "11"
+        class_level: classForEducationYear(profile.education_level || "HSC", profile.education_year || 1)
     };
 }
 
@@ -138,6 +141,7 @@ export default function ProfilePage() {
     }, [editing]);
 
     const stream = STREAMS[form.education_stream] || STREAMS.SCIENCE;
+    const classLabel = form.class_level ? formatBanglaNumber(Number(form.class_level)) : "—";
     const avatarSource = preview || user?.avatar?.url || "";
     const changed = JSON.stringify(form) !== JSON.stringify(formFromUser(user));
     const battleTotal = Number(stats?.battle_count?.total ?? stats?.totalBattles ?? 0);
@@ -161,11 +165,6 @@ export default function ProfilePage() {
         try {
             const body = new FormData();
             body.append("avatar", file);
-            body.append("institution", form.institution);
-            body.append("bio", form.bio);
-            body.append("education_level", "HSC");
-            body.append("education_year", form.class_level === "12" ? "2" : "1");
-            body.append("education_stream", form.education_stream);
             const response = await api("/users/me", { method: "PATCH", body });
             setUser(response.data);
             setPreview("");
@@ -199,7 +198,8 @@ export default function ProfilePage() {
 
     const save = async (event) => {
         event.preventDefault();
-        if (saving || !changed || !form.username.trim()) return;
+        const education_year = educationYearForClass(form.education_level, form.class_level);
+        if (saving || !changed || !form.username.trim() || !education_year || !form.education_stream) return;
         setSaving(true);
         setError("");
         setSuccess("");
@@ -210,8 +210,8 @@ export default function ProfilePage() {
                     username: form.username.trim(),
                     bio: form.bio,
                     institution: form.institution,
-                    education_level: "HSC",
-                    education_year: form.class_level === "12" ? 2 : 1,
+                    education_level: form.education_level,
+                    education_year,
                     education_stream: form.education_stream
                 })
             });
@@ -258,7 +258,7 @@ export default function ProfilePage() {
                     <div className="min-w-0 flex-1 pb-1"><h1 className="truncate text-2xl font-bold text-white sm:text-3xl">{user?.username || "শিক্ষার্থী"}</h1><p className="mt-1 text-sm text-zinc-400">@{user?.username || "শিক্ষার্থী"}</p><p className="mt-2 text-xs text-zinc-500">{joinedDate(user?.createdAt)}</p></div>
                     <button type="button" onClick={() => setEditing((current) => !current)} className="social-btn-ghost shrink-0 self-start sm:self-end"><Pencil size={15}/>{editing ? "বন্ধ করুন" : "সম্পাদনা"}</button>
                 </div>
-                <div className="mt-5 flex flex-wrap gap-2"><span className={`rounded-full border px-3 py-1 text-xs font-semibold ${stream.pill}`}>{stream.label}</span><span className="rounded-full border border-white/10 bg-white/[.04] px-3 py-1 text-xs text-zinc-300">এইচএসসি · {form.class_level === "12" ? "১২" : "১১"} শ্রেণি</span></div>
+                <div className="mt-5 flex flex-wrap gap-2"><span className={`rounded-full border px-3 py-1 text-xs font-semibold ${stream.pill}`}>{stream.label}</span><span className="rounded-full border border-white/10 bg-white/[.04] px-3 py-1 text-xs text-zinc-300">{educationLevelLabel(form.education_level)} · {classLabel} শ্রেণি</span></div>
                 <p className="mt-4 line-clamp-2 max-w-3xl text-sm leading-6 text-zinc-300">{form.bio || "নিজের সম্পর্কে কিছু লিখুন—আপনার শেখার যাত্রা এখান থেকেই শুরু।"}</p>
             </div>
         </section>
@@ -272,8 +272,9 @@ export default function ProfilePage() {
                 <label className="text-sm text-zinc-400">ইউজারনেম<input className="field mt-2" value={form.username} maxLength={50} onChange={(event) => update("username", event.target.value)}/><span className="mt-1 block text-xs text-zinc-500">ইউজারনেম মাসে একবার পরিবর্তন করা যাবে।</span></label>
                 <label className="text-sm text-zinc-400">শিক্ষাপ্রতিষ্ঠান<input className="field mt-2" value={form.institution} maxLength={160} onChange={(event) => update("institution", event.target.value)}/></label>
                 <label className="text-sm text-zinc-400 md:col-span-2">পরিচিতি<textarea className="field mt-2 min-h-28 resize-y" maxLength={160} value={form.bio} onChange={(event) => update("bio", event.target.value)}/><span className="bangla-digits mt-1 block text-right text-xs text-zinc-500">{formatBanglaNumber(form.bio.length)}/{formatBanglaNumber(160)}</span></label>
-                <label className="text-sm text-zinc-400">শিক্ষা বিভাগ<select className="field mt-2" value={form.education_stream} onChange={(event) => update("education_stream", event.target.value)}><option value="SCIENCE">বিজ্ঞান</option><option value="ARTS">মানবিক</option><option value="COMMERCE">ব্যবসায় শিক্ষা</option></select></label>
-                <label className="text-sm text-zinc-400">শ্রেণি<select className="field mt-2" value={form.class_level} onChange={(event) => update("class_level", event.target.value)}><option value="11">১১</option><option value="12">১২</option></select></label>
+                <label className="text-sm text-zinc-400">শিক্ষার স্তর<select required className="field mt-2" value={form.education_level} onChange={(event) => setForm((current) => ({ ...current, education_level: event.target.value, class_level: "" }))}><option value="">স্তর নির্বাচন করুন</option>{educationLevels.map((level) => <option key={level.value} value={level.value}>{level.label}</option>)}</select></label>
+                <label className="text-sm text-zinc-400">শ্রেণি<select required className="field mt-2" disabled={!form.education_level} value={form.class_level} onChange={(event) => update("class_level", event.target.value)}><option value="">শ্রেণি নির্বাচন করুন</option>{classOptionsForLevel(form.education_level).map((classOption) => <option key={classOption.value} value={classOption.value}>{formatBanglaNumber(Number(classOption.value))}</option>)}</select></label>
+                <label className="text-sm text-zinc-400">শিক্ষা বিভাগ<select required className="field mt-2" value={form.education_stream} onChange={(event) => update("education_stream", event.target.value)}><option value="">বিভাগ নির্বাচন করুন</option>{educationStreams.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
             </div>
             <div className="mt-6 flex flex-wrap justify-end gap-2"><button type="button" onClick={cancelEdit} className="ghost">বাতিল</button><button type="submit" disabled={saving || !changed || !form.username.trim()} className="primary flex items-center gap-2"><Check size={16}/>{saving ? "সংরক্ষণ হচ্ছে…" : "সংরক্ষণ করুন"}</button></div>
         </form>}
@@ -322,19 +323,24 @@ export default function ProfilePage() {
                     </div>
 
                     <label className="block">
-                        <span className={sheetLabel}>শিক্ষা বিভাগ</span>
-                        <select className={sheetInput} value={form.education_stream} onChange={(event) => update("education_stream", event.target.value)}>
-                            <option value="SCIENCE">বিজ্ঞান</option>
-                            <option value="ARTS">মানবিক</option>
-                            <option value="COMMERCE">ব্যবসায় শিক্ষা</option>
+                        <span className={sheetLabel}>শিক্ষার স্তর</span>
+                        <select required className={sheetInput} value={form.education_level} onChange={(event) => setForm((current) => ({ ...current, education_level: event.target.value, class_level: "" }))}>
+                            <option value="">স্তর নির্বাচন করুন</option>
+                            {educationLevels.map((level) => <option key={level.value} value={level.value}>{level.label}</option>)}
                         </select>
                     </label>
-
                     <label className="block">
                         <span className={sheetLabel}>শ্রেণি</span>
-                        <select className={sheetInput} value={form.class_level} onChange={(event) => update("class_level", event.target.value)}>
-                            <option value="11">১১</option>
-                            <option value="12">১২</option>
+                        <select required className={sheetInput} disabled={!form.education_level} value={form.class_level} onChange={(event) => update("class_level", event.target.value)}>
+                            <option value="">শ্রেণি নির্বাচন করুন</option>
+                            {classOptionsForLevel(form.education_level).map((classOption) => <option key={classOption.value} value={classOption.value}>{formatBanglaNumber(Number(classOption.value))}</option>)}
+                        </select>
+                    </label>
+                    <label className="block">
+                        <span className={sheetLabel}>শিক্ষা বিভাগ</span>
+                        <select required className={sheetInput} value={form.education_stream} onChange={(event) => update("education_stream", event.target.value)}>
+                            <option value="">বিভাগ নির্বাচন করুন</option>
+                            {educationStreams.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
                         </select>
                     </label>
                 </div>

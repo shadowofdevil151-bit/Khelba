@@ -9,10 +9,13 @@ import {
   PREVIOUS_HOLDERS_LIMIT,
   getDhakaDateKey,
 } from "./badge.config.js";
+import { redis } from "../../../config/redis.js";
 import {
   getUserBadges,
   getChampionsList,
   syncBadgesToRedis,
+  REDIS_KEYS,
+  resolveEquippedStyle,
 } from "./badge.redis.js";
 
 export async function getUserBadgeProfile(userId) {
@@ -24,6 +27,9 @@ export async function updateEquippedBadgeStyle(userId, badgeSlug) {
   const current = await getUserBadges(uid);
 
   if (badgeSlug !== null && badgeSlug !== undefined && badgeSlug !== "") {
+    if (typeof badgeSlug !== "string" || !Object.values(BADGE_SLUGS).includes(badgeSlug)) {
+      throw new ApiError(400, "Invalid badge style requested.");
+    }
     const holdsBadge = current.badges.some((b) => b.slug === badgeSlug);
     if (!holdsBadge) {
       throw new ApiError(400, "You do not currently hold this badge.");
@@ -38,7 +44,14 @@ export async function updateEquippedBadgeStyle(userId, badgeSlug) {
     { $set: { activeBadgeStyle: normalizedStyle } }
   );
 
-  await syncBadgesToRedis();
+  if (current.badges.length > 0) {
+    const resolvedStyle = resolveEquippedStyle(normalizedStyle, current.badges);
+    const payload = { badges: current.badges, equippedStyle: resolvedStyle };
+    await redis.hset(REDIS_KEYS.ACTIVE_BY_USER, uid, JSON.stringify(payload));
+  } else {
+    await redis.hdel(REDIS_KEYS.ACTIVE_BY_USER, uid);
+  }
+
   return getUserBadges(uid);
 }
 
@@ -49,7 +62,6 @@ export async function getChampionsShowcase() {
 export async function getRecentBadgeHistory({ limit = 20, badgeSlug = null } = {}) {
   const filter = badgeSlug ? { badgeSlug } : {};
   const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
-
   return BadgeHistory.find(filter)
     .sort({ createdAt: -1 })
     .limit(safeLimit)
@@ -83,24 +95,18 @@ export async function setManualBadgeHolders({
   const uniqueIds = Array.from(
     new Set((userIds || []).filter(Boolean).map((id) => String(id)))
   );
-
   for (const id of uniqueIds) {
     if (!mongoose.Types.ObjectId.isValid(id)) {
       throw new ApiError(400, `Invalid userId: ${id}`);
     }
   }
 
-// ... inside setManualBadgeHolders ...
-
   const validUsers =
     uniqueIds.length > 0
-      ? await User.find({ _id: { $in: uniqueIds }, status: "ACTIVE" }) // FIX 2
+      ? await User.find({ _id: { $in: uniqueIds }, status: "ACTIVE" })
           .select("_id")
           .lean()
       : [];
-
-// ... (Keep the rest of the function exactly as it is) ...
-
   const validSet = new Set(validUsers.map((u) => String(u._id)));
   const orderedValidIds = uniqueIds
     .filter((id) => validSet.has(id))
@@ -142,7 +148,6 @@ export async function setManualBadgeHolders({
         lostOnDateKey: dateKey,
         lostAt: now,
       }));
-
       state.previousHolders = [
         ...(state.previousHolders || []),
         ...archived,
@@ -162,7 +167,6 @@ export async function setManualBadgeHolders({
   state.holders = nextHolders;
   state.lastEvaluatedDateKey = dateKey;
   await state.save();
-
   await syncBadgesToRedis();
 
   return {

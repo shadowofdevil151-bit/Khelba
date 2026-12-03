@@ -6,10 +6,21 @@ const MAX_STREAK_UPDATE_ATTEMPTS = 8;
 
 export const StreakService = {
     async recordActivity(userId, activityDate = new Date()) {
+        // NEW CODE:
         try {
             await BattleReport.updateOne(
                 { user_id: userId },
-                { $setOnInsert: { user_id: userId } },
+                {
+                    $setOnInsert: {
+                        user_id: userId,
+                        streak: {
+                            currentStreak: 0,
+                            longest_streak: 0,
+                            lastMatchDate: null,
+                            timezone: BATTLE_TIMEZONE
+                        }
+                    }
+                },
                 { upsert: true }
             );
         } catch (error) {

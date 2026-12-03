@@ -1,23 +1,35 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { ArrowLeft, BookOpenCheck } from "lucide-react";
 import LoadingState from "@/components/LoadingState";
 import RequestErrorState from "@/components/RequestErrorState";
 import { McqOptionBody, McqPrompt } from "@/features/academy/components/McqQuestionContent";
+import ScrollToTopButton from "@/features/academy/components/ScrollToTopButton";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
 import { api } from "@/lib/api";
-import { subjectByCode, subjectCodeForPaper } from "@/lib/subjects";
+import { useAuth } from "@/hooks/useAuth";
+import { academyChapterTitle, academyPapersForLevelSubject, academySubjectCodeForPaper } from "@/lib/mcqData";
 
 const keys = ["ক", "খ", "গ", "ঘ"];
 
 export default function ChapterQuestionsPage() {
     const { subject, chapter } = useParams();
-    const info = subjectByCode(subject);
-    const chapterPosition = info?.chapterNumbers?.indexOf(Number(chapter));
-    const chapterTitle = chapterPosition >= 0 ? info.chapters[chapterPosition] : "অধ্যায়ের সব প্রশ্ন";
+    const { user } = useAuth();
+    const level = user?.profile?.education_level || "HSC";
+    const profileStream = user?.profile?.education_stream || "SCIENCE";
+    
+    const [subjectCode, setSubjectCode] = useState(subject);
+    
+    // ✅ CLEAN: Get papers filtered by stream
+    const papers = useMemo(() => academyPapersForLevelSubject(subject, level, profileStream), [subject, level, profileStream]);
+    
+    // ✅ CLEAN: Get subject info from the filtered papers
+    const info = useMemo(() => papers.find((paper) => paper.code === subjectCode) || papers[0], [papers, subjectCode]);
+    
+    const chapterTitle = academyChapterTitle(subjectCode, chapter, level) || "অধ্যায়ের সব প্রশ্ন";
     const [questions, setQuestions] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
@@ -25,7 +37,8 @@ export default function ChapterQuestionsPage() {
 
     const loadQuestions = async (signal) => {
         const params = new URLSearchParams(window.location.search);
-        const requestedSubjectCode = subjectCodeForPaper(subject, params.get("paper"));
+        const requestedSubjectCode = academySubjectCodeForPaper(subject, params.get("paper"), level, profileStream);
+        setSubjectCode(requestedSubjectCode);
         let cursor = null;
         const seenCursors = new Set();
         const allQuestions = [];
@@ -75,20 +88,20 @@ export default function ChapterQuestionsPage() {
         const controller = new AbortController();
         loadQuestions(controller.signal);
         return () => controller.abort();
-    }, [subject, chapter]);
+    }, [subject, chapter, level]);
 
     return <div className="mx-auto max-w-5xl">
         <header className="mb-6 flex flex-col gap-5 border-b border-white/10 pb-5 sm:flex-row sm:items-end sm:justify-between">
             <div className="min-w-0">
-                <p className="text-xs font-medium text-zinc-500">{info?.shortName || subject} · সব প্রশ্ন</p>
+                <p className="text-xs font-medium text-zinc-500">{info?.name || info?.shortName || subject} · সব প্রশ্ন</p>
                 <div className="mt-2 flex flex-wrap items-center gap-3">
                     <span className="bangla-digits rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-sm font-semibold text-sky-400">অধ্যায় {formatBanglaNumber(chapter)}</span>
                     <h1 className="text-2xl font-bold tracking-tight text-white md:text-3xl">{chapterTitle}</h1>
                 </div>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex justify-between px-1 items-center gap-3">
+                <Link href={`/academy/${subject}?type=mcq&paper=${new URLSearchParams(typeof window === "undefined" ? "" : window.location.search).get("paper") || "1"}`} className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-xs text-zinc-300 transition-colors hover:bg-white/10"><ArrowLeft size={14}/> ফিরে যান</Link>
                 {!loading && !error && <span className="bangla-digits text-xs text-zinc-400">{formatBanglaNumber(questions.length)}টি প্রশ্ন</span>}
-                <Link href={`/academy/${subject}`} className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-xs text-zinc-300 transition-colors hover:bg-white/10"><ArrowLeft size={14}/> ফিরে যান</Link>
             </div>
         </header>
         {loading ? <LoadingState title="অধ্যায়ের প্রশ্ন সাজানো হচ্ছে" detail={`${formatBanglaNumber(loadedCount)}টি প্রশ্ন প্রস্তুত · শেষ হলে সবগুলো একসঙ্গে দেখাবে`}/> : error
@@ -111,5 +124,6 @@ export default function ChapterQuestionsPage() {
                 </article>)}
                 <div className="flex items-center justify-center gap-2 py-4 text-sm text-emerald-300"><BookOpenCheck size={17}/> পড়ার জন্য—কোনো উত্তর জমা হয় না</div>
                 </div>}
+        <ScrollToTopButton/>
     </div>;
 }

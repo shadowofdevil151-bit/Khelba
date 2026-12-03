@@ -24,6 +24,8 @@ router.post("/content/verify", validate(AdminValidator.bulkUpdateVerification), 
 
 // --- Pillar D: System Health & Battle Oversight (TIER 1) ---
 router.get("/system/health", AdminController.getSystemHealth);
+router.get("/system/databases", AdminController.getDatabaseHealth);
+router.post("/system/databases/:database/retry", validate(AdminValidator.retryDatabaseConnection), AdminController.retryDatabaseConnection);
 router.get("/battles/active", AdminController.getActiveBattles);
 router.post("/battles/:battleId/cancel", validate(AdminValidator.forceCancelBattle), AdminController.forceCancelBattle);
 router.post("/battles/users/:userId/clear-lock", validate(AdminValidator.clearUserBattleLock), AdminController.clearUserBattleLock);

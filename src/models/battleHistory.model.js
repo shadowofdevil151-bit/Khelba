@@ -29,6 +29,7 @@ const battleHistorySchema = new mongoose.Schema(
 battleHistorySchema.index({ createdAt: 1, winner: 1 });
 // NEW: Compound index for DeadEye Badge (evaluateDeadEyeBadge)
 battleHistorySchema.index({ players: 1, createdAt: -1 });
+battleHistorySchema.index({ subject_code: 1, chapter: 1, createdAt: -1 });
 
 export const BattleHistory = mongoose.model("BattleHistory", battleHistorySchema);
 

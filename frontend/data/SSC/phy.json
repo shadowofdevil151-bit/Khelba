@@ -1,0 +1,70 @@
+{
+  "name": "পদার্থবিজ্ঞান",
+  "shortCode": "PHY",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "SSC-136",
+      "streams": [
+        "SCIENCE"
+      ],
+      "notesFolder": "/ssc-notes/phy",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "ভৌত রাশি এবং তাদের পরিমাপ"
+        },
+        {
+          "number": 2,
+          "title": "গতি"
+        },
+        {
+          "number": 3,
+          "title": "বল"
+        },
+        {
+          "number": 4,
+          "title": "কাজ, ক্ষমতা ও শক্তি"
+        },
+        {
+          "number": 5,
+          "title": "পদার্থের অবস্থা ও চাপ"
+        },
+        {
+          "number": 6,
+          "title": "বস্তুর ওপর তাপের প্রভাব"
+        },
+        {
+          "number": 7,
+          "title": "তরঙ্গ ও শব্দ"
+        },
+        {
+          "number": 8,
+          "title": "আলোর প্রতিফলন"
+        },
+        {
+          "number": 9,
+          "title": "আলোর প্রতিসরণ"
+        },
+        {
+          "number": 10,
+          "title": "স্থির বিদ্যুৎ"
+        },
+        {
+          "number": 11,
+          "title": "চল বিদ্যুৎ"
+        },
+        {
+          "number": 12,
+          "title": "বিদ্যুতের চৌম্বক ক্রিয়া"
+        },
+        {
+          "number": 13,
+          "title": "তেজস্ক্রিয়তা ও ইলেকট্রনিকস"
+        }
+      ]
+    }
+  ]
+}

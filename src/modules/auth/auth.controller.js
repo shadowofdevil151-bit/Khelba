@@ -19,7 +19,7 @@ const clearAuthCookies = (res) => {
 export const AuthController = {
 
     register: asyncHandler(async (req, res) => {
-        const { username, email, password } = req.body;
+        const { username, email, password, education_level, education_year, education_stream } = req.body;
 
         const userAgent = req.headers["user-agent"] || "unknown";
 
@@ -29,6 +29,9 @@ export const AuthController = {
             username,
             email,
             password,
+            education_level,
+            education_year,
+            education_stream,
             userAgent,
             ipAddress,
             uploadContext: req.avatar
@@ -72,12 +75,16 @@ export const AuthController = {
     // In src/modules/auth/auth.controller.js
 
     setPassword: asyncHandler(async (req, res) => {
-        const { token, password } = req.body;
+        const { token, password, education_level, education_year, education_stream } = req.body;
         const userAgent = req.headers["user-agent"] || "unknown";
         const ipAddress = req.ip || req.socket.remoteAddress || "unknown";
 
         // 1. Set the password and generate new tokens
-        const data = await AuthService.setPassword(token, password, userAgent, ipAddress);
+        const data = await AuthService.setPassword(token, password, userAgent, ipAddress, {
+            education_level,
+            education_year,
+            education_stream
+        });
 
         // 2. Set ONLY the refresh token in the HTTP-only cookie
         res.cookie("refreshToken", data.rawRefreshToken, cookieOptions);
@@ -221,7 +228,7 @@ export const AuthController = {
 
         return res
             .status(200)
-            .json(new ApiResponse(200, null, "If an account matches that email and if user registered locally, a secure reset link has been dispatched."));
+            .json(new ApiResponse(200, null, "If an account with a password matches that email, a secure reset link has been dispatched."));
     }),
 
     resetPassword: asyncHandler(async (req, res) => {

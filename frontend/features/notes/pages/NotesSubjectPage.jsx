@@ -5,17 +5,17 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, ArrowRight, BookOpen, FileText } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
-import { noteStreams, notesPapersForSubject } from "@/lib/notesCatalog";
+import { findNotesSubject, noteStreams, notesPapersForSubject } from "@/lib/notesData";
 import SubjectArtwork from "@/features/academy/components/SubjectArtwork";
 
 const banglaSections = [
-    { id: "poetry", name: "কবিতা" },
+    { id: "poem", name: "কবিতা" },
     { id: "prose", name: "গল্প ও প্রবন্ধ" },
-    { id: "sohopath", name: "সহপাঠ" }
+    { id: "extra", name: "সহপাঠ" }
 ];
 
 // Display-only: strip leading "অধ্যায় ১:" / "Chapter 1:" prefixes.
-const CHAPTER_PREFIX = /^\s*(?:অধ্যায়|Chapter)\s*[০-৯0-9]+\s*[::：.\-–—)]\s*/i;
+const CHAPTER_PREFIX = /^\s*(?:অধ্যায়|অধ্যায়|Chapter)\s*[০-৯0-9]+\s*[::：.\-–—)]\s*/i;
 
 function formatChapterTitle(title) {
     if (!title) return "";
@@ -24,25 +24,41 @@ function formatChapterTitle(title) {
 
 export default function NotesSubjectPage({ subjectCode }) {
     const { user } = useAuth();
-    const papers = useMemo(() => notesPapersForSubject(subjectCode), [subjectCode]);
-    const [stream, setStream] = useState(user?.profile?.education_stream || "SCIENCE");
+    const level = user?.profile?.education_level || "HSC";
+    const profileStream = user?.profile?.education_stream || "SCIENCE";
+    
+    const catalogSubject = useMemo(
+        () => findNotesSubject(subjectCode, level, profileStream),
+        [subjectCode, level, profileStream]
+    );
+    const papers = useMemo(() => notesPapersForSubject(subjectCode, level, profileStream), [subjectCode, level, profileStream]);
+    
+    const [stream, setStream] = useState(profileStream);
     const [selectedPaper, setSelectedPaper] = useState(1);
-    const [selectedSection, setSelectedSection] = useState("poetry");
+    const [selectedSection, setSelectedSection] = useState("poem");
 
     useEffect(() => {
         const query = new URLSearchParams(window.location.search);
         const requestedStream = query.get("stream")?.toUpperCase();
-        const availableStreams = papers.flatMap((paper) => paper.streams);
-        const validStream = availableStreams.find((item) => item === requestedStream);
-        const profileStream = availableStreams.find((item) => item === user?.profile?.education_stream);
-        setStream(validStream || profileStream || papers[0]?.streams[0] || "SCIENCE");
+        const availableStreams = papers.flatMap((paper) => paper.streams || []);
+        const validStream = level === "HSC" && availableStreams.find((item) => item === requestedStream);
+        const currentProfileStream = availableStreams.find((item) => item === user?.profile?.education_stream);
+        setStream(validStream || currentProfileStream || papers[0]?.streams?.[0] || "SCIENCE");
 
         const requestedPaper = Number(query.get("paper"));
-        setSelectedPaper(papers.some((paper) => paper.paper === requestedPaper) ? requestedPaper : 1);
-    }, [papers, user?.profile?.education_stream]);
+        setSelectedPaper(papers.some((paper) => paper.paper === requestedPaper)
+            ? requestedPaper
+            : papers[0]?.paper || 1);
+    }, [papers, user?.profile?.education_stream, level]);
 
-    const subject = papers.find((paper) => paper.paper === selectedPaper) || papers[0];
-    const isBanglaFirstPaper = subject?.shortCode === "BNG" && subject.paper === 1;
+    const selectedPaperData = papers.find((paper) => paper.paper === selectedPaper) || papers[0];
+    const subject = catalogSubject && selectedPaperData
+        ? { ...catalogSubject, ...selectedPaperData }
+        : null;
+    const isBanglaFirstPaper = subject?.shortCode === "BNG"
+        && subject.paper === 1
+        && subject.chapters.some((chapter) => chapter.section);
+        
     const visibleChapters = useMemo(() => {
         if (!subject) return [];
         return isBanglaFirstPaper
@@ -50,15 +66,17 @@ export default function NotesSubjectPage({ subjectCode }) {
             : subject.chapters;
     }, [subject, isBanglaFirstPaper, selectedSection]);
 
-    if ((user?.profile?.education_level || "HSC") !== "HSC") return <NoNotes level={user?.profile?.education_level}/>;
+    if (!["SSC", "HSC"].includes(level)) return <NoNotes level={level}/>;
     if (!subject) return <NotFound/>;
 
-    const streamName = noteStreams.find((item) => item.id === stream)?.name || "HSC";
-    const backHref = `/notes?stream=${stream.toLowerCase()}`;
+    const streamName = noteStreams.find((item) => item.id === stream)?.name;
+    const backHref = level === "HSC" ? `/notes?stream=${stream.toLowerCase()}` : "/notes";
+    
     const selectPaper = (paper) => {
         setSelectedPaper(paper);
-        setSelectedSection("poetry");
-        window.history.replaceState(null, "", `/notes/${subject.shortCode}?stream=${stream.toLowerCase()}&paper=${paper}`);
+        setSelectedSection("poem");
+        const query = level === "HSC" ? `stream=${stream.toLowerCase()}&paper=${paper}` : `paper=${paper}`;
+        window.history.replaceState(null, "", `/notes/${subject.shortCode}?${query}`);
     };
 
     return <>
@@ -70,7 +88,7 @@ export default function NotesSubjectPage({ subjectCode }) {
                 <Link href={backHref} className="mb-3 inline-flex items-center gap-1 rounded-lg border border-white/10 bg-black/25 px-2.5 py-1 text-[11px] font-semibold text-white/85 sm:hidden">
                     <ArrowLeft size={12}/> সব বিষয়
                 </Link>
-                <div className="eyebrow text-[10px] tracking-wider sm:text-xs">HSC Notes · {streamName}</div>
+                <div className="eyebrow text-[10px] tracking-wider sm:text-xs">{level} Notes{streamName ? ` · ${streamName}` : ""}</div>
                 <h1 className="mt-1 text-xl font-bold leading-tight text-white sm:mt-2 sm:text-4xl sm:font-semibold">{subject.name}</h1>
                 <p className="mt-0.5 text-xs text-white/70 sm:mt-3 sm:text-sm sm:text-white/75">পত্র বেছে নিয়ে অধ্যায়ভিত্তিক নোট পড়ো।</p>
             </div>
@@ -126,8 +144,8 @@ export default function NotesSubjectPage({ subjectCode }) {
             </div>
             <div className="grid gap-2.5 sm:gap-3">
                 {visibleChapters.map((chapter, index) => <Link
-                    key={chapter.slug}
-                    href={`/notes/${subject.code}/${chapter.slug}?stream=${stream.toLowerCase()}`}
+                    key={chapter.number} // ✅ Updated key
+                    href={`/notes/${subject.shortCode}/${chapter.number}?paper=${subject.paper}${level === "HSC" ? `&stream=${stream.toLowerCase()}` : ""}`}
                     className="notes-chapter-row panel group flex min-h-16 items-center gap-3 rounded-2xl px-3.5 py-3 transition active:scale-[0.99] hover:-translate-y-0.5 hover:border-sky-200/25 hover:bg-white/[.035] sm:min-h-0 sm:gap-4 sm:p-4 sm:px-5"
                 >
                     <span className="bangla-digits grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-sky-100/10 bg-sky-100/[.05] text-xs font-semibold text-sky-100 sm:h-11 sm:w-11 sm:text-sm">{formatBanglaNumber(index + 1)}</span>
@@ -150,8 +168,7 @@ export default function NotesSubjectPage({ subjectCode }) {
 }
 
 function NoNotes({ level }) {
-    const label = level === "SSC" ? "SSC" : "স্কুল";
-    return <EmptyState title={`${label} নোট এখনো প্রস্তুত নয়`} detail="এখনো এই স্তরের নোট যোগ করা হয়নি। আপাতত HSC নোটস দেখা যাবে।"/>;
+    return <EmptyState title={`${level === "SSC" ? "SSC" : "এই স্তরের"} নোট এখনো প্রস্তুত নয়`} detail="এই স্তরের নোট ক্যাটালগে পাওয়া যায়নি।"/>;
 }
 
 function NotFound() {

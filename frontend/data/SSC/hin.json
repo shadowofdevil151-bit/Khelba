@@ -1,0 +1,60 @@
+{
+  "name": "হিন্দুধর্ম ও নৈতিক শিক্ষা",
+  "shortCode": "HIN",
+  "papers": [
+    {
+      "paper": 1,
+      "code": "SSC-112",
+      "streams": [
+        "SCIENCE",
+        "ARTS",
+        "COMMERCE"
+      ],
+      "notesFolder": "/ssc-notes/hin",
+      "hasMCQ": true,
+      "hasCQ": true,
+      "chapters": [
+        {
+          "number": 1,
+          "title": "স্রষ্টা ও সৃষ্টি"
+        },
+        {
+          "number": 2,
+          "title": "ধর্মীয় আচার-অনুষ্ঠান"
+        },
+        {
+          "number": 3,
+          "title": "হিন্দুধর্মে সংস্কার"
+        },
+        {
+          "number": 4,
+          "title": "দেব-দেবী ও পূজা"
+        },
+        {
+          "number": 5,
+          "title": "যোগসাধনা"
+        },
+        {
+          "number": 6,
+          "title": "ধর্মগ্রন্থে নৈতিক শিক্ষা"
+        },
+        {
+          "number": 7,
+          "title": "ধর্মীয় উপাখ্যান ও নৈতিক শিক্ষা"
+        },
+        {
+          "number": 8,
+          "title": "হিন্দুধর্মের বিশ্বাস, উৎপত্তি ও বিকাশ"
+        },
+        {
+          "number": 9,
+          "title": "ধর্মপথ ও আদর্শ জীবন"
+        },
+        {
+          "number": 10,
+          "title": "অবতার ও আদর্শ জীবনচরিত"
+        }
+      ]
+    }
+  ]
+}

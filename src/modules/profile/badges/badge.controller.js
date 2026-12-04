@@ -2,7 +2,6 @@ import { ApiResponse } from "../../../utils/ApiResponse.js";
 import { asyncHandler } from "../../../middlewares/asyncHandler.middleware.js";
 import {
   getUserBadgeProfile,
-  updateEquippedBadgeStyle,
   getChampionsShowcase,
   getRecentBadgeHistory,
   setManualBadgeHolders,
@@ -30,16 +29,6 @@ export const getMyBadgesHandler = asyncHandler(async (req, res) => {
   return res
     .status(200)
     .json(new ApiResponse(200, badgeProfile, "User badges fetched successfully."));
-});
-
-export const updateMyBadgeStyleHandler = asyncHandler(async (req, res) => {
-  const userId = req.user?._id || req.user?.id;
-  const { activeBadgeStyle } = req.body;
-
-  const updated = await updateEquippedBadgeStyle(userId, activeBadgeStyle);
-  return res
-    .status(200)
-    .json(new ApiResponse(200, updated, "Active badge style updated."));
 });
 
 export const setManualBadgeHandler = asyncHandler(async (req, res) => {

@@ -9,6 +9,6 @@ export const UserController = {
     update: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.updateProfile(req.user._id, req.body, req.avatar), "Profile updated."))),
     request: asyncHandler(async (req, res) => res.status(201).json(new ApiResponse(201, await UserService.requestFriend(req.user._id, req.params.userId), "Friend request sent."))),
     cancelRequest: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.cancelFriendRequest(req.user._id, req.params.userId), "Friend request cancelled."))),
-    respond: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.respondFriend(req.user._id, req.params.userId, req.body.accept === true), "Friend request updated."))),
+    respond: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.respondFriend(req.user._id, req.params.userId, req.body?.accept), "Friend request updated."))),
     remove: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.unfriend(req.user._id, req.params.userId), "Friend removed.")))
 };

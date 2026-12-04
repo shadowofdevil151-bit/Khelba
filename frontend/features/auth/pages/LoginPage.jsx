@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import Image from "next/image";
 import Link from "next/link";
 import {
     Eye,
@@ -14,36 +15,10 @@ import {
 } from "lucide-react";
 
 import { useAuth } from "@/hooks/useAuth";
+import GoogleAuthButton from "@/features/auth/components/GoogleAuthButton";
+import { preserveAuthRedirect, sanitizeRedirect } from "@/lib/authRedirect";
 
 const DEFAULT_REDIRECT = "/dashboard";
-
-/**
- * Only accept internal, same-origin destinations.
- */
-function sanitizeRedirect(value) {
-    if (typeof value !== "string") return null;
-
-    const candidate = value.trim();
-
-    if (
-        !candidate.startsWith("/") ||
-        candidate.startsWith("//")
-    ) {
-        return null;
-    }
-
-    try {
-        const url = new URL(candidate, window.location.origin);
-
-        if (url.origin !== window.location.origin) {
-            return null;
-        }
-
-        return `${url.pathname}${url.search}${url.hash}`;
-    } catch {
-        return null;
-    }
-}
 
 /**
  * Read and consume the post-authentication destination.
@@ -72,25 +47,6 @@ function consumeRedirect() {
         sanitizeRedirect(storedNext) ||
         DEFAULT_REDIRECT
     );
-}
-
-/**
- * Preserve the destination before navigating to Google.
- */
-function preserveOAuthRedirect() {
-    try {
-        const next = new URLSearchParams(
-            window.location.search
-        ).get("next");
-
-        const safeNext = sanitizeRedirect(next);
-
-        if (safeNext) {
-            sessionStorage.setItem("auth:next", safeNext);
-        }
-    } catch {
-        // OAuth can continue without redirect persistence.
-    }
 }
 
 /**
@@ -252,7 +208,7 @@ export default function LoginPage() {
         setError("");
         setGoogleLoading(true);
 
-        preserveOAuthRedirect();
+        preserveAuthRedirect();
 
         try {
             googleLogin();
@@ -322,11 +278,8 @@ export default function LoginPage() {
                 {/* Branding */}
                 <div>
                     <div className="mb-6 flex items-center gap-2.5">
-                        <span
-                            aria-hidden="true"
-                            className="grid h-11 w-11 place-items-center rounded-2xl bg-gradient-to-br from-brass-200 to-brass-400 font-serif text-2xl font-bold text-ink-950 shadow-lg shadow-brass-400/15"
-                        >
-                            K
+                        <span className="relative grid h-11 w-11 place-items-center overflow-hidden rounded-2xl shadow-lg shadow-lime-300/10">
+                            <Image src="/logo.webp" alt="" aria-hidden="true" width={780} height={756} sizes="80px" className="absolute left-1/2 top-1/2 h-[180%] w-[180%] max-w-none -translate-x-1/2 -translate-y-1/2 object-cover"/>
                         </span>
 
                         <span className="text-lg font-semibold tracking-wide text-white">
@@ -335,15 +288,15 @@ export default function LoginPage() {
                     </div>
 
                     <div className="eyebrow mb-3">
-                        আবার স্বাগতম
+                        আবার দেখা হলো!
                     </div>
 
                     <h1 className="text-[28px] font-bold leading-[1.25] text-paper sm:font-serif sm:text-4xl">
-                        আপনার পড়ার জায়গায় ফিরুন।
+                        চলো, আবার পড়ায় ফিরি।
                     </h1>
 
                     <p className="mt-2 text-sm text-paper/60 sm:text-base">
-                        শান্ত পরিবেশে অনুশীলন করুন ও প্রতিযোগিতায় অংশ নিন।
+                        তোমার পড়া, অনুশীলন আর বন্ধুদের সঙ্গে ব্যাটল অপেক্ষায় আছে।
                     </p>
                 </div>
 
@@ -536,49 +489,18 @@ export default function LoginPage() {
                     </div>
 
                     {/* Google login */}
-                    <button
-                        type="button"
-                        onClick={handleGoogleLogin}
-                        disabled={isBusy}
-                        aria-busy={googleLoading}
-                        className="flex h-[52px] w-full items-center justify-center gap-3 rounded-xl border border-white/10 bg-[#282828] text-sm font-semibold text-paper transition-colors hover:bg-[#303030] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brass-300/60 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                        {googleLoading ? (
-                            <LoaderCircle
-                                size={19}
-                                aria-hidden="true"
-                                className="animate-spin motion-reduce:animate-none"
-                            />
-                        ) : (
-                            <svg
-                                aria-hidden="true"
-                                viewBox="0 0 48 48"
-                                width="20"
-                                height="20"
-                            >
-                                <path fill="#FFC107" d="M43.611 20.083H42V20H24v8h11.303c-1.649 4.657-6.08 8-11.303 8-6.627 0-12-5.373-12-12s5.373-12 12-12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 12.955 4 4 12.955 4 24s8.955 20 20 20 20-8.955 20-20c0-1.341-.138-2.65-.389-3.917z" />
-                                <path fill="#FF3D00" d="M6.306 14.691l6.571 4.819C14.655 15.108 18.961 12 24 12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 16.318 4 9.656 8.337 6.306 14.691z" />
-                                <path fill="#4CAF50" d="M24 44c5.166 0 9.86-1.977 13.409-5.192l-6.19-5.238A11.91 11.91 0 0 1 24 36c-5.202 0-9.619-3.317-11.283-7.946l-6.522 5.025C9.505 39.556 16.227 44 24 44z" />
-                                <path fill="#1976D2" d="M43.611 20.083H42V20H24v8h11.303a12.04 12.04 0 0 1-4.087 5.571l.003-.002 6.19 5.238C36.971 39.205 44 34 44 24c0-1.341-.138-2.65-.389-3.917z" />
-                            </svg>
-                        )}
-
-                        {googleLoading
-                            ? "গুগলের সাথে সংযোগ করা হচ্ছে…"
-                            : "গুগল দিয়ে চালিয়ে যান"
-                        }
-                    </button>
+                    <GoogleAuthButton onClick={handleGoogleLogin} busy={googleLoading} disabled={isBusy}/>
                 </div>
 
                 {/* Registration */}
                 <p className="mt-6 pt-6 text-center text-sm text-paper/60">
-                    অ্যাকাউন্ট নেই?{" "}
+                    Khelba-তে নতুন?{" "}
 
                     <Link
                         className="font-semibold text-sky-400 underline-offset-4 transition-colors hover:text-sky-300 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
                         href="/register"
                     >
-                        নতুন অ্যাকাউন্ট খুলুন
+                        অ্যাকাউন্ট খুলে নাও
                     </Link>
                 </p>
             </section>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Bell, ChevronRight, MessageCircle, Users } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
@@ -10,7 +10,8 @@ import NotificationIcon from "./NotificationIcon";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
 import { formatTimeAgo } from "../utils/format";
 import { groupByDay, notificationMeta, notificationStatus } from "../utils/notifications";
-import { canCancelRequest, hoursUntilRetry } from "../utils/requestState";
+import { hoursUntilRetry } from "../utils/requestState";
+import { useNotifications } from "@/hooks/useNotifications";
 
 function nameFor(item) {
     return item?.profile?.username || item?.username || "শিক্ষার্থী";
@@ -24,7 +25,12 @@ function friendStatusFor(item) {
     return "none";
 }
 
+function notificationType(item) {
+    return typeof item?.type === "string" ? item.type : "";
+}
+
 function FriendActionButton({ user, status, onAction }) {
+    const [pending, setPending] = useState(false);
     const config = {
         none: { label: "বন্ধু যোগ করুন", className: "social-btn-primary", disabled: false },
         pending_sent: { label: "অনুরোধ পাঠানো হয়েছে", className: "social-btn-ghost", disabled: true },
@@ -32,10 +38,15 @@ function FriendActionButton({ user, status, onAction }) {
         friends: { label: "বন্ধু ✓", className: "social-btn-ghost text-emerald-300", disabled: false }
     }[status] || null;
     if (!config) return null;
-    return <button type="button" disabled={config.disabled} onClick={(event) => {
+    return <button type="button" disabled={config.disabled || pending} onClick={async (event) => {
         event.stopPropagation();
-        void onAction(user, status);
-    }} className={`${config.className} max-w-40 truncate px-3 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-60`}>{config.label}</button>;
+        setPending(true);
+        try {
+            await onAction(user, status);
+        } finally {
+            setPending(false);
+        }
+    }} className={`${config.className} max-w-40 truncate px-3 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-60`}>{pending ? "…" : config.label}</button>;
 }
 
 function Row({ avatar, title, subtitle, right, onClick, active }) {
@@ -53,20 +64,24 @@ function Row({ avatar, title, subtitle, right, onClick, active }) {
 }
 
 function UserRow({ user, onClick, right, active }) {
-    return <Row active={active} avatar={<UserAvatar user={user?.profile || user} size="sm"/>} title={nameFor(user)} subtitle={user?.profile?.education_stream || user?.profile?.institution || ""} right={right} onClick={onClick}/>;
+    return <Row active={active} avatar={<UserAvatar user={user} size="sm"/>} title={nameFor(user)} subtitle={user?.profile?.education_stream || user?.profile?.institution || ""} right={right} onClick={onClick}/>;
 }
 
 export default function SocialList({
-    tab, onTabChange, searching, searchResults, searchLoading, selectedChatUserId,
-    selectedUser, onSelectChat, onSelectUser, notifications,     onNotificationClick,
+    tab, onTabChange, searching, searchResults, searchLoading, searchError, selectedChatUserId,
+    selectedUser, onSelectChat, onSelectUser, notifications, onNotificationClick,
     onFriendBattleRespond,
-    friends, incomingRequests, outgoingRequests, onRespond, onFriendAction, unseenCount
+    friends, incomingRequests, outgoingRequests, onFriendAction, onFriendStateChange, unseenCount
 }) {
     const { user: currentUser } = useAuth();
+    const { clearFriendRequestNotification } = useNotifications();
     const [filter, setFilter] = useState("all");
     const [now, setNow] = useState(() => Date.now());
     const [respondingRequestIds, setRespondingRequestIds] = useState(() => new Set());
     const [requestError, setRequestError] = useState("");
+    const [requestNotice, setRequestNotice] = useState("");
+    const respondingRequestIdsRef = useRef(new Set());
+    const [cancellingRequestIds, setCancellingRequestIds] = useState(() => new Set());
     useEffect(() => {
         const interval = setInterval(() => setNow(Date.now()), 1000);
         return () => clearInterval(interval);
@@ -84,23 +99,29 @@ export default function SocialList({
         if (filter === "all") return notificationItems;
         if (filter === "unread") return notificationItems.filter((item) => !item.seen);
         if (filter === "messages") return notificationItems.filter((item) => item.type === "friend_chat");
-        if (filter === "requests") return notificationItems.filter((item) => item.type.startsWith("friend_request") || item.type.startsWith("friend_battle"));
-        if (filter === "battles") return notificationItems.filter((item) => item.type.startsWith("battle") || item.type.startsWith("friend_battle"));
+        if (filter === "requests") return notificationItems.filter((item) => notificationType(item).startsWith("friend_request") || notificationType(item).startsWith("friend_battle"));
+        if (filter === "battles") return notificationItems.filter((item) => notificationType(item).startsWith("battle") || notificationType(item).startsWith("friend_battle"));
         return notificationItems;
     }, [notificationItems, filter]);
     const groupedNotifications = useMemo(() => groupByDay(filteredNotifications), [filteredNotifications]);
     const respondRequest = async (userId, accept) => {
         const requestId = String(userId || "");
-        if (!requestId || respondingRequestIds.has(requestId)) return;
+        if (!requestId || respondingRequestIdsRef.current.has(requestId)) return;
         setRequestError("");
+        setRequestNotice("");
+        respondingRequestIdsRef.current.add(requestId);
         setRespondingRequestIds((current) => new Set(current).add(requestId));
         try {
             await api(`/users/${encodeURIComponent(requestId)}/friend-response`, { method: "POST", body: JSON.stringify({ accept }) });
+            clearFriendRequestNotification(requestId);
+            onFriendStateChange?.(requestId, accept ? "friends" : "none");
+            setRequestNotice(accept ? "বন্ধুত্বের অনুরোধ গ্রহণ করা হয়েছে।" : "বন্ধুত্বের অনুরোধ প্রত্যাখ্যান করা হয়েছে।");
             window.dispatchEvent(new Event("social:refresh-requests"));
         } catch (error) {
             setRequestError(error.message || "অনুরোধটি সম্পন্ন করা যায়নি। তালিকাটি আবার হালনাগাদ করুন।");
             window.dispatchEvent(new Event("social:refresh-requests"));
         } finally {
+            respondingRequestIdsRef.current.delete(requestId);
             setRespondingRequestIds((current) => {
                 const next = new Set(current);
                 next.delete(requestId);
@@ -109,15 +130,31 @@ export default function SocialList({
         }
     };
     const cancelRequest = async (userId) => {
+        const requestId = String(userId || "");
+        if (!requestId || respondingRequestIdsRef.current.has(requestId)) return;
+        respondingRequestIdsRef.current.add(requestId);
+        setCancellingRequestIds((current) => new Set(current).add(requestId));
+        setRequestError("");
         try {
-            await api(`/users/${userId}/friend-request`, { method: "DELETE" });
+            await api(`/users/${encodeURIComponent(requestId)}/friend-request`, { method: "DELETE" });
+            clearFriendRequestNotification(requestId);
+            onFriendStateChange?.(requestId, "none");
             window.dispatchEvent(new Event("social:refresh-requests"));
         } catch (error) {
-            console.error("Failed to cancel request:", error);
+            setRequestError(error.message || "অনুরোধ বাতিল করা যায়নি। আবার চেষ্টা করুন।");
+            window.dispatchEvent(new Event("social:refresh-requests"));
+        } finally {
+            respondingRequestIdsRef.current.delete(requestId);
+            setCancellingRequestIds((current) => {
+                const next = new Set(current);
+                next.delete(requestId);
+                return next;
+            });
         }
     };
     return <div className="flex min-h-0 flex-1 flex-col">
         {requestError && <div role="alert" className="mx-2 mt-1 rounded-lg border border-rose-400/20 bg-rose-400/10 px-3 py-2 text-xs text-rose-200">{requestError}</div>}
+        {requestNotice && <div role="status" className="mx-2 mt-1 rounded-lg border border-emerald-400/20 bg-emerald-400/10 px-3 py-2 text-xs text-emerald-200">{requestNotice}</div>}
         <div className={`grid grid-cols-4 gap-1 p-2 ${searching ? "pointer-events-none opacity-40" : ""}`}>
             {tabs.map(([id, label]) => <button key={id} type="button" onClick={() => onTabChange(id)} className={`social-tab focus-visible:outline-zinc-400 ${tab === id ? tabAccent[id] : "text-zinc-400 hover:bg-white/[.04] hover:text-white"}`}>
                 {label}
@@ -126,14 +163,16 @@ export default function SocialList({
             </button>)}
         </div>
         <div className="min-h-0 flex-1 p-2">
-            {searching ? searchLoading ? <LoadingState compact title="খোঁজা হচ্ছে…"/> : searchResults.length === 0
+            {searching ? searchLoading ? <LoadingState compact title="খোঁজা হচ্ছে…"/> : searchError
+                ? <div role="alert" className="p-6 text-center text-sm text-rose-300">{searchError}</div>
+                : searchResults.length === 0
                 ? <div className="p-8 text-center text-lg font-semibold text-white">কোনো ব্যবহারকারী পাওয়া যায়নি</div>
                 : searchResults.map((item) => {
                     return <UserRow key={item._id} user={item} active={String(selectedUser?._id) === String(item._id)} onClick={() => onSelectUser(item)} right={<FriendActionButton user={item} status={friendStatusFor(item)} onAction={onFriendAction}/>}/>;
                 })
                 : tab === "chat" ? chatRows.length ? chatRows.map((item) => {
                     const id = String(item.user || item._id);
-                    return <Row key={id} active={selectedChatUserId === id} avatar={<UserAvatar user={item?.profile || item} size="sm"/>} title={nameFor(item)} subtitle={<span className="social-chip social-chip-emerald">বন্ধু</span>} right={<MessageCircle aria-hidden="true" size={15} className="text-zinc-600"/>} onClick={() => onSelectChat(id, { ...(item?.profile || {}), _id: id, username: nameFor(item) })}/>;
+                    return <Row key={id} active={selectedChatUserId === id} avatar={<UserAvatar user={item} size="sm"/>} title={nameFor(item)} subtitle={<span className="social-chip social-chip-emerald">বন্ধু</span>} right={<MessageCircle aria-hidden="true" size={15} className="text-zinc-600"/>} onClick={() => onSelectChat(id, { ...(item?.profile || {}), _id: id, username: nameFor(item), badge: item?.badge })}/>;
                 }) : <EmptyList text="কোনো চ্যাট নেই" action="বন্ধু তালিকা" onAction={() => onTabChange("friends")}/>
                 : tab === "requests" ? <div className="space-y-4">
                     {!incomingRequests?.length && !outgoingRequests?.length && <div className="p-8 text-center"><p className="text-base font-bold text-paper/80 md:text-lg md:font-semibold md:text-white">No friend requests</p><p className="mt-2 text-xs text-paper/50 md:text-sm md:text-zinc-400">আপনার কোনো আসন্ন বা পাঠানো অনুরোধ নেই।</p></div>}
@@ -143,7 +182,7 @@ export default function SocialList({
                             const target = item;
                             const selected = String(selectedUser?._id) === String(target?._id);
                             const pending = respondingRequestIds.has(String(target._id));
-                            return <Row key={target._id} active={selected} avatar={<UserAvatar user={target?.profile || target} size="sm"/>} title={target.username} subtitle={<span className="bangla-digits text-xs text-zinc-500">{formatTimeAgo(target.updatedAt)}</span>} right={<span className="flex shrink-0 items-center gap-2"><button type="button" disabled={pending} className="social-btn-success px-3 py-1.5 text-xs disabled:cursor-wait disabled:opacity-50" onClick={(event) => { event.stopPropagation(); respondRequest(target._id, true); }}>{pending ? "…" : "Accept"}</button><button type="button" disabled={pending} className="social-btn-danger px-3 py-1.5 text-xs disabled:cursor-wait disabled:opacity-50" onClick={(event) => { event.stopPropagation(); respondRequest(target._id, false); }}>{pending ? "…" : "Decline"}</button></span>} onClick={() => onSelectUser({ ...target, friendshipStatus: "pending_in", requestSentAt: target.updatedAt })}/>;
+                            return <Row key={target._id} active={selected} avatar={<UserAvatar user={target} size="sm"/>} title={target.username} subtitle={<span className="bangla-digits text-xs text-zinc-500">{formatTimeAgo(target.updatedAt)}</span>} right={<span className="flex shrink-0 items-center gap-2"><button type="button" disabled={pending} className="social-btn-success px-3 py-1.5 text-xs disabled:cursor-wait disabled:opacity-50" onClick={(event) => { event.stopPropagation(); respondRequest(target._id, true); }}>{pending ? "…" : "Accept"}</button><button type="button" disabled={pending} className="social-btn-danger px-3 py-1.5 text-xs disabled:cursor-wait disabled:opacity-50" onClick={(event) => { event.stopPropagation(); respondRequest(target._id, false); }}>{pending ? "…" : "Decline"}</button></span>} onClick={() => onSelectUser({ ...target, friendshipStatus: "pending_in", requestSentAt: target.updatedAt })}/>;
                         })}
                     </section>}
                     {outgoingRequests?.length > 0 && <section>
@@ -153,7 +192,8 @@ export default function SocialList({
                             const selected = String(selectedUser?._id) === String(target?._id);
                             const sentAt = target.updatedAt;
                             const hours = hoursUntilRetry(sentAt);
-                            return <Row key={target._id} active={selected} avatar={<UserAvatar user={target?.profile || target} size="sm"/>} title={target.username} subtitle={<span className="bangla-digits text-xs text-zinc-500">{formatTimeAgo(sentAt)}</span>} right={<span className="flex shrink-0 items-center gap-2"><span className="social-chip social-chip-amber">{hours > 0 ? `Pending · ${hours}h` : "Pending"}</span>{canCancelRequest(currentUser, target._id) && <button type="button" className="social-btn-ghost px-3 py-1.5 text-xs" onClick={(event) => { event.stopPropagation(); cancelRequest(target._id); }}>Cancel</button>}</span>} onClick={() => onSelectUser({ ...target, friendshipStatus: "pending_out", requestSentAt: sentAt })}/>;
+                            const canCancel = String(target.requestedBy || "") === String(currentUser?._id);
+                            return <Row key={target._id} active={selected} avatar={<UserAvatar user={target} size="sm"/>} title={target.username} subtitle={<span className="bangla-digits text-xs text-zinc-500">{formatTimeAgo(sentAt)}</span>} right={<span className="flex shrink-0 items-center gap-2"><span className="social-chip social-chip-amber">{hours > 0 ? `Pending · ${hours}h` : "Pending"}</span>{canCancel && <button type="button" disabled={cancellingRequestIds.has(String(target._id))} className="social-btn-ghost px-3 py-1.5 text-xs disabled:cursor-wait disabled:opacity-50" onClick={(event) => { event.stopPropagation(); cancelRequest(target._id); }}>{cancellingRequestIds.has(String(target._id)) ? "…" : "Cancel"}</button>}</span>} onClick={() => onSelectUser({ ...target, friendshipStatus: "pending_out", requestSentAt: sentAt })}/>;
                         })}
                     </section>}
                 </div>

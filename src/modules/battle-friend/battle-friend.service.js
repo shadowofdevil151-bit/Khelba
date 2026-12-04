@@ -153,16 +153,67 @@ export const FriendBattleService = {
     },
     async cancelPendingForUser(userId) {
         const requestIds = await redis.smembers(requesterIndexKey(userId));
+        if (!requestIds.length) return { cancelled: 0 };
+
         let cancelled = 0;
+
+        // FIX 1: Batch check which requests are currently being processed (1 network trip)
+        const checkPipeline = redis.pipeline();
         for (const requestId of requestIds) {
-            if (await redis.exists(processingKey(requestId))) continue;
-            const raw = await redis.getdel(key(requestId));
+            checkPipeline.exists(processingKey(requestId));
+        }
+        const processingResults = await checkPipeline.exec();
+
+        // FIX 2: Batch fetch and delete the non-processing invites (1 network trip)
+        const deletePipeline = redis.pipeline();
+        const validRequestIds = [];
+
+        for (let i = 0; i < requestIds.length; i++) {
+            const isProcessing = processingResults[i][1] === 1;
+            if (!isProcessing) {
+                deletePipeline.getdel(key(requestIds[i]));
+                validRequestIds.push(requestIds[i]);
+            }
+        }
+
+        if (validRequestIds.length === 0) return { cancelled: 0 };
+
+        const deleteResults = await deletePipeline.exec();
+
+        // FIX 3: Batch check edge cases for invites that returned null (1 network trip)
+        const edgeCasePipeline = redis.pipeline();
+        const nullRequestIds = [];
+
+        for (let i = 0; i < validRequestIds.length; i++) {
+            if (deleteResults[i][1] === null) {
+                edgeCasePipeline.exists(acceptedKey(validRequestIds[i]));
+                edgeCasePipeline.exists(processingKey(validRequestIds[i]));
+                nullRequestIds.push(validRequestIds[i]);
+            }
+        }
+
+        let edgeCaseResults = [];
+        if (nullRequestIds.length > 0) {
+            edgeCaseResults = await edgeCasePipeline.exec();
+        }
+
+        // 4. Process the results in memory (Zero extra network trips)
+        let nullIndex = 0;
+        for (let i = 0; i < validRequestIds.length; i++) {
+            const requestId = validRequestIds[i];
+            const raw = deleteResults[i][1];
+
             if (!raw) {
-                if (await redis.exists(acceptedKey(requestId))) {
+                const isAccepted = edgeCaseResults[nullIndex][1] === 1;
+                const isProcessing = edgeCaseResults[nullIndex + 1][1] === 1;
+                nullIndex += 2;
+
+                if (isAccepted) {
                     await redis.srem(requesterIndexKey(userId), requestId);
                     continue;
                 }
-                if (await redis.exists(processingKey(requestId))) continue;
+                if (isProcessing) continue;
+
                 await redis.srem(requesterIndexKey(userId), requestId);
                 await NotificationService.resolveFriendBattleRequest(
                     requestId,
@@ -172,8 +223,10 @@ export const FriendBattleService = {
                 );
                 continue;
             }
+
             const request = JSON.parse(raw);
             if (request.from !== String(userId)) continue;
+
             await redis.srem(requesterIndexKey(userId), requestId);
             await NotificationService.resolveFriendBattleRequest(
                 requestId,
@@ -183,6 +236,7 @@ export const FriendBattleService = {
             );
             cancelled += 1;
         }
+
         return { cancelled };
     },
     async accept(userId, requestId) {

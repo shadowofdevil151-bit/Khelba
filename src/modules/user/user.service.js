@@ -6,6 +6,7 @@ import cloudinary from "../../config/cloudinary.js";
 import { FRIEND_REQUEST_RESEND_COOLDOWN_MS } from "../../constants/user.constants.js";
 import { BattleReport } from "../../models/battleReport.model.js";
 import { relationFrom, resolveFriendStatus, uniqueFriendIds } from "./friendship.utils.js";
+import { AppLogger } from "../../utils/logger.js";
 // NEW: Badge Enrichment Imports
 import { attachBadgesToUser, attachBadgesToUsers } from "../../utils/enrichBadges.js";
 import { getUsersBadgeMap } from "../profile/badges/badge.redis.js";
@@ -108,12 +109,40 @@ const validProfile = ({ institution, bio, gender, education_level, education_yea
 
 export const UserService = {
     async profile(userId) {
-        const user = await ensureUser(userId);
-        const badgeMap = await getUsersBadgeMap([userId]);
-        return attachBadgesToUser(user, badgeMap);
+        if (!mongoose.isValidObjectId(userId)) throw new ApiError(400, "User id is invalid.");
+        const user = await User.findById(userId)
+            .select("_id username usernameChangedAt email avatar profile role tier")
+            .lean();
+        if (!user) throw new ApiError(404, "User not found.");
+
+        const [badgeMap, report] = await Promise.all([
+            getUsersBadgeMap([userId]),
+            BattleReport.findOne({ user_id: userId })
+                .select("battle_points battle_count performance streak")
+                .lean()
+        ]);
+        const answeredQuestions = Number(report?.performance?.answered_questions || 0);
+        const correctAnswers = Number(report?.performance?.correct_answers || 0);
+
+        return attachBadgesToUser({
+            ...user,
+            stats: {
+                battle_points: Number(report?.battle_points || 0),
+                battle_count: report?.battle_count || {},
+                performance: {
+                    answered_questions: answeredQuestions,
+                    correct_answers: correctAnswers,
+                    wrong_answers: Number(report?.performance?.wrong_answers || 0),
+                    accuracy: answeredQuestions
+                        ? Math.round((correctAnswers / answeredQuestions) * 10000) / 100
+                        : 0
+                },
+                streak: report?.streak || {}
+            }
+        }, badgeMap);
     },
 
-        async publicProfile(userId, viewerId = null) {
+    async publicProfile(userId, viewerId = null) {
         if (!mongoose.isValidObjectId(userId)) throw new ApiError(400, "User id is invalid.");
         const user = await User.findOne({ _id: userId, status: "ACTIVE" })
             .select("_id username avatar profile createdAt friends")
@@ -130,7 +159,7 @@ export const UserService = {
 
         if (viewerId && String(viewerId) !== String(userId)) {
             if (!mongoose.isValidObjectId(viewerId)) throw new ApiError(400, "User id is invalid.");
-            
+
             // FIX: Use $elemMatch to fetch ONLY the specific friendship entry, saving massive RAM
             const viewerDoc = await User.findOne(
                 { _id: viewerId, "friends.user": userId },
@@ -167,12 +196,12 @@ export const UserService = {
         return attachBadgesToUser(finalUser, badgeMap);
     },
 
-        async friends(userId) {
+    async friends(userId) {
         const user = await ensureUser(userId);
-        const ids = uniqueFriendIds(user.friends);
-        
+        const ids = uniqueFriendIds(user.friends).filter((id) => mongoose.isValidObjectId(id));
+
         // FIX 1: Fetch profiles WITHOUT the heavy 'friends' array
-        const profiles = await User.find({ _id: { $in: ids } })
+        const profiles = await User.find({ _id: { $in: ids }, status: "ACTIVE" })
             .select("_id username avatar profile")
             .lean();
         const byId = new Map(profiles.map((item) => [String(item._id), item]));
@@ -184,16 +213,18 @@ export const UserService = {
         ).lean();
         const reverseMap = new Map(reverseRelations.map(r => [String(r._id), r.friends?.[0] || null]));
 
-        const friendsList = ids.map((otherId) => {
+        const friendsList = ids.filter((id) => byId.has(id)).map((otherId) => {
             const item = relation(user, otherId);
             const profile = byId.get(otherId) || null;
-            
+
             // FIX 3: Use the lightweight reverse map instead of loading the whole array
             const otherEntry = reverseMap.get(otherId) || null;
-            
+
             const status = resolveFriendStatus(item, otherEntry, userId, otherId);
             return {
                 ...item.toObject(),
+                _id: otherId,
+                user: otherId,
                 status: status.relationStatus === "accepted"
                     ? "accepted"
                     : status.relationStatus === "requested"
@@ -220,30 +251,61 @@ export const UserService = {
         if (typeof username !== "string" || !username.trim()) {
             throw new ApiError(400, "Username search text is required.");
         }
-
         const search = username.trim().toLowerCase();
         if (search.length > 50) throw new ApiError(400, "Username search text is too long.");
 
-        const [currentUser, users] = await Promise.all([
-            User.findById(userId).select("friends").lean(),
-            User.find({
-                _id: { $ne: userId },
-                username: { $regex: `^${escapeRegex(search)}` }
-            })
-                .select("_id username avatar profile friends")
-                .sort({ username: 1 })
-                .limit(20)
-                .lean()
-        ]);
+        // 1. Fetch searched users WITHOUT their heavy 'friends' arrays
+        const users = await User.find({
+            _id: { $ne: userId },
+            status: "ACTIVE",
+            username: { $regex: `^${escapeRegex(search)}` }
+        })
+            .select("_id username avatar profile") // ⚡ REMOVED 'friends' from projection
+            .sort({ username: 1 })
+            .limit(20)
+            .lean();
 
+        if (users.length === 0) return [];
+
+        const searchedIds = users.map(u => u._id);
+        const objectIdUserId = new mongoose.Types.ObjectId(userId);
+
+        // 2. Fetch viewer's entries for these specific users using $filter (Zero bloat)
+        // This filters the array INSIDE MongoDB, so Node.js only receives the max 20 relevant entries.
+        const viewerRelations = await User.aggregate([
+            { $match: { _id: objectIdUserId } },
+            {
+                $project: {
+                    friends: {
+                        $filter: {
+                            input: { $ifNull: ["$friends", []] },
+                            as: "f",
+                            cond: { $in: ["$$f.user", searchedIds] }
+                        }
+                    }
+                }
+            }
+        ]);
+        const viewerFriendsFiltered = viewerRelations[0]?.friends || [];
+
+        // 3. Fetch the reverse friendship entries using $ projection (1 per doc)
+        const reverseRelations = await User.find(
+            { _id: { $in: searchedIds }, "friends.user": userId },
+            { _id: 1, "friends.$": 1 }
+        ).lean();
+
+        const reverseMap = new Map(
+            reverseRelations.map(r => [String(r._id), r.friends?.[0] || null])
+        );
+
+        // 4. Map and resolve statuses in memory
         const searchResults = users.map((user) => {
-            const viewerEntry = relationFrom(currentUser?.friends, user._id);
-            const targetEntry = relationFrom(user.friends, userId);
+            const viewerEntry = relationFrom(viewerFriendsFiltered, user._id);
+            const targetEntry = reverseMap.get(String(user._id)) || null;
             const status = resolveFriendStatus(viewerEntry, targetEntry, userId, user._id);
-            const { friends: _friends, ...publicUser } = user;
 
             return {
-                ...publicUser,
+                ...user,
                 friendStatus: status.friendStatus,
                 friendshipStatus: status.friendshipStatus,
                 requestSentAt: status.requestSentAt
@@ -316,10 +378,13 @@ export const UserService = {
 
         try {
             await session.withTransaction(async () => {
-                const user = await User.findById(userId).select("_id username friends").session(session);
-                const target = await User.findById(targetId).select("_id friends").session(session);
+                const user = await User.findById(userId).select("_id username status friends").session(session);
+                const target = await User.findById(targetId).select("_id status friends").session(session);
 
                 if (!user || !target) throw new ApiError(404, "User not found.");
+                if (user.status !== "ACTIVE" || target.status !== "ACTIVE") {
+                    throw new ApiError(409, "Friend requests are available only between active accounts.");
+                }
 
                 const existing = relation(user, targetId);
                 const reverse = relation(target, userId);
@@ -331,7 +396,8 @@ export const UserService = {
                 }
 
                 if (status.friendshipStatus === "pending_out") {
-                    const elapsed = Date.now() - new Date(status.requestSentAt || existing?.updatedAt).getTime();
+                    const sentAt = new Date(status.requestSentAt || existing?.updatedAt || "").getTime();
+                    const elapsed = Number.isFinite(sentAt) ? Date.now() - sentAt : 0;
                     if (elapsed < FRIEND_REQUEST_RESEND_COOLDOWN_MS) {
                         const hoursRemaining = Math.ceil((FRIEND_REQUEST_RESEND_COOLDOWN_MS - elapsed) / (60 * 60 * 1000));
                         throw new ApiError(429, `You can send a new request in ${hoursRemaining} hour(s).`);
@@ -350,9 +416,27 @@ export const UserService = {
             await session.endSession();
         }
 
-        await NotificationService.removeFriendRequest(targetId, userId);
-        await NotificationService.create({ recipient: targetId, actor: userId, type: "friend_request", payload: { username } });
-        return { requested: true };
+        let notificationCreated = false;
+        try {
+            await NotificationService.removeFriendRequest(targetId, userId);
+        } catch (error) {
+            AppLogger.error("Stale friend request notification cleanup failed.", error, {
+                component: "friendship",
+                requesterId: String(userId),
+                targetId: String(targetId)
+            });
+        }
+        try {
+            await NotificationService.create({ recipient: targetId, actor: userId, type: "friend_request", payload: { username } });
+            notificationCreated = true;
+        } catch (error) {
+            AppLogger.error("Friend request saved but notification delivery failed.", error, {
+                component: "friendship",
+                requesterId: String(userId),
+                targetId: String(targetId)
+            });
+        }
+        return { requested: true, notificationCreated };
     },
 
     async cancelFriendRequest(userId, targetId) {
@@ -393,13 +477,27 @@ export const UserService = {
             await session.endSession();
         }
 
-        await NotificationService.removeFriendRequest(targetId, userId);
+        try {
+            await NotificationService.removeFriendRequest(targetId, userId);
+        } catch (error) {
+            AppLogger.error("Friend request cancelled but notification cleanup failed.", error, {
+                component: "friendship",
+                requesterId: String(userId),
+                targetId: String(targetId)
+            });
+        }
         return { cancelled: true };
     },
 
     async respondFriend(userId, requesterId, accept) {
+        if (typeof accept !== "boolean") {
+            throw new ApiError(400, "A boolean accept value is required.");
+        }
         if (!mongoose.isValidObjectId(userId) || !mongoose.isValidObjectId(requesterId)) {
             throw new ApiError(400, "User id is invalid.");
+        }
+        if (String(userId) === String(requesterId)) {
+            throw new ApiError(400, "You cannot respond to your own friend request.");
         }
 
         const now = new Date();
@@ -424,8 +522,11 @@ export const UserService = {
                 const currentStatus = resolveFriendStatus(item, reverse, userId, requesterId);
 
                 if (currentStatus.friendshipStatus !== "pending_in") {
-                    status = currentStatus.relationStatus;
-                    return;
+                    if (accept && currentStatus.friendshipStatus === "friends") {
+                        status = "accepted";
+                        return;
+                    }
+                    throw new ApiError(409, "This friend request is no longer pending. Refresh your requests.");
                 }
 
                 status = accept ? "accepted" : "rejected";
@@ -444,17 +545,41 @@ export const UserService = {
             await session.endSession();
         }
 
-        await NotificationService.removeFriendRequest(userId, requesterId);
-        if (!changed) return { status, unchanged: true };
-
-        await NotificationService.create({ recipient: requesterId, actor: userId, type: accept ? "friend_request_accepted" : "friend_request_rejected", payload: { username } });
-
-        if (accept) {
-            const { ChatService } = await import("../chat/chat.service.js");
-            await ChatService.setFriendshipStatus(userId, requesterId, true);
+        try {
+            await NotificationService.removeFriendRequest(userId, requesterId);
+        } catch (error) {
+            AppLogger.error("Friend request response saved but notification cleanup failed.", error, {
+                component: "friendship",
+                recipientId: String(userId),
+                requesterId: String(requesterId)
+            });
+        }
+        if (changed) {
+            try {
+                await NotificationService.create({ recipient: requesterId, actor: userId, type: accept ? "friend_request_accepted" : "friend_request_rejected", payload: { username } });
+            } catch (error) {
+                AppLogger.error("Friend request response notification delivery failed.", error, {
+                    component: "friendship",
+                    recipientId: String(userId),
+                    requesterId: String(requesterId)
+                });
+            }
         }
 
-        return { status, unchanged: false };
+        if (accept) {
+            try {
+                const { ChatService } = await import("../chat/chat.service.js");
+                await ChatService.setFriendshipStatus(userId, requesterId, true);
+            } catch (error) {
+                AppLogger.error("Friend request accepted but chat status synchronization failed.", error, {
+                    component: "friendship",
+                    userId: String(userId),
+                    requesterId: String(requesterId)
+                });
+            }
+        }
+
+        return { status, unchanged: !changed };
     },
 
     async unfriend(userId, otherId) {

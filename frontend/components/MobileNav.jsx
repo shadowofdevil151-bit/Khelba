@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -40,9 +41,11 @@ export default function MobileNav() {
 
     return <>
         {/* Slim mobile top bar — brand + utilities, sticky to viewport top */}
-        <header className="mobile-top-bar sticky top-0 z-30 flex items-center justify-between border-b border-white/[0.06] bg-[#202020]/85 backdrop-blur-xl md:hidden">
+        <header data-app-navigation className="mobile-top-bar sticky top-0 z-30 flex items-center justify-between border-b border-white/[0.06] bg-[#202020]/85 backdrop-blur-xl md:hidden">
             <Link href="/dashboard" aria-label="খেলবা ড্যাশবোর্ড" className="flex items-center gap-2">
-                <span className="grid h-8 w-8 place-items-center rounded-xl bg-gradient-to-br from-brass-200 to-brass-400 font-serif text-lg font-bold text-ink-950">K</span>
+                <span className="relative grid h-8 w-8 place-items-center overflow-hidden rounded-xl">
+                    <Image src="/logo.webp" alt="" aria-hidden="true" width={780} height={756} sizes="58px" className="absolute left-1/2 top-1/2 h-[180%] w-[180%] max-w-none -translate-x-1/2 -translate-y-1/2 object-cover"/>
+                </span>
                 <span className="font-serif text-lg tracking-tight text-paper">Khelba</span>
             </Link>
             <div className="flex items-center gap-2">
@@ -68,6 +71,7 @@ export default function MobileNav() {
 
         {/* Chorcha-style bottom tab bar — hidden during deep-focus practice */}
         {!hideNav && <nav
+            data-app-navigation
             aria-label="মোবাইল নেভিগেশন"
             className="mobile-bottom-nav fixed inset-x-0 bottom-0 z-40 border-t border-slate-500/20 bg-[#242424]/95 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] backdrop-blur-2xl md:hidden"
         >

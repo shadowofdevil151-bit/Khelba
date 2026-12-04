@@ -1,4 +1,4 @@
-import { Chat } from "../../models/chat.model.js";
+import { Chat, Message } from "../../models/chat.model.js";
 import mongoose from "mongoose";
 import { UserService } from "../user/user.service.js";
 import { User } from "../../models/user.model.js";
@@ -12,11 +12,14 @@ const pair = (a, b) => [String(a), String(b)].sort();
 const chatKey = (a, b) => pair(a, b).join(":");
 const rateKey = (a) => `chat:rate:${a}`;
 const presenceKey = (userId, otherUserId) => `chat:active:${userId}:${otherUserId}`;
+
 const cleanText = (text) => typeof text === "string" && text.trim().length > 0 && text.length <= CHAT_CONFIG.MAX_MESSAGE_LENGTH && !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(text);
+
 const validateUserId = (id) => {
     if (!mongoose.isValidObjectId(id)) throw new ApiError(400, "Chat user id is invalid.");
     return String(id);
 };
+
 const normalizeMessages = (messages) => messages.map((message) => ({
     ...message,
     _id: String(message._id),
@@ -88,53 +91,93 @@ export const ChatService = {
         validateUserId(userId);
         validateUserId(otherId);
         if (!(await UserService.isFriend(userId, otherId))) throw new ApiError(403, "You can chat only with friends.");
-        const chat = await Chat.findOne({ chatKey: chatKey(userId, otherId) }).lean()
-            || await Chat.findOne({ participants: pair(userId, otherId) }).lean();
+
+        const key = chatKey(userId, otherId);
+
+        // 🚀 OPTIMIZATION: Fetch from the separate Message collection (newest first).
+        const newMessages = await Message.find({ chatKey: key })
+            .sort({ createdAt: -1 })
+            .limit(CHAT_CONFIG.HISTORY_LIMIT)
+            .lean();
+
+        let messages = newMessages;
+
+        // 🛡️ SMART LEGACY FALLBACK: If the new collection doesn't have enough messages 
+        // to fill the history limit, we seamlessly pull the remainder from the old 
+        // embedded array. This guarantees ZERO data loss during the transition period.
+        if (newMessages.length < CHAT_CONFIG.HISTORY_LIMIT) {
+            const chat = await Chat.findOne({
+                $or: [{ chatKey: key }, { participants: pair(userId, otherId) }]
+            }).select('messages').lean();
+
+            if (chat?.messages?.length > 0) {
+                const needed = CHAT_CONFIG.HISTORY_LIMIT - newMessages.length;
+                // Get the newest 'needed' messages from the legacy array
+                const legacyMessages = chat.messages.slice(-needed);
+
+                // newMessages is newest-first. Reverse it to oldest-first so it 
+                // concatenates chronologically after the legacy messages.
+                messages = [...legacyMessages, ...newMessages.reverse()];
+            }
+        } else {
+            // If we have enough new messages, just reverse them to chronological order
+            messages = newMessages.reverse();
+        }
+
         await NotificationService.clearChat(userId, otherId);
-        return normalizeMessages(chat?.messages || []);
+        return normalizeMessages(messages);
     },
     async send(senderId, recipientId, text) {
         validateUserId(senderId);
         validateUserId(recipientId);
         if (!cleanText(text)) throw new ApiError(400, "Message must be 1 to 500 text or emoji characters.");
         if (!(await UserService.isFriend(senderId, recipientId))) throw new ApiError(403, "You can chat only with friends.");
+
         const count = await redis.incr(rateKey(senderId));
         if (count === 1) await redis.expire(rateKey(senderId), CHAT_CONFIG.RATE_WINDOW_SECONDS);
         if (count > CHAT_CONFIG.RATE_LIMIT) throw new ApiError(429, "Chat rate limit reached.");
+
         const participants = pair(senderId, recipientId);
         const key = chatKey(senderId, recipientId);
-        const message = { sender: senderId, text: text.trim() };
-        // src/modules/chat/chat.service.js (Inside the send method)
-        let chat;
-        const updatePayload = {
-            $set: { chatKey: key },
-            $setOnInsert: { participants },
-            $push: { messages: { $each: [message], $slice: -CHAT_CONFIG.HISTORY_LIMIT } }
-        };
 
+        // 🚀 OPTIMIZATION: Atomic lightweight upsert for the Chat document.
         try {
-            chat = await Chat.findOneAndUpdate(
+            await Chat.updateOne(
                 { chatKey: key },
-                updatePayload,
-                { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
-            ).lean();
+                { $set: { chatKey: key }, $setOnInsert: { participants } },
+                { upsert: true, setDefaultsOnInsert: true }
+            );
         } catch (error) {
-            if (error?.code === 11000) {
-                // Race condition caught: The other request created it first. 
-                // Fallback to finding the newly created chat and pushing the message.
-                const fallbackChat = await Chat.findOne({ $or: [{ chatKey: key }, { participants }] }).select("_id").lean();
-                if (fallbackChat) {
-                    chat = await Chat.findByIdAndUpdate(
-                        fallbackChat._id,
-                        { $push: { messages: { $each: [message], $slice: -CHAT_CONFIG.HISTORY_LIMIT } } },
-                        { returnDocument: 'after' }
-                    ).lean();
-                }
-            } else {
-                throw error;
-            }
+            if (error?.code !== 11000) throw error;
+            // Race condition caught: The other request created it first. This is fine.
         }
-        return normalizeMessages([chat.messages.at(-1)])[0];
+
+        // 🚀 OPTIMIZATION: Insert the message into the separate Message collection.
+        // This is an O(1) append operation with zero document rewriting.
+        const message = await Message.create({
+            chatKey: key,
+            sender: senderId,
+            text: text.trim()
+        });
+
+        // 🧹 BACKGROUND CLEANUP: Asynchronously trim old messages to prevent unbounded growth.
+        // We only trigger this when the count exceeds the limit + 50 to avoid running it on every message.
+        Message.countDocuments({ chatKey: key }).then(async (total) => {
+            if (total > CHAT_CONFIG.HISTORY_LIMIT + 50) {
+                const toDelete = await Message.find({ chatKey: key })
+                    .sort({ createdAt: -1 })
+                    .skip(CHAT_CONFIG.HISTORY_LIMIT)
+                    .select("_id")
+                    .lean();
+                if (toDelete.length) {
+                    await Message.deleteMany({ _id: { $in: toDelete.map(m => m._id) } });
+                }
+            }
+        }).catch(() => { }); // Fire and forget
+
+        return normalizeMessages([message])[0];
     },
-    list(userId, otherId) { return this.snapshot(userId, otherId); },
+    list(userId, otherId) {
+        return this.snapshot(userId, otherId);
+    },
 };

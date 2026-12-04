@@ -13,6 +13,7 @@ import { submitBattleAnswer } from "./battle.rounds.js";
 import { scheduleBattleForfeit } from "./battle.jobs.js";
 import {
     BATTLE_KEYS,
+    BATTLE_META_SCRIPT,
     CLAIM_SOCKET_SCRIPT,
     CLEAN_WAITING_SCRIPT,
     REFRESH_SOCKET_SCRIPT,
@@ -30,7 +31,6 @@ import {
 } from "./battle.bot-chat.dialogues.js";
 import { scheduleBotChatReply } from "./battle.jobs.js";
 import { getUserBadges } from "../../modules/profile/badges/badge.redis.js";
-
 
 const RELEASE_GUARD_SCRIPT = `
 if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
@@ -61,10 +61,29 @@ const removeDelayedJob = async (jobId) => {
     }
 };
 
+// 🚀 OPTIMIZATION: Reads only the routing metadata (~200 bytes) instead of the
+// full battle payload when we just need the player list / bot flags.
+const readBattleMeta = async (battleId) => {
+    const result = await redisCall(
+        BATTLE_META_SCRIPT,
+        [BATTLE_KEYS.payload(battleId)],
+        [""]
+    );
+    if (result[0] !== "OK") return null;
+    try {
+        return JSON.parse(result[1]);
+    } catch (error) {
+        AppLogger.error("Corrupt battle metadata returned from Redis", error, {
+            component: "battle-socket",
+            battleId
+        });
+        return null;
+    }
+};
+
 export const claimBattleSocket = async (socket, namespace) => {
     const userId = socket.data.user._id;
     const guardKey = BATTLE_KEYS.socketGuard(userId);
-
     const acquiredGuard = await redis.set(
         guardKey,
         socket.id,
@@ -72,13 +91,10 @@ export const claimBattleSocket = async (socket, namespace) => {
         10,
         "NX"
     );
-
     if (!acquiredGuard) throw throwSocketInUse();
-
     try {
         const lockKey = BATTLE_KEYS.socketLock(userId);
         const currentOwner = await redis.get(lockKey);
-
         if (currentOwner && currentOwner !== socket.id) {
             if (socket.handshake.auth?.reconnect !== true) {
                 throw throwSocketInUse();
@@ -86,23 +102,14 @@ export const claimBattleSocket = async (socket, namespace) => {
             const existingSockets = await namespace.in(currentOwner).fetchSockets();
             if (existingSockets.length) throw throwSocketInUse();
         }
-
-        // NEW: Fetch the user's badges from Redis
         const userBadges = await getUserBadges(userId);
-        const badgePayload = (userBadges.badges?.length > 0) ? {
-            equippedStyle: userBadges.equippedStyle,
-            badges: userBadges.badges
-        } : null;
-
-        // UPDATED: Inject the badge payload into the profile JSON
         const profile = JSON.stringify({
             _id: userId,
             username: socket.data.user.username,
             tier: socket.data.user.tier,
             avatar_url: socket.data.user.avatar_url,
-            badge: badgePayload
+            badge: userBadges
         });
-
         const claimed = await redisCall(
             CLAIM_SOCKET_SCRIPT,
             [lockKey, BATTLE_KEYS.socket(userId), BATTLE_KEYS.profile(userId)],
@@ -114,9 +121,7 @@ export const claimBattleSocket = async (socket, namespace) => {
                 String(BATTLE_TTL_SECONDS.USER_SOCKET_ID)
             ]
         );
-
         if (!claimed) throw throwSocketInUse();
-
         socket.data.battleOwnershipClaimed = true;
         return currentOwner;
     } finally {
@@ -125,12 +130,13 @@ export const claimBattleSocket = async (socket, namespace) => {
 };
 
 const emitResumeSnapshot = async (socket, battleId) => {
+    // NOTE: This intentionally keeps the full payload read. A resume needs
+    // questions, scores, answer maps and profiles. It happens once per reconnect.
     const rawState = await redis.get(BATTLE_KEYS.payload(battleId));
     if (!rawState) {
         socket.emit("BATTLE_ERROR", { message: "Battle state is no longer available." });
         return false;
     }
-
     let state;
     try {
         state = JSON.parse(rawState);
@@ -146,8 +152,7 @@ const emitResumeSnapshot = async (socket, battleId) => {
         socket.emit("BATTLE_ERROR", { message: "This account is not part of the battle." });
         return false;
     }
-
-    const chat = (await redis.lrange(BATTLE_KEYS.chat(battleId), 0, -1)).map((message) => {
+    const chat = (await redis.lrange(BATTLE_KEYS.chat(battleId), -20, -1)).map((message) => {
         try {
             return JSON.parse(message);
         } catch (error) {
@@ -187,7 +192,8 @@ export const registerBattleSocketHandlers = (battleNamespace) => {
         socket.emit(BATTLE_EVENTS.CHAT_CONFIG, {
             maxMessageLength: BATTLE_CHAT.MAX_MESSAGE_LENGTH,
             messagesPerMinute: BATTLE_CHAT.RATE_LIMIT,
-            historyLimit: BATTLE_CHAT.HISTORY_LIMIT
+            historyLimit: BATTLE_CHAT.HISTORY_LIMIT,
+            matchmakingWaitSeconds: BATTLE_TTL_SECONDS.BOT_MATCH_MAX_DELAY
         });
         if (!connectedBattleSocketIds.has(socket.id)) {
             connectedBattleSocketIds.add(socket.id);
@@ -195,7 +201,6 @@ export const registerBattleSocketHandlers = (battleNamespace) => {
         }
         const userId = socket.data.user._id;
         let heartbeat;
-
         const initialize = async () => {
             heartbeat = setInterval(() => {
                 redisCall(
@@ -218,7 +223,6 @@ export const registerBattleSocketHandlers = (battleNamespace) => {
                 });
             }, 5 * 60 * 1000);
             heartbeat.unref();
-
             const battleId = await redis.get(BATTLE_KEYS.inBattle(userId));
             if (!battleId) return;
             const snapshot = await emitResumeSnapshot(socket, battleId);
@@ -248,7 +252,6 @@ export const registerBattleSocketHandlers = (battleNamespace) => {
                 }
                 return;
             }
-
             try {
                 const requestId = parsed.data.request_id;
                 const result = await cancelMatchmaking(String(userId), requestId);
@@ -387,8 +390,11 @@ export const registerBattleSocketHandlers = (battleNamespace) => {
                     if (typeof acknowledge === "function") acknowledge({ success: true, message });
                     return;
                 }
-                const rawState = await redis.get(BATTLE_KEYS.payload(battleId));
-                const state = rawState ? JSON.parse(rawState) : null;
+
+                // 🚀 OPTIMIZATION: Removed the redundant redis.get(payload) + JSON.parse.
+                // The chat script already had the state decoded and returned the
+                // player list + bot routing flags atomically with the append.
+                const state = typeof result[2] === "string" ? JSON.parse(result[2]) : null;
                 if (!state || !Array.isArray(state.players)) {
                     throw new ApiError(409, "Battle is no longer active.");
                 }
@@ -470,15 +476,12 @@ export const registerBattleSocketHandlers = (battleNamespace) => {
             }
         });
 
-
-
         socket.on("disconnect", () => {
             if (connectedBattleSocketIds.delete(socket.id)) {
                 setBattleSocketConnections(connectedBattleSocketIds.size);
             }
             if (heartbeat) clearInterval(heartbeat);
             if (!socket.data.battleOwnershipClaimed) return;
-
             (async () => {
                 let battleId = await redis.get(BATTLE_KEYS.inBattle(userId));
                 const released = await redisCall(
@@ -493,7 +496,6 @@ export const registerBattleSocketHandlers = (battleNamespace) => {
                 );
                 if (!released) return;
                 if (!battleId) battleId = await redis.get(BATTLE_KEYS.inBattle(userId));
-
                 if (battleId) {
                     const forfeitJob = await scheduleBattleForfeit(
                         battleId,
@@ -516,9 +518,9 @@ export const registerBattleSocketHandlers = (battleNamespace) => {
                         );
                         return;
                     }
-                    const rawState = await redis.get(BATTLE_KEYS.payload(battleId));
-                    if (rawState) {
-                        const state = JSON.parse(rawState);
+                    // 🚀 OPTIMIZATION: Metadata-only read instead of full payload parse.
+                    const state = await readBattleMeta(battleId);
+                    if (state && Array.isArray(state.players)) {
                         for (const playerId of state.players) {
                             if (playerId !== userId && (!state.isBot || playerId !== state.botuserid)) {
                                 battleNamespace.to(playerId).emit(BATTLE_EVENTS.USER_DISCONNECTED, { userId });
@@ -527,7 +529,6 @@ export const registerBattleSocketHandlers = (battleNamespace) => {
                     }
                     return;
                 }
-
                 try {
                     const { FriendBattleService } = await import("../battle-friend/battle-friend.service.js");
                     await FriendBattleService.cancelPendingForUser(userId);
@@ -538,7 +539,6 @@ export const registerBattleSocketHandlers = (battleNamespace) => {
                         socketId: socket.id
                     });
                 }
-
                 const [marker, jobId] = await Promise.all([
                     redis.get(BATTLE_KEYS.waiting(userId)),
                     redis.get(BATTLE_KEYS.matchupWithBotJob(userId))

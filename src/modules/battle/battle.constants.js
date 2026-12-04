@@ -35,7 +35,7 @@ export const BATTLE_JOBS = Object.freeze({
 export const BATTLE_TTL_SECONDS = Object.freeze({
     BOT_MATCH_MIN_DELAY: 5,
     BOT_MATCH_MAX_DELAY: 20,
-    BATTLE_START_DELAY: 2,
+    BATTLE_START_DELAY: 3,
     USER_BATTLE_LOCK: 15 * 60,
     USER_IN_BATTLE: 15 * 60,
     USER_SOCKET_ID: 15 * 60,

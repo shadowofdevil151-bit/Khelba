@@ -133,6 +133,9 @@ export default function NotesChapterPage({ subjectCode, chapterSlug, paperNumber
     const [failed, setFailed] = useState(false);
     const [retryKey, setRetryKey] = useState(0);
     const [stream, setStream] = useState(profileStream);
+    const [resolvedChapterKey, setResolvedChapterKey] = useState(null);
+    const chapterKey = `${level}:${subjectCode}:${paperNumber || ""}:${chapterSlug}`;
+    const chapterLoading = loading || resolvedChapterKey !== chapterKey;
 
     useEffect(() => {
         const queryStream = new URLSearchParams(window.location.search).get("stream")?.toUpperCase();
@@ -140,6 +143,10 @@ export default function NotesChapterPage({ subjectCode, chapterSlug, paperNumber
         const selected = availableStreams.find((item) => item === queryStream || item === profileStream);
         setStream(selected || profileStream);
     }, [subject, profileStream]);
+
+    useEffect(() => {
+        window.scrollTo(0, 0);
+    }, [subjectCode, chapterSlug, paperNumber]);
 
     useEffect(() => {
         if (!chapter || !["SSC", "HSC"].includes(level)) {
@@ -157,6 +164,7 @@ export default function NotesChapterPage({ subjectCode, chapterSlug, paperNumber
                 const response = await fetch(fileUrl, { signal: controller.signal });
                 if (response.ok) {
                     setContent(await response.text());
+                    setResolvedChapterKey(chapterKey);
                     return;
                 }
                 if (response.status !== 404) throw new Error("Note file could not be loaded.");
@@ -165,13 +173,16 @@ export default function NotesChapterPage({ subjectCode, chapterSlug, paperNumber
         };
 
         loadNote().catch((error) => {
-                if (error.name !== "AbortError") setFailed(true);
+                if (error.name !== "AbortError") {
+                    setFailed(true);
+                    setResolvedChapterKey(chapterKey);
+                }
             })
             .finally(() => {
                 if (!controller.signal.aborted) setLoading(false);
             });
         return () => controller.abort();
-    }, [chapter, level, retryKey]);
+    }, [chapter, chapterKey, level, retryKey]);
 
     if (!["SSC", "HSC"].includes(level)) return <EmptyState title="এই স্তরের নোট এখনো প্রস্তুত নয়" detail="শুধু SSC ও HSC নোটস পাওয়া যায়।"/>;
     if (!subject || !chapter) return <EmptyState title="অধ্যায়টি পাওয়া যায়নি" detail="এই অধ্যায়ের নোট ক্যাটালগে নেই বা লিংকটি ঠিক নয়।"/>;
@@ -222,7 +233,7 @@ export default function NotesChapterPage({ subjectCode, chapterSlug, paperNumber
         </nav>
 
         <article className="notes-reader panel min-w-0 overflow-hidden sm:p-7 lg:p-10">
-            {loading ? <LoadingState compact title="নোট প্রস্তুত হচ্ছে" detail="অধ্যায়ের পাঠ খুলছি…" className="min-h-64"/>
+            {chapterLoading ? <LoadingState compact title="নোট প্রস্তুত হচ্ছে" detail="অধ্যায়ের পাঠ খুলছি…" className="min-h-64"/>
                 : failed ? <div role="status" className="notes-empty mx-auto max-w-lg py-12 text-center">
                     <BookOpen className="mx-auto text-white/40" size={30}/>
                     <h2 className="mt-4 text-xl font-semibold text-white">নোটটি এখন খোলা যাচ্ছে না</h2>
@@ -233,10 +244,10 @@ export default function NotesChapterPage({ subjectCode, chapterSlug, paperNumber
                 </div>}
         </article>
 
-        <nav aria-label="অধ্যায় নেভিগেশন" className="mt-4 flex items-stretch justify-between gap-3">
+        {!chapterLoading && <nav aria-label="অধ্যায় নেভিগেশন" className="mt-4 flex items-stretch justify-between gap-3">
             {previous ? <Link href={`/notes/${subject.shortCode}/${previous.number}?paper=${currentPaper.paper}${level === "HSC" ? `&stream=${stream.toLowerCase()}` : ""}`} className="ghost flex min-w-0 items-center gap-2"><ArrowLeft size={16}/><span className="truncate">{formatChapterTitle(previous.title)}</span></Link> : <span/>}
             {next && <Link href={`/notes/${subject.shortCode}/${next.number}?paper=${currentPaper.paper}${level === "HSC" ? `&stream=${stream.toLowerCase()}` : ""}`} className="ghost flex min-w-0 items-center gap-2 text-right"><span className="truncate">{formatChapterTitle(next.title)}</span><ArrowRight size={16}/></Link>}
-        </nav>
+        </nav>}
     </>;
 }
 

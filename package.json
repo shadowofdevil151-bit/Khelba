@@ -14,6 +14,7 @@
     "battle:test-client": "node dev/battle-client/server.js",
     "train:bot-chat": "node scripts/train-battle-chat-model.js",
     "migrate:chat-indexes": "node scripts/migrate-chat-indexes.js",
+    "migrate:badges": "node scripts/migrate-badge-system.js",
     "test": "node --test"
   },
   "dependencies": {

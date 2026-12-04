@@ -696,32 +696,47 @@ export const BOT_CHAT_INTENT_EXAMPLES = Object.freeze({
     ]
 });
 
+// 🚀 OPTIMIZATION: Single lookup map for word replacements to avoid 8 separate regex passes.
+const REPLACEMENTS = Object.freeze({
+    vlo: "bhalo", valo: "bhalo",
+    kmn: "kemon",
+    thnx: "thanks", thx: "thanks",
+    sry: "sorry",
+    porashuna: "porashona",
+    vul: "bhul", bhul: "bhul",
+    dhonnobad: "dhonnobad", dhonnobadh: "dhonnobad"
+});
+
 export const normalizeIntentText = (message) => message.toLowerCase()
     .normalize("NFKC")
     .replace(/[’']/g, " ")
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
-    .replace(/\b(vlo|valo)\b/g, "bhalo")
-    .replace(/\b(kmn)\b/g, "kemon")
-    .replace(/\b(thnx|thx)\b/g, "thanks")
-    .replace(/\b(sry)\b/g, "sorry")
-    .replace(/\b(porashuna)\b/g, "porashona")
-    .replace(/\b(vul|bhul)\b/g, "bhul")
-    .replace(/\b(dhonnobad|dhonnobadh)\b/g, "dhonnobad");
+    .replace(/\b(vlo|valo|kmn|thnx|thx|sry|porashuna|vul|bhul|dhonnobad|dhonnobadh)\b/g, (match) => REPLACEMENTS[match]);
 
-export const tokenizeIntent = (message) => {
-    const words = normalizeIntentText(message).match(/[\p{L}\p{N}]+/gu) || [];
-    const features = words.map((word) => `w:${word}`);
-    for (let index = 0; index < words.length - 1; index += 1) {
-        features.push(`b:${words[index]}_${words[index + 1]}`);
-    }
-    for (const word of words) {
-        for (let index = 0; index <= word.length - 3; index += 1) {
-            features.push(`c:${word.slice(index, index + 3)}`);
+// 🚀 OPTIMIZATION: Accepts already normalized text. Builds features directly into a Set 
+// to avoid intermediate arrays, and uses direct character indexing instead of .slice().
+export const tokenizeIntent = (normalizedText) => {
+    const features = new Set();
+    const words = normalizedText.match(/[\p{L}\p{N}]+/gu) || [];
+    const wordsLen = words.length;
+
+    for (let i = 0; i < wordsLen; i++) {
+        const word = words[i];
+        features.add(`w:${word}`);
+
+        if (i < wordsLen - 1) {
+            features.add(`b:${word}_${words[i + 1]}`);
+        }
+
+        const wLen = word.length;
+        for (let j = 0; j <= wLen - 3; j++) {
+            features.add(`c:${word[j]}${word[j + 1]}${word[j + 2]}`);
         }
     }
-    return [...new Set(features)];
+
+    return Array.from(features);
 };
 
 const modelUrl = new URL("../../../models/battle-bot-intent.json", import.meta.url);
@@ -742,27 +757,37 @@ const NEUTRAL_CHAT = new Set([
     "hmm okay", "hmm thik ase", "hmm thik ache"
 ]);
 
+// 🚀 OPTIMIZATION: Combined .some() checks into a single loop with early exit.
 export const classifyBotChatIntent = (message, recentMessages = []) => {
     if (typeof message !== "string") return "fallback";
     const text = normalizeIntentText(message);
     if (!text) return "fallback";
     if (NEUTRAL_CHAT.has(text) && recentMessages.length === 0) return "fallback";
+
     const features = tokenizeIntent(text);
-    const hasKnownWord = features.some((feature) =>
-        feature.startsWith("w:") && Object.hasOwn(intentClassifier.features, feature)
-    );
-    const hasKnownBigram = features.some((feature) =>
-        feature.startsWith("b:") && Object.hasOwn(intentClassifier.features, feature)
-    );
+
+    let hasKnownWord = false;
+    let hasKnownBigram = false;
+    for (const feature of features) {
+        if (feature.startsWith("w:")) {
+            if (Object.hasOwn(intentClassifier.features, feature)) hasKnownWord = true;
+        } else if (feature.startsWith("b:")) {
+            if (Object.hasOwn(intentClassifier.features, feature)) hasKnownBigram = true;
+        }
+        if (hasKnownWord && hasKnownBigram) break;
+    }
+
     if (!hasKnownWord && !hasKnownBigram) return "fallback";
+
     const classifications = intentClassifier.getClassifications(features);
     const [best, second] = classifications;
     const totalScore = classifications.reduce((total, { value }) => total + value, 0);
     const bestProbability = totalScore > 0 ? best.value / totalScore : 0;
     const secondProbability = totalScore > 0 ? (second?.value || 0) / totalScore : 0;
-    const confident = bestProbability >= 0.65 &&
-        (bestProbability - secondProbability) >= 0.2;
+
+    const confident = bestProbability >= 0.65 && (bestProbability - secondProbability) >= 0.2;
     const detectedIntent = confident ? best.label : "fallback";
+
     if (detectedIntent !== "fallback") return detectedIntent;
 
     for (const recentMessage of recentMessages.slice(-5).reverse()) {
@@ -770,6 +795,7 @@ export const classifyBotChatIntent = (message, recentMessages = []) => {
         const recentIntent = classifyBotChatIntent(recentMessage);
         if (recentIntent !== "fallback") return recentIntent;
     }
+
     return "fallback";
 };
 
@@ -795,16 +821,23 @@ export const getBotChatReplyDelay = (messageLength, userTurn, getRandomInt = ran
     return getBotChatReadDelay(messageLength, getRandomInt) + additionalDelay;
 };
 
+// 🚀 OPTIMIZATION: Avoid calling .trim().split() twice per phrase.
 export const getBotChatCandidates = (personality, category) => {
     const dialogue = BOT_CHAT_DIALOGUE_BANK[personality];
     if (!dialogue) throw new TypeError(`Unsupported bot chat personality: ${personality}`);
     const candidates = dialogue[category] || dialogue.fallback;
-    const isShortReply = ({ text }) =>
-        Array.from(text).length <= BATTLE_BOT_CHAT.MAX_REPLY_LENGTH &&
-        text.trim().split(/\s+/u).length >= BATTLE_BOT_CHAT.MIN_REPLY_WORDS &&
-        text.trim().split(/\s+/u).length <= BATTLE_BOT_CHAT.MAX_REPLY_WORDS;
+
+    const isShortReply = ({ text }) => {
+        const trimmed = text.trim();
+        const wordCount = trimmed.split(/\s+/u).length;
+        return Array.from(text).length <= BATTLE_BOT_CHAT.MAX_REPLY_LENGTH &&
+            wordCount >= BATTLE_BOT_CHAT.MIN_REPLY_WORDS &&
+            wordCount <= BATTLE_BOT_CHAT.MAX_REPLY_WORDS;
+    };
+
     const shortCandidates = candidates.filter(isShortReply);
     if (shortCandidates.length) return [...shortCandidates];
+
     const shortFallbacks = dialogue.fallback.filter(isShortReply);
     if (!shortFallbacks.length) {
         throw new Error(`No short bot-chat phrases are configured for ${personality}.`);
@@ -861,7 +894,7 @@ export const getBotChatReadDelay = (messageLength, getRandomInt = randomInt) => 
     const upperBound = Math.min(
         BATTLE_BOT_CHAT.READ_DELAY_MAX_MS,
         BATTLE_BOT_CHAT.READ_DELAY_MIN_MS +
-            Math.max(0, messageLength) * BATTLE_BOT_CHAT.READ_DELAY_PER_CHARACTER_MS
+        Math.max(0, messageLength) * BATTLE_BOT_CHAT.READ_DELAY_PER_CHARACTER_MS
     );
     return getRandomInt(BATTLE_BOT_CHAT.READ_DELAY_MIN_MS, upperBound + 1);
 };
@@ -871,6 +904,6 @@ export const getBotChatTypingDelay = (messageLength) => Math.min(
     Math.max(
         BATTLE_BOT_CHAT.TYPING_MIN_MS,
         BATTLE_BOT_CHAT.TYPING_BASE_MS +
-            messageLength * BATTLE_BOT_CHAT.TYPING_PER_CHARACTER_MS
+        messageLength * BATTLE_BOT_CHAT.TYPING_PER_CHARACTER_MS
     )
 );

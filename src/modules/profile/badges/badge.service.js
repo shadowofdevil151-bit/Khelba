@@ -1,61 +1,27 @@
 import mongoose from "mongoose";
 import { ApiError } from "../../../utils/ApiError.js";
+import { AppLogger } from "../../../utils/logger.js";
+import { runInTransaction } from "../../../utils/transaction.js";
 import { User } from "../../../models/user.model.js";
 import { BadgeState } from "./badgeState.model.js";
 import { BadgeHistory } from "./badgeHistory.model.js";
 import {
   BADGE_SLUGS,
   BADGE_HISTORY_EVENTS,
+  COMPETITIVE_BADGE_PRIORITY,
   PREVIOUS_HOLDERS_LIMIT,
   getDhakaDateKey,
 } from "./badge.config.js";
-import { redis } from "../../../config/redis.js";
-import {
-  getUserBadges,
-  getChampionsList,
-  syncBadgesToRedis,
-  REDIS_KEYS,
-  resolveEquippedStyle,
-} from "./badge.redis.js";
+import { getUserBadges, invalidateBadgeCache, syncBadgesToRedis } from "./badge.redis.js";
+import { withBadgeAllocationLock } from "./badge.lock.js";
+import { buildBadgeStateDiff } from "./badge.allocation.js";
 
 export async function getUserBadgeProfile(userId) {
   return getUserBadges(userId);
 }
 
-export async function updateEquippedBadgeStyle(userId, badgeSlug) {
-  const uid = String(userId);
-  const current = await getUserBadges(uid);
-
-  if (badgeSlug !== null && badgeSlug !== undefined && badgeSlug !== "") {
-    if (typeof badgeSlug !== "string" || !Object.values(BADGE_SLUGS).includes(badgeSlug)) {
-      throw new ApiError(400, "Invalid badge style requested.");
-    }
-    const holdsBadge = current.badges.some((b) => b.slug === badgeSlug);
-    if (!holdsBadge) {
-      throw new ApiError(400, "You do not currently hold this badge.");
-    }
-  }
-
-  const normalizedStyle =
-    badgeSlug === undefined || badgeSlug === "" ? null : badgeSlug;
-
-  await User.updateOne(
-    { _id: uid },
-    { $set: { activeBadgeStyle: normalizedStyle } }
-  );
-
-  if (current.badges.length > 0) {
-    const resolvedStyle = resolveEquippedStyle(normalizedStyle, current.badges);
-    const payload = { badges: current.badges, equippedStyle: resolvedStyle };
-    await redis.hset(REDIS_KEYS.ACTIVE_BY_USER, uid, JSON.stringify(payload));
-  } else {
-    await redis.hdel(REDIS_KEYS.ACTIVE_BY_USER, uid);
-  }
-
-  return getUserBadges(uid);
-}
-
 export async function getChampionsShowcase() {
+  const { getChampionsList } = await import("./badge.redis.js");
   return getChampionsList();
 }
 
@@ -76,103 +42,135 @@ export async function setManualBadgeHolders({
   maxHolders,
   metricValue = 0,
 }) {
-  const state = await BadgeState.findOne({ badgeSlug });
-  if (!state) {
-    throw new ApiError(404, `Badge '${badgeSlug}' not found.`);
+  if (badgeSlug !== BADGE_SLUGS.ARCHITECT) {
+    throw new ApiError(400, "Only the Architect badge can be assigned manually.");
   }
 
-  const now = new Date();
-  const dateKey = getDhakaDateKey(now);
+  const lock = await withBadgeAllocationLock(async () => {
+    const stateBySlug = new Map(
+      (await BadgeState.find({})
+        .select("badgeSlug maxHolders holders previousHolders lastEvaluatedDateKey")
+        .lean())
+        .map((state) => [state.badgeSlug, state])
+    );
+    const architectState = stateBySlug.get(BADGE_SLUGS.ARCHITECT);
+    if (!architectState) throw new ApiError(404, "Architect badge state was not found.");
 
-  if (maxHolders !== undefined && maxHolders !== null) {
-    const parsedMax = Number(maxHolders);
+    const parsedMax = maxHolders === undefined || maxHolders === null
+      ? architectState.maxHolders
+      : Number(maxHolders);
     if (!Number.isInteger(parsedMax) || parsedMax < 1) {
       throw new ApiError(400, "maxHolders must be an integer >= 1.");
     }
-    state.maxHolders = parsedMax;
-  }
 
-  const uniqueIds = Array.from(
-    new Set((userIds || []).filter(Boolean).map((id) => String(id)))
-  );
-  for (const id of uniqueIds) {
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      throw new ApiError(400, `Invalid userId: ${id}`);
+    const uniqueIds = Array.from(new Set((userIds || []).filter(Boolean).map(String)));
+    if (uniqueIds.length > 10 || uniqueIds.length > parsedMax) {
+      throw new ApiError(400, "The Architect holder list exceeds its configured capacity.");
     }
-  }
+    for (const userId of uniqueIds) {
+      if (!mongoose.Types.ObjectId.isValid(userId)) {
+        throw new ApiError(400, `Invalid userId: ${userId}`);
+      }
+    }
 
-  const validUsers =
-    uniqueIds.length > 0
+    const validUsers = uniqueIds.length
       ? await User.find({ _id: { $in: uniqueIds }, status: "ACTIVE" })
-          .select("_id")
-          .lean()
+        .select("_id")
+        .lean()
       : [];
-  const validSet = new Set(validUsers.map((u) => String(u._id)));
-  const orderedValidIds = uniqueIds
-    .filter((id) => validSet.has(id))
-    .slice(0, state.maxHolders);
+    if (validUsers.length !== uniqueIds.length) {
+      throw new ApiError(400, "All Architect holders must be active users.");
+    }
 
-  const prevHolders = Array.isArray(state.holders) ? state.holders : [];
-  const nextHolders = orderedValidIds.map((id, idx) => {
-    const existing = prevHolders.find((h) => String(h.userId) === id);
+    const now = new Date();
+    const dateKey = getDhakaDateKey(now);
+    const previousArchitectHolders = architectState.holders || [];
+    const existingArchitectById = new Map(
+      previousArchitectHolders.map((holder) => [String(holder.userId), holder])
+    );
+    const nextArchitectHolders = uniqueIds.map((userId, index) => {
+      const previous = existingArchitectById.get(userId);
+      return {
+        userId: new mongoose.Types.ObjectId(userId),
+        rank: index + 1,
+        metricValue: previous ? previous.metricValue : Number(metricValue) || 0,
+        sampleSize: previous?.sampleSize ?? null,
+        assignedDateKey: previous?.assignedDateKey || dateKey,
+        assignedAt: previous?.assignedAt || now,
+      };
+    });
+
+    const protectedIds = new Set(uniqueIds);
+    const updates = [];
+    const history = [];
+    let responseHolders = nextArchitectHolders;
+
+    for (const state of stateBySlug.values()) {
+      const nextHolders = state.badgeSlug === BADGE_SLUGS.ARCHITECT
+        ? nextArchitectHolders
+        : COMPETITIVE_BADGE_PRIORITY.includes(state.badgeSlug)
+          ? (state.holders || [])
+            .filter((holder) => !protectedIds.has(String(holder.userId)))
+            .map((holder, index) => ({ ...holder, rank: index + 1 }))
+          : null;
+      if (nextHolders === null) continue;
+
+      const diff = buildBadgeStateDiff(state, nextHolders, dateKey, now);
+      if (state.badgeSlug === BADGE_SLUGS.ARCHITECT && diff.history) {
+        diff.history.eventType = BADGE_HISTORY_EVENTS.MANUAL_SET;
+      }
+      if (state.badgeSlug === BADGE_SLUGS.ARCHITECT) {
+        responseHolders = diff.holders;
+      }
+
+      const update = {
+        holders: diff.holders,
+        previousHolders: diff.previousHolders,
+      };
+      if (state.badgeSlug === BADGE_SLUGS.ARCHITECT) {
+        update.maxHolders = parsedMax;
+        update.lastEvaluatedDateKey = dateKey;
+      }
+      updates.push({
+        updateOne: {
+          filter: { _id: state._id },
+          update: { $set: update },
+        },
+      });
+      if (diff.history) history.push(diff.history);
+    }
+
+    await invalidateBadgeCache();
+    await runInTransaction(async (session) => {
+      await BadgeState.bulkWrite(updates, { session, ordered: true });
+      if (history.length) {
+        await BadgeHistory.insertMany(history, { session, ordered: true });
+      }
+    });
+
+    let cacheSynced = false;
+    try {
+      const cacheResult = await syncBadgesToRedis({ lockHeld: true });
+      cacheSynced = cacheResult.synced;
+    } catch (error) {
+      AppLogger.error("[Badges] Manual assignment persisted but cache refresh failed.", error, {
+        component: "badge-allocation",
+      });
+    }
+
     return {
-      userId: new mongoose.Types.ObjectId(id),
-      rank: idx + 1,
-      metricValue: existing ? existing.metricValue : Number(metricValue) || 0,
-      sampleSize: existing?.sampleSize ?? null,
-      assignedDateKey: existing?.assignedDateKey || dateKey,
-      assignedAt: existing?.assignedAt || now,
+      badgeSlug: BADGE_SLUGS.ARCHITECT,
+      maxHolders: parsedMax,
+      holders: responseHolders,
+      lastEvaluatedDateKey: dateKey,
+      cacheSynced,
     };
   });
 
-  const prevIds = prevHolders.map((h) => String(h.userId));
-  const nextIds = nextHolders.map((h) => String(h.userId));
-  const lineupChanged =
-    prevIds.length !== nextIds.length ||
-    prevIds.some((id, idx) => id !== nextIds[idx]);
-
-  if (lineupChanged) {
-    const nextIdSet = new Set(nextIds);
-    const removedHolders = prevHolders.filter(
-      (h) => !nextIdSet.has(String(h.userId))
-    );
-    const primaryNewHolderId =
-      nextHolders.length > 0 ? nextHolders[0].userId : null;
-
-    if (removedHolders.length > 0) {
-      const archived = removedHolders.map((oldH) => ({
-        userId: oldH.userId,
-        dethronedBy: primaryNewHolderId,
-        metricValue: oldH.metricValue,
-        heldFromDateKey: oldH.assignedDateKey || null,
-        lostOnDateKey: dateKey,
-        lostAt: now,
-      }));
-      state.previousHolders = [
-        ...(state.previousHolders || []),
-        ...archived,
-      ].slice(-PREVIOUS_HOLDERS_LIMIT);
-    }
-
-    await BadgeHistory.create({
-      badgeSlug,
-      dateKey,
-      eventType: BADGE_HISTORY_EVENTS.MANUAL_SET,
-      toUserIds: nextHolders.map((h) => h.userId),
-      fromUserIds: removedHolders.map((h) => h.userId),
-      metricSnapshot: { maxHolders: state.maxHolders },
-    });
+  if (!lock.acquired) {
+    throw new ApiError(409, "Badge allocation is currently running; retry shortly.");
   }
-
-  state.holders = nextHolders;
-  state.lastEvaluatedDateKey = dateKey;
-  await state.save();
-  await syncBadgesToRedis();
-
-  return {
-    badgeSlug: state.badgeSlug,
-    maxHolders: state.maxHolders,
-    holders: state.holders,
-    lastEvaluatedDateKey: state.lastEvaluatedDateKey,
-  };
+  return lock.result;
 }
+
+export { PREVIOUS_HOLDERS_LIMIT };

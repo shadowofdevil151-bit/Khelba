@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -26,11 +27,13 @@ export default function Sidebar({ expanded, onExpandedChange }) {
         : items;
 
     return <>
-        {expanded && <button className="fixed inset-0 z-30 bg-black/45 backdrop-blur-[2px] md:hidden" onClick={() => onExpandedChange(false)} aria-label="নেভিগেশন বন্ধ করুন"/>}
-        <aside className={`fixed bottom-6 left-6 top-6 z-40 hidden flex-col rounded-[0.5rem] border border-slate-500/25 bg-[#2f2f2f]/95 px-2.5 py-3 backdrop-blur-xl transition-[width] duration-[450ms] ease-[cubic-bezier(.22,1,.36,1)] md:flex w-[85px] ${expanded ? "lg:w-[17rem]" : "lg:w-[85px]"}`}>
+        {expanded && <button data-app-sidebar-backdrop className="fixed inset-0 z-30 bg-black/45 backdrop-blur-[2px] md:hidden" onClick={() => onExpandedChange(false)} aria-label="নেভিগেশন বন্ধ করুন"/>}
+        <aside data-app-sidebar className={`fixed bottom-6 left-6 top-6 z-40 hidden flex-col rounded-[0.5rem] border border-slate-500/25 bg-[#2f2f2f]/95 px-2.5 py-3 backdrop-blur-xl transition-[width] duration-[450ms] ease-[cubic-bezier(.22,1,.36,1)] md:flex w-[85px] ${expanded ? "lg:w-[17rem]" : "lg:w-[85px]"}`}>
             <div className={`relative mb-7 flex h-10 shrink-0 items-center ${expanded ? "px-1" : "justify-center"}`}>
                 <Link href="/dashboard" aria-label="খেলবা ড্যাশবোর্ড" className="flex min-w-0 items-center gap-2.5 overflow-hidden">
-                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-brass-200 to-brass-400 font-serif text-xl font-bold text-ink-950">K</span>
+                    <span className="relative grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-xl">
+                        <Image src="/logo.webp" alt="" aria-hidden="true" width={780} height={756} sizes="64px" className="absolute left-1/2 top-1/2 h-[180%] w-[180%] max-w-none -translate-x-1/2 -translate-y-1/2 object-cover"/>
+                    </span>
                     <span className={`overflow-hidden whitespace-nowrap transition-[width,opacity,transform] duration-[350ms] ease-out ${expanded ? "w-32 translate-x-0 opacity-100 delay-75" : "w-0 -translate-x-1 opacity-0"}`}>
                         <span className="block font-serif text-lg leading-5 text-paper">Khelba</span>
                         <span className="mt-0.5 block text-[8px] tracking-[.1em] text-paper/40">শিখুন · খেলুন · এগিয়ে যান</span>

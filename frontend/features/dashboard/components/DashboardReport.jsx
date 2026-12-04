@@ -27,15 +27,15 @@ function BattleMetric({ icon: Icon, label, value, detail, accent, progress = nul
     };
     const tone = accents[accent] || accents.blue;
 
-    return <article className={`dashboard-report-stat min-w-0 rounded-2xl border p-3 sm:p-4 ${tone.card}`}>
-        <div className="flex min-w-0 items-center gap-1.5">
-            <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg border ${tone.icon}`}><Icon size={14}/></span>
-            <span className="truncate text-[10px] font-medium text-white/65 sm:text-sm">{label}</span>
+    return <article className={`dashboard-report-stat min-w-0 rounded-2xl border p-2.5 sm:p-4 ${tone.card}`}>
+        <div className="flex min-w-0 flex-col items-start gap-1.5 sm:flex-row sm:items-center">
+            <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-lg border sm:h-7 sm:w-7 ${tone.icon}`}><Icon size={13}/></span>
+            <span className="min-h-7 text-[10px] font-medium leading-4 text-white/65 sm:min-h-0 sm:text-sm">{label}</span>
         </div>
-        <div className={`bangla-digits mt-2 truncate text-xl font-extrabold leading-none tabular-nums sm:mt-3 sm:text-3xl ${tone.value}`}>
+        <div className={`bangla-digits mt-2 text-xl font-extrabold leading-none tabular-nums sm:mt-3 sm:text-3xl ${tone.value}`}>
             {loading ? "…" : value}
         </div>
-        <p className="mt-1.5 min-h-8 text-[9px] leading-relaxed text-white/50 sm:min-h-10 sm:text-xs">
+        <p className="mt-1.5 min-h-8 break-words text-[9px] leading-relaxed text-white/50 sm:min-h-10 sm:text-xs">
             {loading ? "পরিসংখ্যান লোড হচ্ছে…" : detail}
         </p>
         {progress !== null && <div
@@ -111,8 +111,8 @@ export default function DashboardReport({ leaderboard = [], mine = null, profile
                 label="ম্যাচ"
                 value={hasBattleStats ? formatBanglaNumber(totalBattles) : "—"}
                 detail={totalBattles
-                    ? `${formatBanglaNumber(wins)} জয় · ${formatBanglaNumber(draws)} ড্র · ${formatBanglaNumber(losses)} হার`
-                    : "প্রথম ম্যাচ দিয়েই শুরু হোক"}
+                    ? `${formatBanglaNumber(wins)} জয় · ${formatBanglaNumber(losses)} হার`
+                    : "মোট ব্যাটল"}
                 accent="blue"
                 loading={analyticsLoading}
             />
@@ -120,9 +120,7 @@ export default function DashboardReport({ leaderboard = [], mine = null, profile
                 icon={Trophy}
                 label="জয়ের হার"
                 value={winRate === null ? "—" : `${formatBanglaNumber(winRate)}%`}
-                detail={totalBattles
-                    ? `${formatBanglaNumber(wins)} জয় / ${formatBanglaNumber(totalBattles)} ম্যাচ`
-                    : "প্রথম জয়ের অপেক্ষায়"}
+                detail={totalBattles ? "মোট ম্যাচের মধ্যে জয়" : "ম্যাচের মধ্যে জয়"}
                 accent="emerald"
                 progress={winRate}
                 loading={analyticsLoading}
@@ -132,10 +130,10 @@ export default function DashboardReport({ leaderboard = [], mine = null, profile
                 label="সঠিকতা"
                 value={answerAccuracy === null ? "—" : `${formatBanglaNumber(answerAccuracy)}%`}
                 detail={answeredQuestions
-                    ? `${formatBanglaNumber(correctAnswers)} সঠিক / ${formatBanglaNumber(answeredQuestions)} উত্তর`
+                    ? `${formatBanglaNumber(correctAnswers)} / ${formatBanglaNumber(answeredQuestions)} সঠিক`
                     : usingProfileStats && totalBattles
-                        ? "ব্যাটলগুলোর সামগ্রিক নির্ভুলতা"
-                        : "উত্তর জমলেই নির্ভুলতা দেখা যাবে"}
+                        ? "ব্যাটলে সঠিক উত্তর"
+                        : "সঠিক উত্তর"}
                 accent="violet"
                 progress={answerAccuracy}
                 loading={analyticsLoading}

@@ -8,8 +8,10 @@ export function canCancelRequest(user, otherId) {
 }
 
 export function hoursUntilRetry(requestSentAt, now = Date.now()) {
-    if (!requestSentAt) return 0;
-    const elapsed = now - new Date(requestSentAt).getTime();
+    if (!requestSentAt) return Math.ceil(RESEND_COOLDOWN_MS / (60 * 60 * 1000));
+    const sentAt = new Date(requestSentAt).getTime();
+    if (!Number.isFinite(sentAt)) return Math.ceil(RESEND_COOLDOWN_MS / (60 * 60 * 1000));
+    const elapsed = now - sentAt;
     const remaining = RESEND_COOLDOWN_MS - elapsed;
     if (remaining <= 0) return 0;
     return Math.ceil(remaining / (60 * 60 * 1000));

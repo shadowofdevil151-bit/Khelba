@@ -1,34 +1,25 @@
-import { getUsersBadgeMap, getUserBadges } from "../modules/profile/badges/badge.redis.js";
+import { getUsersBadgeMap } from "../modules/profile/badges/badge.redis.js";
 
-/**
- * Attaches badge data to a single user object if they hold any badges.
- */
+export const EMPTY_BADGE = Object.freeze({ hasBadge: false, code: null });
+
+export const badgeDto = (code = null) => code
+  ? { hasBadge: true, code }
+  : { ...EMPTY_BADGE };
+
+const userIdOf = (user) => user?._id ?? user?.id ?? user?.userId;
+
 export const attachBadgesToUser = (user, badgeMap) => {
   if (!user) return user;
-  const uid = String(user._id || user.id);
-  const badgeData = badgeMap[uid];
-  
-  // Only attach the field if they actually have badges
-  if (badgeData && badgeData.badges && badgeData.badges.length > 0) {
-    return {
-      ...user,
-      badge: {
-        equippedStyle: badgeData.equippedStyle,
-        badges: badgeData.badges
-      }
-    };
-  }
-  return user;
+  const userId = userIdOf(user);
+  const badge = userId ? badgeMap?.[String(userId)] : null;
+  return { ...user, badge: badgeDto(badge?.code) };
 };
 
-/**
- * Fetches badge data from Redis in bulk and attaches it to an array of users.
- */
 export const attachBadgesToUsers = async (users) => {
-  if (!users || users.length === 0) return [];
-  const ids = users.map(u => String(u._id || u.id)).filter(Boolean);
-  if (ids.length === 0) return users;
-  
+  if (!Array.isArray(users) || users.length === 0) return users || [];
+  const ids = users.map(userIdOf).filter(Boolean).map(String);
+  if (ids.length === 0) return users.map((user) => attachBadgesToUser(user, {}));
+
   const badgeMap = await getUsersBadgeMap(ids);
-  return users.map(user => attachBadgesToUser(user, badgeMap));
+  return users.map((user) => attachBadgesToUser(user, badgeMap));
 };

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, BookOpen } from "lucide-react";
+import { ArrowRight, BookOpen, Sparkles } from "lucide-react";
 
 import SubjectArtwork from "@/features/academy/components/SubjectArtwork";
 import { useAuth } from "@/hooks/useAuth";
@@ -28,30 +28,52 @@ export default function NotesHome() {
 
     return (
         <>
-            {/* Page Header */}
-            <header className="mb-3 flex items-center justify-between gap-3 sm:mb-6 sm:block">
-                <div className="flex min-w-0 items-baseline gap-2 sm:block">
-                    <h1 className="text-lg font-bold text-white sm:text-3xl">
-                        <span className="sm:hidden">নোটস</span>
-                        <span className="hidden sm:inline">Notes</span>
-                    </h1>
+            <header className="relative isolate mb-4 overflow-hidden rounded-2xl border border-sky-200/10 bg-[#252a35] p-3.5 shadow-[0_18px_55px_rgba(0,0,0,.2)] sm:mb-8 sm:rounded-3xl sm:p-8">
+                <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_85%_15%,rgba(56,189,248,.18),transparent_38%),radial-gradient(ellipse_at_10%_100%,rgba(99,102,241,.13),transparent_42%),linear-gradient(120deg,rgba(30,41,59,.65),rgba(37,42,53,.25))]"/>
+                <div aria-hidden="true" className="pointer-events-none absolute -right-14 -top-20 -z-10 hidden h-56 w-56 rounded-full border border-sky-200/[.06] sm:block"/>
+                <div className="flex flex-row items-center justify-between gap-3 sm:gap-8">
+                    <div className="min-w-0">
+                        <div className="mb-1 flex items-center gap-1 text-[9px] font-semibold tracking-wide text-sky-200/75 sm:hidden">
+                            <Sparkles size={11}/>
+                            দ্রুত রিভিশন
+                        </div>
+                        <div className="eyebrow hidden items-center gap-2 text-xs sm:flex">
+                            <Sparkles size={13} className="text-sky-200"/>
+                            তোমার পড়ার সঙ্গী · {level}{streamName ? ` · ${streamName}` : ""}
+                        </div>
+                        <h1 className="text-lg font-bold leading-tight tracking-tight text-white sm:mt-3 sm:text-4xl">
+                            নোটস
+                        </h1>
+                        <p className="mt-1.5 hidden max-w-xl text-sm leading-relaxed text-white/65 sm:block">
+                            অধ্যায়ভিত্তিক নোট পড়ো, অল্প সময়ে গুরুত্বপূর্ণ বিষয়গুলো ঝালিয়ে নাও।
+                        </p>
+                        <p className="mt-1 text-[10px] leading-tight text-white/55 sm:hidden">
+                            পাঁচ মিনিটে পড়া ঝালিয়ে নাও
+                        </p>
+                    </div>
 
-                    <p className="text-xs text-zinc-400 sm:mt-1 sm:block sm:text-sm">
-                        পাঁচ মিনিটে রিভিশন
-                    </p>
+                    <div className="hidden w-fit shrink-0 items-center gap-3 rounded-2xl border border-white/10 bg-black/20 px-4 py-3 sm:flex">
+                        <span className="grid h-10 w-10 place-items-center rounded-xl border border-sky-200/15 bg-sky-300/10 text-sky-100 sm:h-12 sm:w-12">
+                            <BookOpen size={21} aria-hidden="true"/>
+                        </span>
+                        <span>
+                            <span className="block text-xs font-medium text-white/55">তোমার সিলেবাস</span>
+                            <span className="bangla-digits mt-0.5 block text-base font-bold text-white">
+                                {formatBanglaNumber(subjects.length)}টি বিষয়
+                            </span>
+                        </span>
+                    </div>
+                    <div className="bangla-digits flex shrink-0 items-center gap-1.5 rounded-xl border border-sky-200/15 bg-sky-300/[.08] px-2.5 py-2 text-xs font-semibold text-sky-50 sm:hidden">
+                        <BookOpen size={14} aria-hidden="true"/>
+                        <span>{formatBanglaNumber(subjects.length)}টি বিষয়</span>
+                    </div>
                 </div>
-
-                {subjects.length > 0 && (
-                    <span className="shrink-0 rounded-full border border-white/10 bg-white/[.06] px-2.5 py-1 text-[11px] font-semibold text-paper/75 bangla-digits sm:hidden">
-                        {formatBanglaNumber(subjects.length)}টি বিষয়
-                    </span>
-                )}
             </header>
 
             {/* Subjects Section */}
             {subjects.length > 0 ? (
                 <section>
-                    <div className="mb-3 flex items-end justify-between gap-3 sm:mb-4">
+                    <div className="mb-3 sm:mb-4">
                         <div>
                             <div className="eyebrow text-[10px] sm:text-xs">
                                 তোমার পাঠ্যক্রম · {level} Notes
@@ -63,10 +85,6 @@ export default function NotesHome() {
                                     : "এসএসসি বিষয়সমূহ"}
                             </h2>
                         </div>
-
-                        <span className="bangla-digits hidden whitespace-nowrap text-sm text-white/60 sm:inline">
-                            {formatBanglaNumber(subjects.length)}টি বিষয়
-                        </span>
                     </div>
 
                     <p

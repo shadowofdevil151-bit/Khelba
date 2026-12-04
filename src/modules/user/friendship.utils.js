@@ -1,5 +1,5 @@
 export const relationFrom = (entries, otherId) => (entries || [])
-    .filter((item) => String(item.user) === String(otherId))
+    .filter((item) => item?.user != null && String(item.user) === String(otherId))
     .reduce((latest, item) => {
         if (!latest) return item;
         const toTimestamp = (entry) => {
@@ -11,7 +11,16 @@ export const relationFrom = (entries, otherId) => (entries || [])
         return itemAt >= latestAt ? item : latest;
     }, null);
 
-export const uniqueFriendIds = (entries) => [...new Set((entries || []).map((item) => String(item.user)))];
+export const uniqueFriendIds = (entries) => {
+    const ids = new Set();
+    for (const item of entries || []) {
+        const userId = item?.user;
+        if (userId == null) continue;
+        const id = String(userId);
+        if (id && id !== "[object Object]") ids.add(id);
+    }
+    return [...ids];
+};
 
 export const resolveFriendStatus = (viewerEntry, targetEntry, viewerId, targetId) => {
     const candidates = [

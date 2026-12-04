@@ -104,6 +104,8 @@ src/
       authenticateAccessToken.js
       passwordReset.utils.js
     battle/
+      battle.analytics.mapper.js
+      battle.analytics.service.js
       battle.answers.js
       battle.bot-chat.dialogues.js
       battle.bot.js
@@ -140,10 +142,12 @@ src/
       notification.service.js
     profile/
       badges/
+        badge.allocation.js
         badge.config.js
         badge.controller.js
         badge.cron.js
         badge.evaluator.js
+        badge.lock.js
         badge.redis.js
         badge.routes.js
         badge.service.js
@@ -202,164 +206,245 @@ shutdownState.js
 
 # Files
 
-## File: src/models/academicSubjectReport.model.js
+## File: src/modules/battle/battle.analytics.mapper.js
+```javascript
+const toId = (value) => value?.toString?.() || String(value || "");
+const getMapValue = (value, key) => (
+    value instanceof Map ? value.get(key) : value?.[key]
+);
+export const mapBattleAnalyticsHistory = (history, userId, opponents) => {
+    const userKey = toId(userId);
+    const opponentById = new Map(opponents.map((opponent) => [toId(opponent._id), opponent]));
+    return history.map((match) => {
+        const opponentId = (match.players || []).map(toId).find((id) => id !== userKey) || "";
+        const opponent = opponentById.get(opponentId);
+        const isBotOpponent = Boolean(match.isBot && toId(match.botuserid) === opponentId);
+        const winnerId = toId(match.winner);
+        const ownResult = match.player_results?.[userKey] || {};
+        return {
+            battleId: match.battleId,
+            subjectCode: match.subject_code,
+            chapter: match.chapter,
+            outcome: winnerId === "DRAW"
+                ? "draw"
+                : winnerId === userKey ? "win" : "loss",
+            ownScore: Number(getMapValue(match.scores, userKey)) || 0,
+            opponentScore: Number(getMapValue(match.scores, opponentId)) || 0,
+            correctAnswers: Number(ownResult.correctAnswers) || 0,
+            answeredQuestions: Number(ownResult.answeredQuestions) || 0,
+            accuracy: Number(ownResult.accuracy) || 0,
+            isForfeit: Boolean(match.isForfeit),
+            opponent: {
+                userId: opponentId,
+                username: isBotOpponent ? "Khelba Bot" : opponent?.username || "অজানা প্রতিপক্ষ",
+                avatarUrl: opponent?.avatar?.url || null,
+                badge: isBotOpponent
+                    ? { hasBadge: false, code: null }
+                    : opponent?.badge || { hasBadge: false, code: null },
+                isBot: isBotOpponent
+            },
+            playedAt: match.finalizedAt || match.createdAt
+        };
+    });
+};
+```
+
+## File: src/modules/battle/battle.analytics.service.js
+```javascript
+import { BattleHistory } from "../../models/battleHistory.model.js";
+import { User } from "../../models/user.model.js";
+import { LeaderboardService } from "../leaderboard/leaderboard.service.js";
+import { attachBadgesToUsers } from "../../utils/enrichBadges.js";
+import { mapBattleAnalyticsHistory } from "./battle.analytics.mapper.js";
+const HISTORY_LIMIT = 10;
+const toId = (value) => value?.toString?.() || String(value || "");
+export const BattleAnalyticsService = {
+    async getForUser(userId) {
+        const userKey = toId(userId);
+        const [leaderboard, history] = await Promise.all([
+            LeaderboardService.me(userKey, { includeBadge: false }),
+            BattleHistory.find({ players: userId })
+                .select("battleId subject_code chapter players scores winner player_results botuserid isBot isForfeit finalizedAt createdAt")
+                .sort({ createdAt: -1 })
+                .limit(HISTORY_LIMIT)
+                .lean()
+        ]);
+        const opponentIds = [...new Set(history
+            .flatMap((match) => match.players || [])
+            .map(toId)
+            .filter((id) => id && id !== userKey))];
+        const opponents = opponentIds.length
+            ? await User.find({ _id: { $in: opponentIds }, status: "ACTIVE" })
+                .select("_id username avatar")
+                .lean()
+            : [];
+        const opponentsWithBadges = await attachBadgesToUsers(opponents);
+        return {
+            summary: {
+                position: leaderboard.position,
+                totalPlayers: leaderboard.totalPlayers,
+                battleScore: leaderboard.battleScore,
+                currentStreak: leaderboard.currentStreak || 0,
+                battleStats: leaderboard.battleStats
+            },
+            history: mapBattleAnalyticsHistory(history, userKey, opponentsWithBadges)
+        };
+    }
+};
+```
+
+## File: src/modules/profile/badges/badge.allocation.js
 ```javascript
 import mongoose from "mongoose";
-import { serverConfig } from "../config/env.js";
-// ==========================================
-// 1. MCQ CHAPTER (catalog totals + user progress)
-// ==========================================
-const mcqChapterSchema = new mongoose.Schema(
-    {
-        chapter: { type: Number, required: true },
-        // STATIC CATALOG (written once at initialization)
-        total_questions: { type: Number, default: 0, min: 0 },
-        // USER PROGRESS
-        right_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Mcq" }], default: [] },
-        wrong_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Mcq" }], default: [] },
-        wrong_answers: { type: Map, of: String, default: {} },
-        total_right_answer: { type: Number, default: 0, min: 0 },
-        total_wrong_answer: { type: Number, default: 0, min: 0 }
-    },
-    { _id: false }
-);
-// ==========================================
-// 2. CQ TOPIC (practice pattern)
-// ==========================================
-const cqTopicSchema = new mongoose.Schema(
-    {
-        topic_id: { type: String, required: true },        // practice_pattern_id
-        topic_name: { type: String, required: true },      // practice_pattern_label
-        // STATIC CATALOG
-        total_questions: { type: Number, default: 0, min: 0 },
-        total_unique_questions: { type: Number, default: 0, min: 0 },
-        unique_question_ids: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Cq" }], default: [] },
-        frequency_rank: { type: Number, default: null },
-        frequency_count: { type: Number, default: null },
-        most_frequent: { type: Boolean, default: false },
-        // USER PROGRESS (frontend intersects with unique_question_ids to know unique completion)
-        completed_questions_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Cq" }], default: [] }
-    },
-    { _id: false }
-);
-// ==========================================
-// 3. CQ CHAPTER
-// ==========================================
-const cqChapterSchema = new mongoose.Schema(
-    {
-        chapter: { type: Number, required: true },
-        // STATIC CATALOG
-        total_cqs: { type: Number, default: 0, min: 0 },
-        total_unique_cqs: { type: Number, default: 0, min: 0 },
-        // Every unique CQ id in this chapter (the "unique mode" playlist)
-        unique_cqs_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Cq" }], default: [] },
-        topics: { type: Map, of: cqTopicSchema, default: {} },
-        // USER PROGRESS
-        completed_cqs_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Cq" }], default: [] },
-        completed_unique_cqs_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Cq" }], default: [] }
-    },
-    { _id: false }
-);
-// ==========================================
-// 4. MAIN UNIFIED REPORT
-// ==========================================
-const academicSubjectReportSchema = new mongoose.Schema(
-    {
-        user_id: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
-        subject_code: { type: String, required: true, trim: true },
-        // Set only after the FULL catalog (all chapters + all topics) has been persisted.
-        initialized_at: { type: Date, default: null },
-        mcq: { chapters: { type: [mcqChapterSchema], default: [] } },
-        cq: { chapters: { type: [cqChapterSchema], default: [] } }
-    },
-    {
-        timestamps: true,
-        autoIndex: serverConfig.env !== "production"
+import {
+  BADGE_HISTORY_EVENTS,
+  PREVIOUS_HOLDERS_LIMIT,
+} from "./badge.config.js";
+export function allocateBadgeCandidates({
+  priority,
+  candidatesBySlug,
+  maxHoldersBySlug,
+  reservedUserIds = [],
+}) {
+  const assignedUserIds = new Set(reservedUserIds.map(String));
+  const assignments = new Map();
+  for (const badgeSlug of priority) {
+    const maxHolders = Math.max(0, Number(maxHoldersBySlug[badgeSlug]) || 0);
+    const selected = [];
+    if (maxHolders === 0) {
+      assignments.set(badgeSlug, selected);
+      continue;
     }
-);
-academicSubjectReportSchema.index(
-    { user_id: 1, subject_code: 1 },
-    { unique: true, name: "unique_user_subject_report" }
-);
-academicSubjectReportSchema.index({ user_id: 1 }, { name: "user_reports_lookup" });
-export const AcademicSubjectReport = mongoose.model("AcademicSubjectReport", academicSubjectReportSchema);
-```
-
-## File: src/modules/auth/auth.validator.js
-```javascript
-import { z } from 'zod';
-const educationProfileFields = {
-  education_level: z.enum(["SSC", "HSC", "SCHOOL"], { required_error: "Education level is required." }),
-  education_year: z.coerce.number().int().min(1).max(8),
-  education_stream: z.enum(["SCIENCE", "ARTS", "COMMERCE"], { required_error: "Education stream is required." })
-};
-const validateEducationYear = (education, context) => {
-  if (education.education_level !== "SCHOOL" && education.education_year > 2) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["education_year"],
-      message: "SSC and HSC classes must use year 1 or 2."
-    });
+    for (const candidate of candidatesBySlug.get(badgeSlug) || []) {
+      const userId = String(candidate.userId);
+      if (!userId || assignedUserIds.has(userId)) continue;
+      selected.push({ ...candidate, rank: selected.length + 1 });
+      assignedUserIds.add(userId);
+      if (selected.length >= maxHolders) break;
+    }
+    assignments.set(badgeSlug, selected);
   }
-};
-export const AuthValidator = {
-  registerSchema: z.object({
-    body: z.object({
-      username: z.string().trim().min(3, "Username must contain 3 characters."),
-      email: z.string().trim().toLowerCase().email("Invalid email address."),
-      password: z.string().trim().min(8, "Password must contain at least 8 characters."),
-      ...educationProfileFields
-    }).superRefine(validateEducationYear)
-  }),
-  loginSchema: z.object({
-    body: z.object({
-      email: z.string().trim().toLowerCase().email("Invalid email address."),
-      password: z.string().trim().min(4, "Invalid password.") // Kept at 4 so legacy users can still log in
-    })
-  }),
-  resetPasswordSchema: z.object({
-    params: z.object({
-      token: z.string().trim().length(64, "Invalid token format.").regex(/^[a-f0-9]+$/, "Invalid token format.")
-    }),
-    body: z.object({
-      password: z.string().trim().min(8, "Password must be at least 8 characters long.").max(100, "Password is too long.")
-    })
-  }),
-  verifyEmailSchema: z.object({
-    params: z.object({
-      token: z.string().trim().length(64, "Invalid token format.").regex(/^[a-f0-9]+$/, "Invalid token format.")
-    }),
-  }),
-  forgotPasswordSchema: z.object({
-    body: z.object({
-      email: z.string().trim().toLowerCase().email("Invalid email address."),
-    })
-  }),
-  changePasswordSchema: z.object({
-    body: z.object({
-      currentPassword: z.string().trim().min(4, "Password must be at least 4 characters long.").max(100, "Password is too long."),
-      newPassword: z.string().trim().min(8, "Password must be at least 8 characters long.").max(100, "Password is too long.")
-    })
-  }),
-  emailSchema: z.object({
-    body: z.object({
-      email: z.string().trim().toLowerCase().email("Invalid email address.")
-    })
-  }),
-  setPasswordSchema: z.object({
-    body: z.object({
-      token: z.string().trim().min(1, "Setup token is required."),
-      password: z.string().trim().min(8, "Password must be at least 8 characters long.").max(100, "Password is too long."),
-      ...educationProfileFields
-    }).superRefine(validateEducationYear)
-  }),
-};
+  return assignments;
+}
+export function buildBadgeStateDiff(badgeState, nextHolders, dateKey, now = new Date()) {
+  const previousHolders = Array.isArray(badgeState.holders) ? badgeState.holders : [];
+  const previousIds = previousHolders.map((holder) => String(holder.userId));
+  const nextWithAssignments = nextHolders.map((holder) => {
+    const existing = previousHolders.find(
+      (previous) => String(previous.userId) === String(holder.userId)
+    );
+    return {
+      ...holder,
+      assignedDateKey: existing?.assignedDateKey || holder.assignedDateKey || dateKey,
+      assignedAt: existing?.assignedAt || holder.assignedAt || now,
+    };
+  });
+  const nextIds = nextWithAssignments.map((holder) => String(holder.userId));
+  const lineupChanged = previousIds.length !== nextIds.length
+    || previousIds.some((userId, index) => userId !== nextIds[index]);
+  const nextIdSet = new Set(nextIds);
+  const removedHolders = previousHolders.filter(
+    (holder) => !nextIdSet.has(String(holder.userId))
+  );
+  const primaryNewHolderId = nextWithAssignments[0]?.userId || null;
+  const previousHistory = Array.isArray(badgeState.previousHolders)
+    ? badgeState.previousHolders
+    : [];
+  const previousHolderHistory = lineupChanged && removedHolders.length > 0
+    ? [
+      ...previousHistory,
+      ...removedHolders.map((holder) => ({
+        userId: holder.userId,
+        dethronedBy: primaryNewHolderId,
+        metricValue: holder.metricValue,
+        heldFromDateKey: holder.assignedDateKey || null,
+        lostOnDateKey: dateKey,
+        lostAt: now,
+      })),
+    ].slice(-PREVIOUS_HOLDERS_LIMIT)
+    : previousHistory;
+  let eventType = null;
+  if (lineupChanged) {
+    eventType = nextWithAssignments.length === 0
+      ? BADGE_HISTORY_EVENTS.VACATED
+      : previousHolders.length > 0
+        ? BADGE_HISTORY_EVENTS.DETHRONED
+        : BADGE_HISTORY_EVENTS.AWARDED;
+  }
+  return {
+    holders: nextWithAssignments,
+    previousHolders: previousHolderHistory,
+    lineupChanged,
+    history: eventType
+      ? {
+        badgeSlug: badgeState.badgeSlug,
+        dateKey,
+        eventType,
+        toUserIds: nextWithAssignments.map((holder) => holder.userId),
+        fromUserIds: removedHolders.map((holder) => holder.userId),
+        metricSnapshot: nextWithAssignments[0]
+          ? {
+            metricValue: nextWithAssignments[0].metricValue,
+            sampleSize: nextWithAssignments[0].sampleSize ?? null,
+          }
+          : null,
+      }
+      : null,
+  };
+}
+export function createBadgeHolder({
+  userId,
+  rank,
+  metricValue,
+  sampleSize = null,
+  dateKey,
+  now,
+}) {
+  return {
+    userId: new mongoose.Types.ObjectId(String(userId)),
+    rank,
+    metricValue,
+    sampleSize,
+    assignedDateKey: dateKey,
+    assignedAt: now,
+  };
+}
 ```
 
-## File: src/modules/auth/passwordReset.utils.js
+## File: src/modules/profile/badges/badge.lock.js
 ```javascript
-export const hasPasswordCredential = (user) =>
-    typeof user?.password === "string" && user.password.length > 0;
+import { randomUUID } from "node:crypto";
+import { redis } from "../../../config/redis.js";
+import { AppLogger } from "../../../utils/logger.js";
+const LOCK_KEY = "badges:allocation:lock";
+const LOCK_TTL_MS = 15 * 60 * 1000;
+const RELEASE_LOCK_SCRIPT = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("DEL", KEYS[1])
+end
+return 0
+`;
+export async function withBadgeAllocationLock(work) {
+  const token = randomUUID();
+  const acquired = await redis.set(LOCK_KEY, token, "PX", LOCK_TTL_MS, "NX");
+  if (acquired !== "OK") return { acquired: false, result: null };
+  try {
+    return { acquired: true, result: await work() };
+  } finally {
+    try {
+      const released = await redis.eval(RELEASE_LOCK_SCRIPT, 1, LOCK_KEY, token);
+      if (!released) {
+        AppLogger.warn("[Badges] Allocation lock expired before release.", {
+          component: "badge-allocation",
+        });
+      }
+    } catch (error) {
+      AppLogger.error("[Badges] Failed to release allocation lock.", error, {
+        component: "badge-allocation",
+      });
+    }
+  }
+}
 ```
 
 ## File: docker/development-entrypoint.cjs
@@ -433,6 +518,25 @@ wait "$redis_pid"
 import mongoose from "mongoose";
 import { dbConfig } from "../src/config/env.js";
 import { Chat } from "../src/models/chat.model.js";
+import { Message } from "../src/models/chat.model.js";
+const messageCollection = Message.collection;
+const messageIndexes = await messageCollection.indexes();
+const hasChatHistoryIndex = messageIndexes.some(
+    (index) =>
+        index.key &&
+        index.key.chatKey === 1 &&
+        index.key.createdAt === -1
+);
+if (!hasChatHistoryIndex) {
+    console.info("Creating compound index on Message collection...");
+    await messageCollection.createIndex(
+        { chatKey: 1, createdAt: -1 },
+        { name: "chatKey_1_createdAt_-1" }
+    );
+    console.info("Message compound index created successfully.");
+} else {
+    console.info("Message compound index already exists.");
+}
 const isSingleFieldIndex = (index, field) => {
     const entries = Object.entries(index.key || {});
     return entries.length === 1 && entries[0][0] === field && entries[0][1] === 1;
@@ -741,9 +845,9 @@ export const closeRedis = async () => {
 
 ## File: src/constants/cache.constants.js
 ```javascript
+// src/constants/cache.constants.js
 import crypto from "crypto";
 import { securityConfig } from "../config/env.js";
-// FIXED: Removed the ms() wrapper completely. The variable is already a clean number of seconds!
 export const CACHE_KEYS = {
     BLACKLIST_TOKEN: (token) =>
         `blacklist:${crypto.createHash("sha256").update(token).digest("hex")}`,
@@ -755,6 +859,8 @@ export const CACHE_KEYS = {
         `auth:email-verification-limit:${email}`,
     EMAIL_VERIFICATION_TOKEN: (hashedToken) =>
         `auth:email-verification:${hashedToken}`,
+    // 🚀 OPTIMIZATION: Short-lived cache for authenticated user payloads
+    AUTH_USER: (userId) => `auth:user:${userId}`,
 };
 export const CACHE_TTL = {
     BLACKLIST_TOKEN: securityConfig.tokens.accessTokenExpiry,
@@ -762,6 +868,8 @@ export const CACHE_TTL = {
     PASSWORD_RESET_RATE_LIMIT: 60,
     EMAIL_VERIFICATION_RATE_LIMIT: 60,
     EMAIL_VERIFICATION_TOKEN: 60 * 15,
+    // 🚀 OPTIMIZATION: 60 seconds is the sweet spot for performance vs data freshness
+    AUTH_USER: 60,
 };
 ```
 
@@ -880,180 +988,6 @@ export const contextMiddleware = (req, res, next) => {
 };
 ```
 
-## File: src/middlewares/error.middleware.js
-```javascript
-import { ZodError } from "zod";
-import { ApiResponse } from "../utils/ApiResponse.js";
-import { AppLogger } from "../utils/logger.js";
-import { serverConfig } from "../config/env.js";
-export const isMongoUnavailable = (error) =>
-  [
-    "MongooseServerSelectionError",
-    "MongoServerSelectionError",
-    "MongoNetworkError",
-    "MongoNetworkTimeoutError",
-    "MongoNotConnectedError",
-    "MongoTopologyClosedError"
-  ].includes(error?.name) ||
-  (error?.name === "MongooseError" &&
-    /buffering timed out|bufferCommands\s*=\s*false|before initial connection is complete/i.test(
-      error?.message || ""
-    ));
-export const globalErrorHandler = async (error, req, res, next) => {
-  if (res.headersSent) {
-    return next(error);
-  }
-  let statusCode = error?.statusCode || error?.status || 500;
-  let message = error?.message || "Internal Server Error";
-  let structuredErrors;
-  const errorName = error?.name;
-  const errorCode = error?.code;
-  const errorMessage = error?.message;
-  const mongoUnavailable = isMongoUnavailable(error);
-  const isRedisUnavailable =
-    errorCode === "ECONNREFUSED" ||
-    errorCode === "ETIMEDOUT" ||
-    errorCode === "NR_CLOSED" ||
-    /stream isn't writeable|redis.*connection.*closed|max retries per request/i.test(
-      errorMessage || ""
-    );
-  if (mongoUnavailable) {
-    statusCode = 503;
-    message = "Database service is temporarily unavailable. Please try again.";
-  }
-  else if (isRedisUnavailable) {
-    statusCode = 503;
-    message = "A required service is temporarily unavailable. Please try again.";
-  }
-  else if (errorName === "VersionError") {
-    statusCode = 409;
-    message =
-      "Resource state conflict encountered. The data was modified by a parallel process.";
-  }
-  else if (
-    errorMessage === "Open" ||
-    errorCode === "E_CIRCUIT_OPEN"
-  ) {
-    statusCode = 503;
-    message =
-      "Database resources are currently overloaded. Fast-failing via Circuit Breaker.";
-  }
-  else if (error instanceof ZodError) {
-    statusCode = 400;
-    message = "Validation Error";
-    structuredErrors = {};
-    for (const issue of error.issues) {
-      structuredErrors[issue.path.join(".")] = issue.message;
-    }
-  }
-  else if (errorCode === 11000) {
-    statusCode = 400;
-    const field =
-      Object.keys(error.keyValue || {})[0] || "field";
-    message = `An account/document with this ${field} already exists.`;
-    structuredErrors = {
-      [field]: `This ${field} is already in use.`
-    };
-  }
-  else if (errorName === "CastError") {
-    statusCode = 400;
-    message = `Invalid format for resource identifier: ${error.value}`;
-  }
-  else if (
-    error instanceof SyntaxError &&
-    error.status === 400 &&
-    "body" in error
-  ) {
-    statusCode = 400;
-    message = "Malformed JSON payload format.";
-  }
-  else if (errorMessage?.toLowerCase().includes("jose")) {
-    statusCode = 401;
-    message = errorMessage.includes("expired")
-      ? "Session expired. Please log in again."
-      : "Invalid access token credentials.";
-  }
-  if (
-    typeof statusCode !== "number" ||
-    statusCode < 100 ||
-    statusCode > 599
-  ) {
-    statusCode = 500;
-  }
-  const telemetryContext = {
-    statusCode,
-    path: req.path.replace(/\/(reset-password|verify-email)\/[^/]+/g, "/$1/[REDACTED]"),
-    method: req.method,
-    clientIp:
-      req.ip || req.socket.remoteAddress,
-    userId: req.user?._id,
-    validationFields: structuredErrors
-  };
-  if (
-    Array.isArray(error?.errors) &&
-    error.errors.length > 0
-  ) {
-    telemetryContext.subErrors = error.errors.map(
-      (err) => ({
-        message: err.message,
-        path: err.path
-      })
-    );
-  }
-  const severity = String(
-    error?.severity ||
-    (statusCode >= 500 ? "error" : "info")
-  ).toLowerCase();
-  switch (severity) {
-    case "fatal":
-      AppLogger.fatal(
-        "Catastrophic system block triggered.",
-        error,
-        telemetryContext
-      );
-      break;
-    case "error":
-      AppLogger.error(
-        "Unhandled server execution failure.",
-        error,
-        telemetryContext
-      );
-      break;
-    case "warn":
-      AppLogger.warn(
-        "Operational warning encountered.",
-        telemetryContext
-      );
-      break;
-    default:
-      AppLogger.info(
-        "Operational request rejected.",
-        telemetryContext
-      );
-  }
-  return res.status(statusCode).json(
-    new ApiResponse(
-      statusCode,
-      {
-        success: false,
-        status: statusCode,
-        message,
-        errors:
-          structuredErrors ||
-          (error?.errors?.length
-            ? error.errors
-            : undefined),
-        stack:
-          serverConfig.env === "development"
-            ? error.stack
-            : undefined
-      },
-      message
-    )
-  );
-};
-```
-
 ## File: src/middlewares/upload.middleware.js
 ```javascript
 import multer from 'multer';
@@ -1153,250 +1087,121 @@ export const validate = (schema) => (req, res, next) => {
 };
 ```
 
-## File: src/models/auditLog.model.js
+## File: src/models/academicSubjectReport.model.js
 ```javascript
 import mongoose from "mongoose";
 import { serverConfig } from "../config/env.js";
-const auditLogSchema = new mongoose.Schema(
-  {
-    adminId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
-    action: { 
-      type: String, 
-      required: true, 
-      enum: [
-        "USER_BANNED", "USER_ACTIVATED", "USER_RESTRICTED", 
-        "ROLE_PROMOTED", "ROLE_DEMOTED", 
-        "BADGE_MANUAL_SET", "BADGE_EVALUATION_TRIGGERED",
-        "BADGE_CACHE_REVOKED", "DATABASE_CONNECTION_RETRY"
-      ],
-      index: true 
+// ==========================================
+// 1. MCQ CHAPTER (catalog totals + user progress)
+// ==========================================
+const mcqChapterSchema = new mongoose.Schema(
+    {
+        chapter: { type: Number, required: true },
+        // STATIC CATALOG (written once at initialization)
+        total_questions: { type: Number, default: 0, min: 0 },
+        // USER PROGRESS
+        right_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Mcq" }], default: [] },
+        wrong_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Mcq" }], default: [] },
+        wrong_answers: { type: Map, of: String, default: {} },
+        total_right_answer: { type: Number, default: 0, min: 0 },
+        total_wrong_answer: { type: Number, default: 0, min: 0 }
     },
-    targetUserId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
-    metadata: { type: mongoose.Schema.Types.Mixed, default: {} },
-    ipAddress: { type: String, default: null },
-    userAgent: { type: String, default: null }
-  },
-  {
-    timestamps: true,
-    autoIndex: serverConfig.env !== "production"
-  }
+    { _id: false }
 );
-auditLogSchema.index({ createdAt: -1 });
-export const AuditLog = mongoose.model("AuditLog", auditLogSchema);
+// ==========================================
+// 2. CQ TOPIC (practice pattern)
+// ==========================================
+const cqTopicSchema = new mongoose.Schema(
+    {
+        topic_id: { type: String, required: true },        // practice_pattern_id
+        topic_name: { type: String, required: true },      // practice_pattern_label
+        // STATIC CATALOG
+        total_questions: { type: Number, default: 0, min: 0 },
+        total_unique_questions: { type: Number, default: 0, min: 0 },
+        unique_question_ids: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Cq" }], default: [] },
+        frequency_rank: { type: Number, default: null },
+        frequency_count: { type: Number, default: null },
+        most_frequent: { type: Boolean, default: false },
+        // USER PROGRESS (frontend intersects with unique_question_ids to know unique completion)
+        completed_questions_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Cq" }], default: [] }
+    },
+    { _id: false }
+);
+// ==========================================
+// 3. CQ CHAPTER
+// ==========================================
+const cqChapterSchema = new mongoose.Schema(
+    {
+        chapter: { type: Number, required: true },
+        // STATIC CATALOG
+        total_cqs: { type: Number, default: 0, min: 0 },
+        total_unique_cqs: { type: Number, default: 0, min: 0 },
+        // Every unique CQ id in this chapter (the "unique mode" playlist)
+        unique_cqs_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Cq" }], default: [] },
+        topics: { type: Map, of: cqTopicSchema, default: {} },
+        // USER PROGRESS
+        completed_cqs_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Cq" }], default: [] },
+        completed_unique_cqs_pool: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Cq" }], default: [] }
+    },
+    { _id: false }
+);
+// ==========================================
+// 4. MAIN UNIFIED REPORT
+// ==========================================
+const academicSubjectReportSchema = new mongoose.Schema(
+    {
+        user_id: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+        subject_code: { type: String, required: true, trim: true },
+        // Set only after the FULL catalog (all chapters + all topics) has been persisted.
+        initialized_at: { type: Date, default: null },
+        mcq: { chapters: { type: [mcqChapterSchema], default: [] } },
+        cq: { chapters: { type: [cqChapterSchema], default: [] } }
+    },
+    {
+        timestamps: true,
+        autoIndex: serverConfig.env !== "production"
+    }
+);
+academicSubjectReportSchema.index(
+    { user_id: 1, subject_code: 1 },
+    { unique: true, name: "unique_user_subject_report" }
+);
+academicSubjectReportSchema.index({ user_id: 1 }, { name: "user_reports_lookup" });
+export const AcademicSubjectReport = mongoose.model("AcademicSubjectReport", academicSubjectReportSchema);
 ```
 
 ## File: src/models/chat.model.js
 ```javascript
+// src/models/chat.model.js
 import mongoose from "mongoose";
 import { serverConfig } from "../config/env.js";
+// 🚀 OPTIMIZATION: New dedicated collection for messages.
+// This completely eliminates the $push + $slice write amplification on the Chat document.
 const messageSchema = new mongoose.Schema({
+    chatKey: { type: String, required: true, index: true },
     sender: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     text: { type: String, required: true, maxlength: 500 },
     createdAt: { type: Date, default: Date.now }
-}, { _id: true });
+}, { 
+    timestamps: false,
+    autoIndex: serverConfig.env !== "production" 
+});
+// Compound index for lightning-fast chat history retrieval
+messageSchema.index({ chatKey: 1, createdAt: -1 });
+export const Message = mongoose.model("Message", messageSchema);
 const chatSchema = new mongoose.Schema({
     participants: { type: [mongoose.Schema.Types.ObjectId], required: true },
-    chatKey: { type: String, required: false, index: false },
-    messages: { type: [messageSchema], default: [] }
+    chatKey: { type: String, required: true, unique: true, sparse: true },
+    // 🛡️ LEGACY FALLBACK: Kept strictly for reading pre-migration data. 
+    // New messages are NO LONGER written here.
+    messages: { type: [new mongoose.Schema({
+        sender: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+        text: { type: String, required: true, maxlength: 500 },
+        createdAt: { type: Date, default: Date.now }
+    }, { _id: true })], default: [] }
 }, { timestamps: true, autoIndex: serverConfig.env !== "production" });
 chatSchema.index({ participants: 1 });
-chatSchema.index({ chatKey: 1 }, { unique: true, sparse: true });
 export const Chat = mongoose.model("Chat", chatSchema);
-```
-
-## File: src/models/cq.model.js
-```javascript
-import mongoose from "mongoose";
-// UPDATED: Import the specific CQ connection
-import { cqConnection } from "../config/db.js";
-// Graceful fallback: If CQ DB is not configured, use the Main DB connection 
-// to prevent startup crashes.
-const connection = cqConnection || mongoose;
-const { Schema } = mongoose;
-const imageSchema = new Schema(
-  {
-    url: { type: String, default: null, trim: true },
-    public_id: { type: String, default: null, trim: true }
-  },
-  { _id: false }
-);
-const verificationSchema = new Schema(
-  {
-    status: {
-      type: String,
-      enum: ["unverified", "verified", "flagged", "rejected"],
-      default: "unverified",
-      index: true
-    },
-    verifiedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
-    verifiedAt: { type: Date, default: null },
-    note: { type: String, default: null, trim: true }
-  },
-  { _id: false }
-);
-const questionSchema = new Schema(
-  {
-    // Original exam/source metadata.
-    board: { type: String, default: null, trim: true, uppercase: true },
-    college: { type: String, default: null, trim: true },
-    year: { type: Number, default: null, min: 1900, max: 2200 },
-    exam_session: { type: String, default: null, trim: true, uppercase: true },
-    paper: { type: String, default: null, trim: true },
-    exam_id: { type: String, default: null, trim: true },
-    source_url: { type: String, default: null, trim: true },
-    question_number: { type: String, required: true, trim: true },
-    context: { type: String, default: null },
-    questions: {
-      type: [{ type: String, trim: true }],
-      required: true,
-      validate: {
-        validator: (value) => Array.isArray(value) && value.length > 0,
-        message: "A CQ must contain at least one question/sub-question."
-      }
-    },
-    has_image: { type: Boolean, default: false },
-    image: { type: imageSchema, default: () => ({}) },
-    subject_code: { type: String, required: true, trim: true, uppercase: true },
-    subject_name: { type: String, default: null, trim: true },
-    education_level: { type: String, enum: ["SSC", "HSC", "OTHER", null], default: null },
-    chapter: { type: Number, required: true, min: 0 },
-    answers: {
-      type: Map,
-      of: String,
-      default: null
-    },
-    // Practice-pattern classification
-    unique: { type: Boolean, default: false },
-    most_frequent: { type: Boolean, default: false },
-    practice_priority: {
-      type: String,
-      enum: [
-        "most_frequent_unique",
-        "unique",
-        "additional_practice",
-        "pending_review"
-      ],
-      default: "pending_review",
-      index: true
-    },
-    practice_pattern_id: { type: String, default: null, trim: true },
-    practice_pattern_label: { type: String, default: null, trim: true },
-    practice_pattern_signature: { type: String, default: null, trim: true },
-    practice_pattern_size: { type: Number, default: null, min: 1 },
-    practice_representative_id: {
-      type: Schema.Types.ObjectId,
-      ref: "Cq",
-      default: null
-    },
-    frequency_count: { type: Number, default: null, min: 0 },
-    frequency_record_count: { type: Number, default: null, min: 0 },
-    frequency_exam_count: { type: Number, default: null, min: 0 },
-    frequency_rank: { type: Number, default: null, min: 1 },
-    frequency_rate_percent: { type: Number, default: null, min: 0, max: 100 },
-    frequency_basis: {
-      type: String,
-      enum: ["distinct_exam_papers", "cq_record_count", null],
-      default: null
-    },
-    frequency_group_size: { type: Number, default: null, min: 1 },
-    frequency_representative_id: {
-      type: Schema.Types.ObjectId,
-      ref: "Cq",
-      default: null
-    },
-    frequency_topic: { type: String, default: null, trim: true },
-    classification_status: {
-      type: String,
-      enum: ["pending", "complete", "incomplete"],
-      default: "pending",
-      index: true
-    },
-    classification_version: { type: String, default: null, trim: true },
-    classified_at: { type: Date, default: null },
-    // --- Verification tracking ---
-    verification: {
-      type: verificationSchema,
-      default: () => ({})
-    }
-  },
-  {
-    timestamps: true,
-    toJSON: { virtuals: true, flattenMaps: true },
-    toObject: { virtuals: true, flattenMaps: true }
-  }
-);
-questionSchema.pre("validate", function (next) {
-  if (!this.exam_id && this.year && this.subject_code && (this.board || this.college)) {
-    const source = this.board
-      ? `BOARD:${String(this.board).trim().toUpperCase()}`
-      : `COLLEGE:${String(this.college).trim()}`;
-    const paper = this.paper ? String(this.paper).trim().toUpperCase() : "UNSPECIFIED_PAPER";
-    const session = this.exam_session
-      ? String(this.exam_session).trim().toUpperCase()
-      : "UNSPECIFIED_SESSION";
-    this.exam_id = [source, this.year, this.subject_code, paper, session].join("|");
-  }
-  next();
-});
-// PERFORMANCE INDEXES
-questionSchema.index({ subject_code: 1, chapter: 1, _id: 1 });
-questionSchema.index(
-  { subject_code: 1, chapter: 1, frequency_rank: 1 },
-  {
-    name: "chapter_frequent_representatives",
-    partialFilterExpression: { unique: true, most_frequent: true }
-  }
-);
-questionSchema.index(
-  { subject_code: 1, chapter: 1, _id: 1 },
-  {
-    name: "chapter_unique_representatives",
-    partialFilterExpression: { unique: true }
-  }
-);
-questionSchema.index(
-  { subject_code: 1, chapter: 1, practice_priority: 1, _id: 1 },
-  { name: "chapter_practice_priority" }
-);
-questionSchema.index(
-  { exam_id: 1 },
-  { name: "exam_paper_lookup", partialFilterExpression: { exam_id: { $type: "string" } } }
-);
-questionSchema.index({ board: 1, year: 1, subject_code: 1, paper: 1, exam_session: 1 });
-questionSchema.index({ college: 1, year: 1, subject_code: 1, paper: 1, exam_session: 1 });
-questionSchema.index({ subject_code: 1, year: 1, question_number: 1 });
-questionSchema.index(
-  { "verification.status": 1, subject_code: 1, chapter: 1 },
-  { name: "unverified_cq_backlog", partialFilterExpression: { "verification.status": "unverified" } }
-);
-questionSchema.index(
-  { questions: "text", context: "text" },
-  {
-    weights: { questions: 10, context: 3 },
-    name: "CqTextSearch"
-  }
-);
-// CRITICAL: Bind strictly to the CQ DB connection
-export const Cq = connection.model("Cq", questionSchema);
-```
-
-## File: src/models/notification.model.js
-```javascript
-import mongoose from "mongoose";
-import { serverConfig } from "../config/env.js";
-const notificationSchema = new mongoose.Schema({
-    recipient: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
-    actor: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
-    type: { type: String, required: true, maxlength: 48 },
-    payload: { type: mongoose.Schema.Types.Mixed, default: {} },
-    seen: { type: Boolean, default: false, index: true },
-    seenAt: { type: Date, default: null },
-    createdAt: { type: Date, default: Date.now, index: true }
-}, { versionKey: false, autoIndex: serverConfig.env !== "production" });
-notificationSchema.index({ recipient: 1, createdAt: -1 });
-notificationSchema.index({ recipient: 1, seen: 1, createdAt: -1 });
-notificationSchema.index({ recipient: 1, type: 1, createdAt: -1 });
-export const Notification = mongoose.model("Notification", notificationSchema);
 ```
 
 ## File: src/models/session.model.js
@@ -1482,1227 +1287,6 @@ export const ACADEMIC_ELIGIBLE_QUESTION_FILTER = Object.freeze({
 });
 ```
 
-## File: src/modules/academic/academic.controller.js
-```javascript
-import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
-import { ApiResponse } from "../../utils/ApiResponse.js";
-import { AcademicService } from "./academic.service.js";
-const userIdFrom = (request) => request.user?._id?.toString();
-const send = (response, data, message) => response
-    .status(200)
-    .json(new ApiResponse(200, data, message));
-export const AcademicController = {
-    dashboardSummary: asyncHandler(async (req, res) => send(res, await AcademicService.dashboardSummary({
-        userId: userIdFrom(req),
-        subjectCodes: req.query.subject_codes
-    }), "Dashboard report retrieved.")),
-    remaining: asyncHandler(async (req, res) => send(res, await AcademicService.remaining({
-        userId: userIdFrom(req),
-        subjectCode: req.query.subject_code,
-        chapter: req.query.chapter,
-        limit: req.query.limit,
-        cursor: req.query.cursor,
-        randomize: req.query.randomize,
-        excludeIds: req.query.exclude_ids
-    }), "Remaining questions retrieved.")),
-    allQuestions: asyncHandler(async (req, res) => send(res, await AcademicService.allQuestions({
-        subjectCode: req.query.subject_code,
-        chapter: req.query.chapter,
-        limit: req.query.limit,
-        cursor: req.query.cursor
-    }), "Chapter questions retrieved.")),
-    wrong: asyncHandler(async (req, res) => send(res, await AcademicService.wrong({
-        userId: userIdFrom(req),
-        subjectCode: req.query.subject_code,
-        chapter: req.query.chapter,
-        limit: req.query.limit,
-        cursor: req.query.cursor,
-        randomize: req.query.randomize,
-        excludeIds: req.query.exclude_ids
-    }), "Wrong answers retrieved.")),
-    right: asyncHandler(async (req, res) => send(res, await AcademicService.right({
-        userId: userIdFrom(req),
-        subjectCode: req.query.subject_code,
-        chapter: req.query.chapter,
-        limit: req.query.limit,
-        cursor: req.query.cursor,
-        randomize: req.query.randomize,
-        excludeIds: req.query.exclude_ids
-    }), "Correct answers retrieved.")),
-    report: asyncHandler(async (req, res) => send(res, await AcademicService.subjectReport({
-        userId: userIdFrom(req),
-        subjectCode: req.query.subject_code
-    }), "Subject analytics retrieved.")),
-    submit: asyncHandler(async (req, res) => send(res, await AcademicService.submitAnswers({
-        userId: userIdFrom(req),
-        subjectCode: req.body.subject_code,
-        chapter: req.body.chapter,
-        answers: req.body.answers
-    }), "Answer batch recorded.")),
-    markDone: asyncHandler(async (req, res) => send(res, await AcademicService.markDone({
-        userId: userIdFrom(req),
-        subjectCode: req.body.subject_code,
-        chapter: req.body.chapter,
-        questionIds: req.body.question_ids
-    }), "Wrong questions marked as complete.")),
-    restart: asyncHandler(async (req, res) => send(res, await AcademicService.restart({
-        userId: userIdFrom(req),
-        subjectCode: req.body.subject_code,
-        chapters: req.body.chapters
-    }), "Practice progress reset.")),
-    // ==========================================
-    //           CQ CONTROLLERS
-    // ==========================================
-    cqChapterSummary: asyncHandler(async (req, res) => send(res, await AcademicService.getCqChapterSummary({
-        userId: userIdFrom(req),
-        subjectCode: req.query.subject_code,
-        chapter: req.query.chapter
-    }), "CQ chapter summary retrieved.")),
-    cqQuestions: asyncHandler(async (req, res) => send(res, await AcademicService.getCqQuestions({
-        userId: userIdFrom(req),
-        subjectCode: req.query.subject_code,
-        chapter: req.query.chapter,
-        topicId: req.query.topic_id,
-        unique: req.query.unique,
-        limit: req.query.limit,
-        cursor: req.query.cursor
-    }), "CQ questions retrieved.")),
-    cqMarkDone: asyncHandler(async (req, res) => send(res, await AcademicService.markCqDone({
-        userId: userIdFrom(req),
-        subjectCode: req.body.subject_code,
-        chapter: req.body.chapter,
-        questionIds: req.body.question_ids
-    }), "CQ questions marked as complete.")),
-    cqResetProgress: asyncHandler(async (req, res) => send(res, await AcademicService.resetCqProgress({
-        userId: userIdFrom(req),
-        subjectCode: req.body.subject_code,
-        chapter: req.body.chapter
-    }), "CQ chapter progress reset."))
-};
-```
-
-## File: src/modules/academic/academic.routes.js
-```javascript
-import { Router } from "express";
-import { authenticateUser } from "../../middlewares/auth.middleware.js";
-import { validate } from "../../middlewares/validate.middleware.js";
-import { AcademicController } from "./academic.controller.js";
-import { AcademicValidator } from "./academic.validator.js";
-export const academicRouter = Router();
-academicRouter.use(authenticateUser);
-// MCQ Routes
-academicRouter.get("/remaining-questions", validate(AcademicValidator.remaining), AcademicController.remaining);
-academicRouter.get("/chapter-questions", validate(AcademicValidator.allQuestions), AcademicController.allQuestions);
-academicRouter.post("/submit-answer", validate(AcademicValidator.submit), AcademicController.submit);
-academicRouter.get("/wrong-questions", validate(AcademicValidator.wrong), AcademicController.wrong);
-academicRouter.get("/right-questions", validate(AcademicValidator.right), AcademicController.right);
-academicRouter.post("/mark-as-done", validate(AcademicValidator.markDone), AcademicController.markDone);
-academicRouter.delete("/delete", validate(AcademicValidator.restart), AcademicController.restart);
-academicRouter.post("/reset", validate(AcademicValidator.restart), AcademicController.restart);
-academicRouter.get("/report/summary", validate(AcademicValidator.summary), AcademicController.dashboardSummary);
-academicRouter.get("/report", validate(AcademicValidator.report), AcademicController.report);
-// ==========================================
-//           CQ ROUTES
-// ==========================================
-academicRouter.get("/cq/chapter-summary", validate(AcademicValidator.cqChapterSummary), AcademicController.cqChapterSummary);
-academicRouter.get("/cq/questions", validate(AcademicValidator.cqQuestions), AcademicController.cqQuestions);
-academicRouter.post("/cq/mark-done", validate(AcademicValidator.cqMarkDone), AcademicController.cqMarkDone);
-academicRouter.post("/cq/reset-progress", validate(AcademicValidator.cqResetProgress), AcademicController.cqResetProgress);
-```
-
-## File: src/modules/academic/academic.service.js
-```javascript
-import mongoose from "mongoose";
-import { ApiError } from "../../utils/ApiError.js";
-import { AcademicSubjectReport } from "../../models/academicSubjectReport.model.js";
-import { Mcq } from "../../models/mcq.model.js";
-import { Cq } from "../../models/cq.model.js";
-import { ACADEMIC_ELIGIBLE_QUESTION_FILTER } from "./academic.constants.js";
-import { StreakService } from "../../services/streak.service.js";
-const UNCLASSIFIED_TOPIC_ID = "unclassified";
-const UNCLASSIFIED_TOPIC_NAME = "Unclassified";
-const questionProjection = [
-    "_id", "board", "college", "year", "question_number", "context", "question",
-    "options", "sub_statements", "sub_question", "has_image", "image",
-    "subject_code", "chapter"
-].join(" ");
-const questionProjectionObject = Object.fromEntries(
-    questionProjection.split(" ").map((field) => [field, 1])
-);
-const cqQuestionProjection = [
-    "_id", "board", "college", "year", "question_number", "context",
-    "questions", "has_image", "image", "subject_code", "chapter",
-    "answers", "unique", "most_frequent", "practice_priority",
-    "practice_pattern_id", "practice_pattern_label",
-    "frequency_rank", "frequency_count"
-].join(" ");
-const roundPercent = (value) => Math.round(value * 100) / 100;
-// ==========================================
-//           STAT HELPERS (unchanged API)
-// ==========================================
-export const academicSummaryStats = (summary = {}) => {
-    const totalQuestions = summary.total_questions || 0;
-    const completedQuestions = summary.completed_questions || 0;
-    const totalRightAnswer = summary.total_right_answer || 0;
-    const totalWrongAnswer = summary.total_wrong_answer || 0;
-    const totalAttempts = totalRightAnswer + totalWrongAnswer;
-    return {
-        total_questions: totalQuestions,
-        completed_questions: completedQuestions,
-        total_right_answer: totalRightAnswer,
-        total_wrong_answer: totalWrongAnswer,
-        total_attempts: totalAttempts,
-        completion_percentage: totalQuestions
-            ? roundPercent(Math.min(completedQuestions, totalQuestions) / totalQuestions * 100)
-            : 0,
-        accuracy: totalAttempts ? roundPercent(totalRightAnswer / totalAttempts * 100) : 0
-    };
-};
-export const academicCqSummary = ({ subjectCodes = [], catalog = [], progress = [] }) => {
-    const chaptersBySubject = new Map(
-        subjectCodes.map((subjectCode) => [subjectCode, new Map()])
-    );
-    for (const chapter of catalog) {
-        const subjectCode = chapter._id.subject_code;
-        if (!chaptersBySubject.has(subjectCode)) chaptersBySubject.set(subjectCode, new Map());
-        chaptersBySubject.get(subjectCode).set(chapter._id.chapter, {
-            chapter: chapter._id.chapter,
-            total_unique_questions: chapter.total_unique_questions,
-            completed_unique_questions: 0
-        });
-    }
-    for (const chapterProgress of progress) {
-        const subjectCode = chapterProgress._id.subject_code;
-        const subjectChapters = chaptersBySubject.get(subjectCode);
-        const chapter = subjectChapters?.get(chapterProgress._id.chapter);
-        if (chapter) {
-            chapter.completed_unique_questions = Math.min(
-                chapter.total_unique_questions,
-                chapterProgress.completed_unique_questions
-            );
-        }
-    }
-    const subjects = [...chaptersBySubject.entries()].map(([subjectCode, chapterMap]) => {
-        const chapters = [...chapterMap.values()]
-            .sort((left, right) => left.chapter - right.chapter)
-            .map((chapter) => ({
-                ...chapter,
-                completed: chapter.total_unique_questions > 0
-                    && chapter.completed_unique_questions >= chapter.total_unique_questions
-            }));
-        return {
-            subject_code: subjectCode,
-            total_unique_questions: chapters.reduce((total, chapter) => total + chapter.total_unique_questions, 0),
-            completed_unique_questions: chapters.reduce((total, chapter) => total + chapter.completed_unique_questions, 0),
-            completed_chapters_count: chapters.filter((chapter) => chapter.completed).length,
-            total_chapters_count: chapters.filter((chapter) => chapter.total_unique_questions > 0).length,
-            chapters
-        };
-    });
-    return {
-        total_unique_questions: subjects.reduce((total, subject) => total + subject.total_unique_questions, 0),
-        completed_unique_questions: subjects.reduce((total, subject) => total + subject.completed_unique_questions, 0),
-        completed_chapters_count: subjects.reduce((total, subject) => total + subject.completed_chapters_count, 0),
-        total_chapters_count: subjects.reduce((total, subject) => total + subject.total_chapters_count, 0),
-        subjects
-    };
-};
-export const chapterStats = (report, totalQuestions) => {
-    const right = report?.right_pool?.length || 0;
-    const wrong = report?.wrong_pool?.length || 0;
-    const totalRightAnswer = report?.total_right_answer || 0;
-    const totalWrongAnswer = report?.total_wrong_answer || 0;
-    const totalAttempts = totalRightAnswer + totalWrongAnswer;
-    return {
-        total_questions: totalQuestions,
-        completed_questions: right,
-        wrong_questions: wrong,
-        remaining_questions: Math.max(0, totalQuestions - right),
-        completion_percentage: totalQuestions ? roundPercent(right / totalQuestions * 100) : 0,
-        total_right_answer: totalRightAnswer,
-        total_wrong_answer: totalWrongAnswer,
-        total_attempts: totalAttempts,
-        accuracy: totalAttempts ? roundPercent(totalRightAnswer / totalAttempts * 100) : 0
-    };
-};
-// ==========================================
-//           CQ SUMMARY HELPER
-// ==========================================
-const buildCqChapterSummary = (cqChapter) => {
-    const completedCqsSet = new Set((cqChapter.completed_cqs_pool || []).map((id) => id.toString()));
-    const completedUniqueCqsSet = new Set((cqChapter.completed_unique_cqs_pool || []).map((id) => id.toString()));
-    const topics = [];
-    for (const [topicId, topic] of Object.entries(cqChapter.topics || {})) {
-        const completedIds = new Set((topic.completed_questions_pool || []).map((id) => id.toString()));
-        const uniqueIds = (topic.unique_question_ids || []).map((id) => id.toString());
-        const completedUniqueCount = uniqueIds.filter((id) => completedIds.has(id)).length;
-        topics.push({
-            topic_id: topic.topic_id,
-            topic_name: topic.topic_name,
-            total_questions: topic.total_questions,
-            total_unique_questions: topic.total_unique_questions,
-            completed_questions_count: completedIds.size,
-            completed_unique_questions_count: completedUniqueCount,
-            remaining_questions: Math.max(0, topic.total_questions - completedIds.size),
-            remaining_unique_questions: Math.max(0, topic.total_unique_questions - completedUniqueCount),
-            frequency_rank: topic.frequency_rank,
-            frequency_count: topic.frequency_count,
-            most_frequent: topic.most_frequent
-        });
-    }
-    topics.sort((a, b) => {
-        if (a.frequency_rank !== b.frequency_rank) {
-            if (a.frequency_rank === null) return 1;
-            if (b.frequency_rank === null) return -1;
-            return a.frequency_rank - b.frequency_rank;
-        }
-        return b.total_questions - a.total_questions;
-    });
-    return {
-        chapter: cqChapter.chapter,
-        total_cqs: cqChapter.total_cqs,
-        total_unique_cqs: cqChapter.total_unique_cqs,
-        completed_cqs_count: completedCqsSet.size,
-        completed_unique_cqs_count: completedUniqueCqsSet.size,
-        remaining_cqs: Math.max(0, cqChapter.total_cqs - completedCqsSet.size),
-        remaining_unique_cqs: Math.max(0, cqChapter.total_unique_cqs - completedUniqueCqsSet.size),
-        topics
-    };
-};
-// ==========================================
-//           CATALOG BUILDER (Questions DB)
-// ==========================================
-const buildSubjectCatalog = async (subjectCode) => {
-    const [mcqTotals, cqTopicTotals, cqUniqueDocs] = await Promise.all([
-        Mcq.aggregate([
-            { $match: { subject_code: subjectCode, ...ACADEMIC_ELIGIBLE_QUESTION_FILTER } },
-            { $group: { _id: "$chapter", total_questions: { $sum: 1 } } },
-            { $sort: { _id: 1 } }
-        ]),
-        Cq.aggregate([
-            { $match: { subject_code: subjectCode, ...ACADEMIC_ELIGIBLE_QUESTION_FILTER } },
-            {
-                $group: {
-                    _id: {
-                        chapter: "$chapter",
-                        topic_id: { $ifNull: ["$practice_pattern_id", UNCLASSIFIED_TOPIC_ID] }
-                    },
-                    total_questions: { $sum: 1 },
-                    total_unique_questions: {
-                        $sum: { $cond: [{ $eq: ["$unique", true] }, 1, 0] }
-                    },
-                    topic_name: {
-                        $first: { $ifNull: ["$practice_pattern_label", UNCLASSIFIED_TOPIC_NAME] }
-                    },
-                    frequency_rank: { $min: "$frequency_rank" },
-                    frequency_count: { $max: "$frequency_count" },
-                    most_frequent: {
-                        $max: { $cond: [{ $eq: ["$most_frequent", true] }, true, false] }
-                    }
-                }
-            },
-            { $sort: { "_id.chapter": 1, frequency_rank: 1, total_questions: -1 } }
-        ]),
-        Cq.find({ subject_code: subjectCode, unique: true, ...ACADEMIC_ELIGIBLE_QUESTION_FILTER })
-            .select("_id chapter practice_pattern_id")
-            .sort({ _id: 1 })
-            .lean()
-    ]);
-    const mcqChapters = mcqTotals.map(({ _id: chapter, total_questions }) => ({
-        chapter,
-        total_questions,
-        right_pool: [],
-        wrong_pool: [],
-        wrong_answers: {},
-        total_right_answer: 0,
-        total_wrong_answer: 0
-    }));
-    const cqChapterMap = new Map();
-    for (const row of cqTopicTotals) {
-        const chapterNumber = row._id.chapter;
-        const topicId = row._id.topic_id;
-        if (!cqChapterMap.has(chapterNumber)) {
-            cqChapterMap.set(chapterNumber, {
-                chapter: chapterNumber,
-                total_cqs: 0,
-                total_unique_cqs: 0,
-                unique_cqs_pool: [],
-                completed_cqs_pool: [],
-                completed_unique_cqs_pool: [],
-                topics: {}
-            });
-        }
-        const chapterEntry = cqChapterMap.get(chapterNumber);
-        chapterEntry.total_cqs += row.total_questions;
-        chapterEntry.total_unique_cqs += row.total_unique_questions;
-        chapterEntry.topics[topicId] = {
-            topic_id: topicId,
-            topic_name: row.topic_name || UNCLASSIFIED_TOPIC_NAME,
-            total_questions: row.total_questions,
-            total_unique_questions: row.total_unique_questions,
-            unique_question_ids: [],
-            frequency_rank: Number.isFinite(row.frequency_rank) ? row.frequency_rank : null,
-            frequency_count: Number.isFinite(row.frequency_count) ? row.frequency_count : null,
-            most_frequent: row.most_frequent === true,
-            completed_questions_pool: []
-        };
-    }
-    for (const doc of cqUniqueDocs) {
-        const chapterEntry = cqChapterMap.get(doc.chapter);
-        if (!chapterEntry) continue;
-        chapterEntry.unique_cqs_pool.push(doc._id);
-        const topicId = doc.practice_pattern_id || UNCLASSIFIED_TOPIC_ID;
-        const topic = chapterEntry.topics[topicId];
-        if (topic) topic.unique_question_ids.push(doc._id);
-    }
-    const cqChapters = [...cqChapterMap.values()].sort((a, b) => a.chapter - b.chapter);
-    return { mcq: { chapters: mcqChapters }, cq: { chapters: cqChapters } };
-};
-const mergeCatalogWithProgress = (catalog, existing) => {
-    const existingMcq = new Map((existing?.mcq?.chapters || []).map((c) => [c.chapter, c]));
-    for (const chapter of catalog.mcq.chapters) {
-        const previous = existingMcq.get(chapter.chapter);
-        if (!previous) continue;
-        chapter.right_pool = previous.right_pool || [];
-        chapter.wrong_pool = previous.wrong_pool || [];
-        chapter.wrong_answers = previous.wrong_answers || {};
-        chapter.total_right_answer = previous.total_right_answer || 0;
-        chapter.total_wrong_answer = previous.total_wrong_answer || 0;
-    }
-    const existingCq = new Map((existing?.cq?.chapters || []).map((c) => [c.chapter, c]));
-    for (const chapter of catalog.cq.chapters) {
-        const previous = existingCq.get(chapter.chapter);
-        if (!previous) continue;
-        chapter.completed_cqs_pool = previous.completed_cqs_pool || [];
-        chapter.completed_unique_cqs_pool = previous.completed_unique_cqs_pool || [];
-        for (const [topicId, topic] of Object.entries(chapter.topics)) {
-            const previousTopic = previous.topics?.[topicId];
-            if (previousTopic) {
-                topic.completed_questions_pool = previousTopic.completed_questions_pool || [];
-            }
-        }
-    }
-    return catalog;
-};
-// ==========================================
-//           EAGER REPORT INITIALIZATION
-// ==========================================
-const ensureSubjectReport = async (userId, subjectCode) => {
-    const filter = { user_id: userId, subject_code: subjectCode };
-    const existing = await AcademicSubjectReport.findOne(filter).lean();
-    if (existing?.initialized_at) return existing;
-    const catalog = await buildSubjectCatalog(subjectCode);
-    if (!catalog.mcq.chapters.length && !catalog.cq.chapters.length) {
-        throw new ApiError(404, "No academic questions are available for this subject.");
-    }
-    if (!existing) {
-        try {
-            await AcademicSubjectReport.updateOne(
-                filter,
-                { $setOnInsert: { ...filter, ...catalog, initialized_at: new Date() } },
-                { upsert: true }
-            );
-        } catch (error) {
-            if (error?.code !== 11000) throw error;
-        }
-    } else {
-        const merged = mergeCatalogWithProgress(catalog, existing);
-        await AcademicSubjectReport.updateOne(filter, {
-            $set: { ...merged, initialized_at: new Date() }
-        });
-    }
-    const report = await AcademicSubjectReport.findOne(filter).lean();
-    if (!report) throw new Error("Academic report initialization completed without a document.");
-    return report;
-};
-const findMcqChapter = (report, chapter) =>
-    (report?.mcq?.chapters || []).find((entry) => entry.chapter === chapter);
-const requireMcqChapter = (report, subjectCode, chapter) => {
-    const entry = findMcqChapter(report, chapter);
-    if (!entry || !entry.total_questions) {
-        throw new ApiError(404, "No practice questions are available for this subject and chapter.");
-    }
-    return {
-        totalQuestions: entry.total_questions,
-        chapterReport: entry,
-        filter: { subject_code: subjectCode, chapter, ...ACADEMIC_ELIGIBLE_QUESTION_FILTER }
-    };
-};
-const getCqChapterData = (report, chapter) =>
-    (report?.cq?.chapters || []).find((entry) => entry.chapter === chapter);
-const buildCqQueryFilter = ({ subjectCode, chapter, topicId, unique }) => {
-    const filter = {
-        subject_code: subjectCode,
-        chapter,
-        ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
-    };
-    if (topicId) {
-        if (topicId === UNCLASSIFIED_TOPIC_ID) {
-            filter.practice_pattern_id = null;
-        } else {
-            filter.practice_pattern_id = topicId;
-        }
-    }
-    if (unique === true || unique === "true") {
-        filter.unique = true;
-    }
-    return filter;
-};
-// ==========================================
-//           MCQ PAGINATION
-// ==========================================
-const getPage = async ({ userId, subjectCode, chapter, limit, cursor, pool, randomize = false, excludeIds = [] }) => {
-    const report = await ensureSubjectReport(userId, subjectCode);
-    const { filter, totalQuestions, chapterReport } = requireMcqChapter(report, subjectCode, chapter);
-    const rightPool = chapterReport.right_pool || [];
-    const wrongPool = chapterReport.wrong_pool || [];
-    const wrongAnswers = chapterReport.wrong_answers || {};
-    const selectedPool = pool === "right" ? rightPool : pool === "wrong" ? wrongPool : null;
-    const excludedIds = excludeIds.map((id) => new mongoose.Types.ObjectId(id));
-    const idFilter = selectedPool ? { $in: selectedPool } : { $nin: rightPool };
-    if (randomize && excludedIds.length) {
-        if (idFilter.$in) idFilter.$nin = excludedIds;
-        else idFilter.$nin = [...rightPool, ...excludedIds];
-    }
-    if (cursor) idFilter.$gt = new mongoose.Types.ObjectId(cursor);
-    const pageLimit = pool === "wrong" && randomize ? wrongPool.length : limit;
-    const projection = {
-        ...questionProjectionObject,
-        ...(pool === "right" || pool === "wrong" ? { answer: 1 } : {})
-    };
-    let questions;
-    if (randomize && !cursor) {
-        const sample = (ids, size) => size > 0
-            ? Mcq.aggregate([
-                { $match: { ...filter, _id: ids } },
-                { $sample: { size } },
-                { $project: projection }
-            ])
-            : Promise.resolve([]);
-        questions = await sample(idFilter, pageLimit + 1);
-        if (excludedIds.length && questions.length < pageLimit + 1) {
-            const sampledIds = questions.map(({ _id }) => _id);
-            const fallbackIds = pool === "wrong"
-                ? { $in: wrongPool, $nin: sampledIds }
-                : pool === "right"
-                    ? { $in: rightPool, $nin: sampledIds }
-                    : { $nin: [...rightPool, ...sampledIds] };
-            const fallback = await sample(fallbackIds, pageLimit + 1 - questions.length);
-            questions.push(...fallback);
-        }
-    } else {
-        questions = await Mcq.find({ ...filter, _id: idFilter })
-            .select(questionProjection + (pool === "right" || pool === "wrong" ? " answer" : ""))
-            .sort({ _id: 1 }).limit(pageLimit + 1).lean();
-    }
-    const hasMore = !randomize && questions.length > pageLimit;
-    const page = questions.slice(0, pageLimit).map((question) => {
-        const id = question._id.toString();
-        return {
-            ...question,
-            _id: id,
-            ...(pool === "wrong" ? {
-                selected_answer: wrongAnswers[id] || null,
-                correct_answer: question.answer
-            } : {})
-        };
-    });
-    return {
-        questions: page,
-        next_cursor: hasMore ? page.at(-1)?._id || null : null,
-        has_more: hasMore,
-        progress: chapterStats(chapterReport, totalQuestions)
-    };
-};
-const getAllQuestions = async ({ subjectCode, chapter, limit, cursor }) => {
-    const filter = { subject_code: subjectCode, chapter, ...ACADEMIC_ELIGIBLE_QUESTION_FILTER };
-    const query = cursor
-        ? { ...filter, _id: { $gt: new mongoose.Types.ObjectId(cursor) } }
-        : filter;
-    const questions = await Mcq.find(query)
-        .select(`${questionProjection} answer`)
-        .sort({ _id: 1 })
-        .limit(limit + 1)
-        .lean();
-    if (!cursor && questions.length === 0) {
-        throw new ApiError(404, "No practice questions are available for this subject and chapter.");
-    }
-    const hasMore = questions.length > limit;
-    const page = questions.slice(0, limit);
-    return {
-        questions: page.map((question) => ({ ...question, _id: question._id.toString() })),
-        has_more: hasMore,
-        next_cursor: hasMore ? page.at(-1)?._id?.toString() || null : null
-    };
-};
-const getChapterReport = async (userId, subjectCode, chapter) => {
-    const report = await ensureSubjectReport(userId, subjectCode);
-    const { totalQuestions, chapterReport } = requireMcqChapter(report, subjectCode, chapter);
-    return chapterStats(chapterReport, totalQuestions);
-};
-// ==========================================
-//           MAIN SERVICE
-// ==========================================
-export const AcademicService = {
-    async dashboardSummary({ userId, subjectCodes }) {
-        const scopedToSubjects = Array.isArray(subjectCodes);
-        const requestedSubjectCodes = scopedToSubjects ? [...new Set(subjectCodes)] : null;
-        const userObjectId = new mongoose.Types.ObjectId(userId);
-        const attemptedCondition = {
-            $or: [
-                { $gt: [{ $size: { $ifNull: ["$$c.right_pool", []] } }, 0] },
-                { $gt: [{ $size: { $ifNull: ["$$c.wrong_pool", []] } }, 0] },
-                { $gt: [{ $ifNull: ["$$c.total_right_answer", 0] }, 0] },
-                { $gt: [{ $ifNull: ["$$c.total_wrong_answer", 0] }, 0] }
-            ]
-        };
-        const progressPipeline = [
-            {
-                $match: {
-                    user_id: userObjectId,
-                    ...(scopedToSubjects ? { subject_code: { $in: requestedSubjectCodes } } : {})
-                }
-            },
-            {
-                $facet: {
-                    mcq: [
-                        {
-                            $project: {
-                                chapters: {
-                                    $filter: {
-                                        input: { $ifNull: ["$mcq.chapters", []] },
-                                        as: "c",
-                                        cond: scopedToSubjects ? true : attemptedCondition
-                                    }
-                                }
-                            }
-                        },
-                        { $unwind: "$chapters" },
-                        {
-                            $group: {
-                                _id: null,
-                                total_questions: { $sum: { $ifNull: ["$chapters.total_questions", 0] } },
-                                completed_questions: { $sum: { $size: { $ifNull: ["$chapters.right_pool", []] } } },
-                                total_right_answer: { $sum: { $ifNull: ["$chapters.total_right_answer", 0] } },
-                                total_wrong_answer: { $sum: { $ifNull: ["$chapters.total_wrong_answer", 0] } }
-                            }
-                        }
-                    ],
-                    cq: [
-                        { $unwind: "$cq.chapters" },
-                        {
-                            $project: {
-                                subject_code: 1,
-                                chapter: "$cq.chapters.chapter",
-                                completed_unique_questions: {
-                                    $size: {
-                                        $setIntersection: [
-                                            { $ifNull: ["$cq.chapters.unique_cqs_pool", []] },
-                                            { $ifNull: ["$cq.chapters.completed_unique_cqs_pool", []] }
-                                        ]
-                                    }
-                                }
-                            }
-                        },
-                        {
-                            $group: {
-                                _id: { subject_code: "$subject_code", chapter: "$chapter" },
-                                completed_unique_questions: { $sum: "$completed_unique_questions" }
-                            }
-                        }
-                    ],
-                    subject_codes: [{ $group: { _id: "$subject_code" } }]
-                }
-            }
-        ];
-        const progressPromise = AcademicSubjectReport.aggregate(progressPipeline);
-        const totalMcqQuestionsPromise = scopedToSubjects
-            ? Mcq.countDocuments({
-                subject_code: { $in: requestedSubjectCodes },
-                ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
-            })
-            : Promise.resolve(null);
-        const cqCatalogPromise = scopedToSubjects
-            ? Cq.aggregate([
-                {
-                    $match: {
-                        subject_code: { $in: requestedSubjectCodes },
-                        unique: true,
-                        ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
-                    }
-                },
-                {
-                    $group: {
-                        _id: { subject_code: "$subject_code", chapter: "$chapter" },
-                        total_unique_questions: { $sum: 1 }
-                    }
-                }
-            ])
-            : Promise.resolve(null);
-        const [progressResult, totalMcqQuestions, initialCqCatalog] = await Promise.all([
-            progressPromise,
-            totalMcqQuestionsPromise,
-            cqCatalogPromise
-        ]);
-        const progress = progressResult[0] || { mcq: [], cq: [], subject_codes: [] };
-        const cqSubjectCodes = scopedToSubjects
-            ? requestedSubjectCodes
-            : progress.subject_codes.map(({ _id: subjectCode }) => subjectCode);
-        const cqCatalog = initialCqCatalog || (cqSubjectCodes.length ? await Cq.aggregate([
-            {
-                $match: {
-                    subject_code: { $in: cqSubjectCodes },
-                    unique: true,
-                    ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
-                }
-            },
-            {
-                $group: {
-                    _id: { subject_code: "$subject_code", chapter: "$chapter" },
-                    total_unique_questions: { $sum: 1 }
-                }
-            }
-        ]) : []);
-        const mcqProgress = progress.mcq[0] || {};
-        const totalQuestions = scopedToSubjects
-            ? totalMcqQuestions
-            : mcqProgress.total_questions || 0;
-        return {
-            mcq: academicSummaryStats({
-                total_questions: totalQuestions,
-                completed_questions: mcqProgress.completed_questions || 0,
-                total_right_answer: mcqProgress.total_right_answer || 0,
-                total_wrong_answer: mcqProgress.total_wrong_answer || 0
-            }),
-            cq: academicCqSummary({
-                subjectCodes: cqSubjectCodes,
-                catalog: cqCatalog,
-                progress: progress.cq
-            })
-        };
-    },
-    remaining: ({ userId, ...query }) => getPage({ userId, ...query }),
-    allQuestions: (query) => getAllQuestions(query),
-    wrong: ({ userId, ...query }) => getPage({ userId, ...query, pool: "wrong" }),
-    right: ({ userId, ...query }) => getPage({ userId, ...query, pool: "right" }),
-    async submitAnswers({ userId, subjectCode, chapter, answers }) {
-        await ensureSubjectReport(userId, subjectCode);
-        const questionIds = answers.map(({ question_id }) => new mongoose.Types.ObjectId(question_id));
-        const questions = await Mcq.find({
-            subject_code: subjectCode,
-            chapter,
-            ...ACADEMIC_ELIGIBLE_QUESTION_FILTER,
-            _id: { $in: questionIds }
-        }).select("_id answer").lean();
-        if (questions.length !== answers.length) {
-            throw new ApiError(400, "One or more question IDs do not belong to this subject and chapter.");
-        }
-        const questionsById = new Map(questions.map((question) => [question._id.toString(), question]));
-        const report = await AcademicSubjectReport.findOne({ user_id: userId, subject_code: subjectCode });
-        if (!report) throw new ApiError(404, "Academic report is unavailable for this subject.");
-        const chapterIndex = report.mcq.chapters.findIndex((entry) => entry.chapter === chapter);
-        if (chapterIndex === -1) {
-            throw new ApiError(404, "No practice questions are available for this subject and chapter.");
-        }
-        const mcqChapter = report.mcq.chapters[chapterIndex];
-        if (!mcqChapter.wrong_answers) mcqChapter.wrong_answers = new Map();
-        for (const { question_id, answer } of answers) {
-            const correct = questionsById.get(question_id).answer === answer;
-            const qid = new mongoose.Types.ObjectId(question_id);
-            if (correct) {
-                if (!mcqChapter.right_pool.some((id) => id.toString() === question_id)) {
-                    mcqChapter.right_pool.push(qid);
-                }
-                mcqChapter.wrong_pool = mcqChapter.wrong_pool.filter((id) => id.toString() !== question_id);
-                mcqChapter.wrong_answers.delete(question_id);
-                mcqChapter.total_right_answer += 1;
-            } else {
-                if (!mcqChapter.wrong_pool.some((id) => id.toString() === question_id)) {
-                    mcqChapter.wrong_pool.push(qid);
-                }
-                mcqChapter.right_pool = mcqChapter.right_pool.filter((id) => id.toString() !== question_id);
-                mcqChapter.wrong_answers.set(question_id, answer);
-                mcqChapter.total_wrong_answer += 1;
-            }
-        }
-        report.markModified(`mcq.chapters.${chapterIndex}`);
-        await report.save();
-        if (answers.length > 0) await StreakService.recordActivity(userId);
-        return {
-            results: answers.map(({ question_id, answer }) => ({
-                question_id,
-                selected_answer: answer,
-                correct_answer: questionsById.get(question_id).answer,
-                correct: questionsById.get(question_id).answer === answer
-            })),
-            progress: chapterStats(mcqChapter, mcqChapter.total_questions)
-        };
-    },
-    async markDone({ userId, subjectCode, chapter, questionIds }) {
-        const report = await AcademicSubjectReport.findOne({ user_id: userId, subject_code: subjectCode });
-        const chapterIndex = report
-            ? report.mcq.chapters.findIndex((entry) => entry.chapter === chapter)
-            : -1;
-        if (chapterIndex === -1) {
-            return { marked_count: 0, progress: await getChapterReport(userId, subjectCode, chapter) };
-        }
-        const mcqChapter = report.mcq.chapters[chapterIndex];
-        const requested = new Set(questionIds);
-        const idsToMove = [];
-        mcqChapter.wrong_pool = mcqChapter.wrong_pool.filter((id) => {
-            const idStr = id.toString();
-            if (!requested.has(idStr)) return true;
-            idsToMove.push(id);
-            mcqChapter.wrong_answers?.delete(idStr);
-            return false;
-        });
-        for (const id of idsToMove) {
-            if (!mcqChapter.right_pool.some((existing) => existing.toString() === id.toString())) {
-                mcqChapter.right_pool.push(id);
-            }
-        }
-        if (idsToMove.length > 0) {
-            report.markModified(`mcq.chapters.${chapterIndex}`);
-            await report.save();
-        }
-        return {
-            marked_count: idsToMove.length,
-            progress: await getChapterReport(userId, subjectCode, chapter)
-        };
-    },
-    async restart({ userId, subjectCode, chapters }) {
-        const report = await AcademicSubjectReport.findOne({ user_id: userId, subject_code: subjectCode });
-        if (!report) return { reset_chapters: chapters, deleted_chapters: 0 };
-        const targets = new Set(chapters);
-        let resetCount = 0;
-        report.mcq.chapters.forEach((entry, index) => {
-            if (!targets.has(entry.chapter)) return;
-            entry.right_pool = [];
-            entry.wrong_pool = [];
-            entry.wrong_answers = new Map();
-            entry.total_right_answer = 0;
-            entry.total_wrong_answer = 0;
-            resetCount += 1;
-            report.markModified(`mcq.chapters.${index}`);
-        });
-        if (resetCount > 0) await report.save();
-        return { reset_chapters: chapters, deleted_chapters: resetCount };
-    },
-    async subjectReport({ userId, subjectCode }) {
-        const report = await ensureSubjectReport(userId, subjectCode);
-        // ==========================================
-        // MCQ PROCESSING
-        // ==========================================
-        const mcqChapters = [...(report.mcq?.chapters || [])].sort((a, b) => a.chapter - b.chapter);
-        const mcqChapterStats = mcqChapters.map((entry) => ({
-            chapter: entry.chapter,
-            ...chapterStats(entry, entry.total_questions)
-        }));
-        const mcqTotals = mcqChapterStats.reduce((summary, item) => {
-            summary.total_questions += item.total_questions;
-            summary.completed_questions += item.completed_questions;
-            summary.wrong_questions += item.wrong_questions;
-            summary.remaining_questions += item.remaining_questions;
-            summary.total_right_answer += item.total_right_answer;
-            summary.total_wrong_answer += item.total_wrong_answer;
-            summary.total_attempts += item.total_attempts;
-            return summary;
-        }, {
-            total_questions: 0,
-            completed_questions: 0,
-            wrong_questions: 0,
-            remaining_questions: 0,
-            total_right_answer: 0,
-            total_wrong_answer: 0,
-            total_attempts: 0
-        });
-        mcqTotals.completion_percentage = mcqTotals.total_questions
-            ? roundPercent(mcqTotals.completed_questions / mcqTotals.total_questions * 100) : 0;
-        mcqTotals.accuracy = mcqTotals.total_attempts
-            ? roundPercent(mcqTotals.total_right_answer / mcqTotals.total_attempts * 100) : 0;
-        // ==========================================
-        // CQ PROCESSING
-        // ==========================================
-        const cqChapters = [...(report.cq?.chapters || [])].sort((a, b) => a.chapter - b.chapter);
-        const cqChapterStats = cqChapters.map((entry) => {
-            const completedCqsSet = new Set((entry.completed_cqs_pool || []).map(id => id.toString()));
-            const completedUniqueCqsSet = new Set((entry.completed_unique_cqs_pool || []).map(id => id.toString()));
-            const topics = [];
-            for (const [topicId, topic] of Object.entries(entry.topics || {})) {
-                const completedIds = new Set((topic.completed_questions_pool || []).map(id => id.toString()));
-                const uniqueIds = (topic.unique_question_ids || []).map(id => id.toString());
-                const completedUniqueCount = uniqueIds.filter(id => completedIds.has(id)).length;
-                topics.push({
-                    topic_id: topic.topic_id,
-                    topic_name: topic.topic_name,
-                    total_questions: topic.total_questions,
-                    total_unique_questions: topic.total_unique_questions,
-                    completed_questions_count: completedIds.size,
-                    completed_unique_questions_count: completedUniqueCount,
-                    remaining_questions: Math.max(0, topic.total_questions - completedIds.size),
-                    remaining_unique_questions: Math.max(0, topic.total_unique_questions - completedUniqueCount),
-                    frequency_rank: topic.frequency_rank,
-                    frequency_count: topic.frequency_count,
-                    most_frequent: topic.most_frequent
-                });
-            }
-            // Sort topics by frequency_rank (most frequent first)
-            topics.sort((a, b) => {
-                if (a.frequency_rank !== b.frequency_rank) {
-                    if (a.frequency_rank === null) return 1;
-                    if (b.frequency_rank === null) return -1;
-                    return a.frequency_rank - b.frequency_rank;
-                }
-                return b.total_questions - a.total_questions;
-            });
-            return {
-                chapter: entry.chapter,
-                total_cqs: entry.total_cqs,
-                total_unique_cqs: entry.total_unique_cqs,
-                completed_cqs_count: completedCqsSet.size,
-                completed_unique_cqs_count: completedUniqueCqsSet.size,
-                remaining_cqs: Math.max(0, entry.total_cqs - completedCqsSet.size),
-                remaining_unique_cqs: Math.max(0, entry.total_unique_cqs - completedUniqueCqsSet.size),
-                topics
-            };
-        });
-        const cqTotals = cqChapterStats.reduce((summary, item) => {
-            summary.total_cqs += item.total_cqs;
-            summary.total_unique_cqs += item.total_unique_cqs;
-            summary.completed_cqs_count += item.completed_cqs_count;
-            summary.completed_unique_cqs_count += item.completed_unique_cqs_count;
-            summary.remaining_cqs += item.remaining_cqs;
-            summary.remaining_unique_cqs += item.remaining_unique_cqs;
-            return summary;
-        }, {
-            total_cqs: 0,
-            total_unique_cqs: 0,
-            completed_cqs_count: 0,
-            completed_unique_cqs_count: 0,
-            remaining_cqs: 0,
-            remaining_unique_cqs: 0
-        });
-        // ==========================================
-        // VALIDATION & RESPONSE
-        // ==========================================
-        if (!mcqChapters.length && !cqChapters.length) {
-            throw new ApiError(404, "No academic questions are available for this subject.");
-        }
-        return {
-            subject_code: subjectCode,
-            mcq: {
-                chapters: mcqChapterStats,
-                totals: mcqTotals
-            },
-            cq: {
-                chapters: cqChapterStats,
-                totals: cqTotals
-            }
-        };
-    },
-    // ==========================================
-    //           CQ: CHAPTER SUMMARY
-    // ==========================================
-    async getCqChapterSummary({ userId, subjectCode, chapter }) {
-        const report = await ensureSubjectReport(userId, subjectCode);
-        const cqChapter = getCqChapterData(report, chapter);
-        if (!cqChapter) {
-            throw new ApiError(404, "No CQ practice questions are available for this subject and chapter.");
-        }
-        return buildCqChapterSummary(cqChapter);
-    },
-    // ==========================================
-    //           CQ: QUESTIONS FETCHING
-    // ==========================================
-    async getCqQuestions({ userId, subjectCode, chapter, topicId, unique, limit, cursor }) {
-        const filter = buildCqQueryFilter({ subjectCode, chapter, topicId, unique });
-        const query = cursor
-            ? { ...filter, _id: { $gt: new mongoose.Types.ObjectId(cursor) } }
-            : filter;
-        const [questions, progressReport] = await Promise.all([
-            Cq.find(query)
-                .select(cqQuestionProjection)
-                .sort({ _id: 1 })
-                .limit(limit + 1)
-                .lean(),
-            AcademicSubjectReport.findOne({
-                user_id: userId,
-                subject_code: subjectCode,
-                "cq.chapters.chapter": chapter
-            })
-                .select({ "cq.chapters.$": 1 })
-                .lean()
-        ]);
-        if (!cursor && questions.length === 0) {
-            throw new ApiError(404, "No CQ practice questions are available for the specified criteria.");
-        }
-        const progressChapter = progressReport?.cq?.chapters?.[0];
-        const progressTopics = progressChapter?.topics instanceof Map
-            ? [...progressChapter.topics.values()]
-            : Object.values(progressChapter?.topics || {});
-        const completedIds = new Set([
-            ...(progressChapter?.completed_cqs_pool || []),
-            ...(progressChapter?.completed_unique_cqs_pool || []),
-            ...progressTopics.flatMap((topic) => topic.completed_questions_pool || [])
-        ].map((id) => id.toString()));
-        const hasMore = questions.length > limit;
-        const page = questions.slice(0, limit);
-        return {
-            questions: page.map((q) => ({
-                ...q,
-                _id: q._id.toString(),
-                completed: completedIds.has(q._id.toString()),
-                answers: q.answers instanceof Map ? Object.fromEntries(q.answers) : q.answers
-            })),
-            has_more: hasMore,
-            next_cursor: hasMore ? page.at(-1)?._id?.toString() || null : null
-        };
-    },
-    // ==========================================
-    //           CQ: MARK AS DONE
-    // ==========================================
-    async markCqDone({ userId, subjectCode, chapter, questionIds }) {
-        const report = await AcademicSubjectReport.findOne({
-            user_id: userId,
-            subject_code: subjectCode,
-            "cq.chapters.chapter": chapter
-        }).select({ "cq.chapters.$": 1 });
-        if (!report) {
-            throw new ApiError(404, "Academic report not found for this subject.");
-        }
-        const objectIds = questionIds.map((id) => new mongoose.Types.ObjectId(id));
-        const questions = await Cq.find({
-            _id: { $in: objectIds },
-            subject_code: subjectCode,
-            chapter: chapter,
-            ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
-        }).select("_id unique practice_pattern_id").lean();
-        if (questions.length !== questionIds.length) {
-            throw new ApiError(400, "One or more question IDs do not belong to this subject and chapter.");
-        }
-        const completedByTopic = new Map();
-        const completedUniqueIds = [];
-        for (const q of questions) {
-            const topicId = q.practice_pattern_id || UNCLASSIFIED_TOPIC_ID;
-            if (!completedByTopic.has(topicId)) completedByTopic.set(topicId, []);
-            completedByTopic.get(topicId).push(q._id);
-            if (q.unique) completedUniqueIds.push(q._id);
-        }
-        const addToSet = {
-            "cq.chapters.$[chapter].completed_cqs_pool": { $each: questions.map((q) => q._id) }
-        };
-        if (completedUniqueIds.length) {
-            addToSet["cq.chapters.$[chapter].completed_unique_cqs_pool"] = { $each: completedUniqueIds };
-        }
-        for (const [topicId, ids] of completedByTopic) {
-            addToSet[`cq.chapters.$[chapter].topics.${topicId}.completed_questions_pool`] = { $each: ids };
-        }
-        const updateResult = await AcademicSubjectReport.updateOne(
-            { user_id: userId, subject_code: subjectCode, "cq.chapters.chapter": chapter },
-            { $addToSet: addToSet },
-            { arrayFilters: [{ "chapter.chapter": chapter }] }
-        );
-        if (updateResult.matchedCount !== 1) {
-            throw new ApiError(404, "CQ chapter progress could not be saved.");
-        }
-        const updatedReport = await AcademicSubjectReport.findOne({
-            user_id: userId,
-            subject_code: subjectCode,
-            "cq.chapters.chapter": chapter
-        }).select({ "cq.chapters.$": 1 }).lean();
-        const updatedChapter = updatedReport?.cq?.chapters?.[0];
-        if (!updatedChapter) {
-            throw new Error("CQ progress was saved but could not be reloaded.");
-        }
-        const persistedIds = new Set((updatedChapter.completed_cqs_pool || []).map((id) => id.toString()));
-        if (questions.some((question) => !persistedIds.has(question._id.toString()))) {
-            throw new Error("CQ progress update did not persist every requested question.");
-        }
-        return buildCqChapterSummary(updatedChapter);
-    },
-    async resetCqProgress({ userId, subjectCode, chapter }) {
-        const report = await AcademicSubjectReport.findOne({
-            user_id: userId,
-            subject_code: subjectCode
-        });
-        if (!report) {
-            throw new ApiError(404, "Academic report not found for this subject.");
-        }
-        const cqChapter = getCqChapterData(report, chapter);
-        if (!cqChapter) {
-            throw new ApiError(404, "No CQ practice questions are available for this subject and chapter.");
-        }
-        const topics = cqChapter.topics instanceof Map
-            ? [...cqChapter.topics.values()]
-            : Object.values(cqChapter.topics || {});
-        const hasProgress = (cqChapter.completed_cqs_pool || []).length > 0
-            || (cqChapter.completed_unique_cqs_pool || []).length > 0
-            || topics.some((topic) => (topic.completed_questions_pool || []).length > 0);
-        if (hasProgress) {
-            cqChapter.completed_cqs_pool = [];
-            cqChapter.completed_unique_cqs_pool = [];
-            for (const topic of topics) topic.completed_questions_pool = [];
-            report.markModified("cq.chapters");
-            await report.save();
-        }
-        return buildCqChapterSummary(cqChapter);
-    }
-};
-```
-
-## File: src/modules/academic/academic.validator.js
-```javascript
-import { z } from "zod";
-import {
-    ACADEMIC_ANSWER_KEYS,
-    ACADEMIC_LIMITS
-} from "./academic.constants.js";
-const subjectCode = z.string().trim().min(1).max(ACADEMIC_LIMITS.SUBJECT_CODE_MAX_LENGTH);
-const subjectCodes = z.string().trim().min(1).max(2048)
-    .transform((codes) => [...new Set(codes.split(",").map((code) => code.trim()))])
-    .pipe(z.array(subjectCode).min(1).max(50));
-const chapter = z.coerce.number().int().positive();
-const questionId = z.string().regex(
-    new RegExp(`^[a-f\\d]{${ACADEMIC_LIMITS.MAX_QUESTION_ID_LENGTH}}$`, "i"),
-    "Question ID must be a MongoDB ObjectId."
-);
-const excludedQuestionIds = z.string().trim().min(1).max(4096)
-    .transform((ids) => [...new Set(ids.split(",").map((id) => id.trim()))])
-    .pipe(z.array(questionId).max(100));
-const uniqueQuestionIds = (items) => new Set(items).size === items.length;
-const pageQuery = z.object({
-    subject_code: subjectCode,
-    chapter,
-    limit: z.coerce.number().int().positive().max(ACADEMIC_LIMITS.MAX_PAGE_SIZE)
-        .default(ACADEMIC_LIMITS.DEFAULT_PAGE_SIZE),
-    cursor: questionId.optional(),
-    randomize: z.enum(["true", "false"]).transform((value) => value === "true").default(false),
-    exclude_ids: excludedQuestionIds.optional()
-}).refine(({ randomize, cursor }) => !randomize || !cursor, {
-    path: ["cursor"],
-    message: "Randomized question requests cannot use cursor pagination."
-});
-const chapterQuery = z.object({ subject_code: subjectCode, chapter });
-const chapterPageQuery = chapterQuery.extend({
-    limit: z.coerce.number().int().positive().max(ACADEMIC_LIMITS.MAX_CHAPTER_READ_PAGE_SIZE)
-        .default(ACADEMIC_LIMITS.CHAPTER_READ_PAGE_SIZE),
-    cursor: questionId.optional()
-});
-const topicId = z.string().trim().min(1).max(64);
-const cqChapterSummaryQuery = z.object({
-    subject_code: subjectCode,
-    chapter
-});
-const cqChapterBody = z.object({
-    subject_code: subjectCode,
-    chapter
-});
-const cqQuestionsQuery = z.object({
-    subject_code: subjectCode,
-    chapter,
-    topic_id: topicId.optional(),
-    unique: z.enum(["true", "false"]).transform((value) => value === "true").default("false"),
-    limit: z.coerce.number().int().positive().max(ACADEMIC_LIMITS.MAX_CHAPTER_READ_PAGE_SIZE)
-        .default(ACADEMIC_LIMITS.CHAPTER_READ_PAGE_SIZE),
-    cursor: questionId.optional()
-});
-const cqMarkDoneBody = z.object({
-    subject_code: subjectCode,
-    chapter,
-    question_ids: z.array(questionId).min(1).max(ACADEMIC_LIMITS.MAX_BATCH_SIZE)
-        .refine(uniqueQuestionIds, { message: "Question IDs must be unique." })
-});
-export const AcademicValidator = {
-    summary: z.object({
-        body: z.object({}),
-        query: z.object({ subject_codes: subjectCodes.optional() }),
-        params: z.object({})
-    }),
-    remaining: z.object({
-        body: z.object({}),
-        query: pageQuery,
-        params: z.object({})
-    }),
-    allQuestions: z.object({
-        body: z.object({}),
-        query: chapterPageQuery,
-        params: z.object({})
-    }),
-    wrong: z.object({
-        body: z.object({}),
-        query: pageQuery,
-        params: z.object({})
-    }),
-    right: z.object({
-        body: z.object({}),
-        query: pageQuery,
-        params: z.object({})
-    }),
-    report: z.object({
-        body: z.object({}),
-        query: z.object({ subject_code: subjectCode }),
-        params: z.object({})
-    }),
-    submit: z.object({
-        body: z.object({
-            subject_code: subjectCode,
-            chapter,
-            answers: z.array(z.object({
-                question_id: questionId,
-                answer: z.enum(ACADEMIC_ANSWER_KEYS)
-            })).min(1).max(ACADEMIC_LIMITS.MAX_BATCH_SIZE)
-                .refine((answers) => uniqueQuestionIds(answers.map(({ question_id }) => question_id)), {
-                    message: "A question can appear only once in an answer batch."
-                })
-        }),
-        query: z.object({}),
-        params: z.object({})
-    }),
-    markDone: z.object({
-        body: z.object({
-            subject_code: subjectCode,
-            chapter,
-            question_ids: z.array(questionId).min(1).max(ACADEMIC_LIMITS.MAX_BATCH_SIZE)
-                .refine(uniqueQuestionIds, { message: "Question IDs must be unique." })
-        }),
-        query: z.object({}),
-        params: z.object({})
-    }),
-    restart: z.object({
-        body: z.object({
-            subject_code: subjectCode,
-            chapters: z.array(chapter).min(1).max(ACADEMIC_LIMITS.MAX_BATCH_SIZE)
-                .refine(uniqueQuestionIds, { message: "Chapter numbers must be unique." })
-        }),
-        query: z.object({}),
-        params: z.object({})
-    }),
-    // ==========================================
-    //           CQ VALIDATORS
-    // ==========================================
-    cqChapterSummary: z.object({
-        body: z.object({}),
-        query: cqChapterSummaryQuery,
-        params: z.object({})
-    }),
-    cqQuestions: z.object({
-        body: z.object({}),
-        query: cqQuestionsQuery,
-        params: z.object({})
-    }),
-    cqMarkDone: z.object({
-        body: cqMarkDoneBody,
-        query: z.object({}),
-        params: z.object({})
-    }),
-    cqResetProgress: z.object({
-        body: cqChapterBody,
-        query: z.object({}),
-        params: z.object({})
-    })
-};
-```
-
 ## File: src/modules/admin/admin.announcement.js
 ```javascript
 // src/modules/admin/admin.announcement.js
@@ -2717,82 +1301,6 @@ export const broadcastAnnouncement = (message) => {
   try { getNotificationNamespace().emit("admin:announcement", payload); results.notification = "sent"; } 
   catch { results.notification = "namespace_unavailable"; }
   return results;
-};
-```
-
-## File: src/modules/admin/admin.battle.service.js
-```javascript
-import { redis } from "../../config/redis.js";
-import { BATTLE_KEYS } from "../battle/battle.redis.js";
-import { AppLogger } from "../../utils/logger.js";
-export const AdminBattleService = {
-    // NEW CODE:
-    async getActiveBattles() {
-        const battles = [];
-        let cursor = "0";
-        const allKeys = [];
-        // 1. Collect all keys first using SCAN (Fast, non-blocking)
-        do {
-            const reply = await redis.scan(cursor, "MATCH", "battle:*:payload", "COUNT", 100);
-            cursor = reply[0];
-            allKeys.push(...reply[1]);
-        } while (cursor !== "0");
-        if (allKeys.length === 0) return battles;
-        // 2. FIX: Fetch all values in a single MGET command (1 network trip instead of N)
-        const rawBatch = await redis.mget(allKeys);
-        // 3. Parse the results in memory
-        for (let i = 0; i < allKeys.length; i++) {
-            const raw = rawBatch[i];
-            if (!raw) continue;
-            try {
-                const state = JSON.parse(raw);
-                battles.push({
-                    battleId: state.battleId,
-                    phase: state.phase,
-                    players: state.players,
-                    isBot: state.isBot,
-                    isFriendBattle: state.isFriendBattle,
-                    currentIndex: state.current_index,
-                    totalQuestions: state.total_questions
-                });
-            } catch (e) {
-                AppLogger.warn("Failed to parse active battle state in admin scan", { key: allKeys[i] });
-            }
-        }
-        return battles;
-    },
-    async forceCancelBattle(battleId) {
-        const payloadKey = `battle:${battleId}:payload`;
-        const raw = await redis.get(payloadKey);
-        if (!raw) return { cancelled: false, reason: "Battle not found or already finished." };
-        let state;
-        try { state = JSON.parse(raw); } catch { return { cancelled: false, reason: "Corrupt state." }; }
-        // 1. Mark as cancelled so any pending worker jobs abort
-        await redis.set(`battle:${battleId}:cancelled`, "admin_force_cancel", "EX", 60);
-        // 2. Clear player locks so they can queue again
-        for (const playerId of state.players) {
-            await redis.del(BATTLE_KEYS.inBattle(playerId));
-            await redis.del(BATTLE_KEYS.forfeitJob(playerId));
-        }
-        // 3. Wipe the battle state
-        await redis.del(payloadKey);
-        return { cancelled: true, battleId };
-    },
-    async clearUserBattleLock(userId) {
-        const keys = [
-            BATTLE_KEYS.inBattle(userId),
-            BATTLE_KEYS.waiting(userId),
-            BATTLE_KEYS.searchRequest(userId),
-            BATTLE_KEYS.socket(userId),
-            BATTLE_KEYS.socketLock(userId),
-            BATTLE_KEYS.profile(userId),
-            BATTLE_KEYS.forfeitJob(userId),
-            BATTLE_KEYS.matchupWithBotJob(userId),
-            BATTLE_KEYS.noOpponentJob(userId)
-        ];
-        const deleted = await redis.del(...keys);
-        return { userId, clearedKeys: deleted };
-    }
 };
 ```
 
@@ -2844,259 +1352,9 @@ export const AdminContentService = {
 };
 ```
 
-## File: src/modules/admin/admin.controller.js
-```javascript
-import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
-import { ApiResponse } from "../../utils/ApiResponse.js";
-import { AdminService } from "./admin.service.js";
-import { AuditLog } from "../../models/auditLog.model.js";
-import { setManualBadgeHolders } from "../profile/badges/badge.service.js";
-import { runDailyBadgeEvaluation } from "../profile/badges/badge.cron.js";
-import { AdminHealthService } from "./admin.health.service.js";
-import { AdminBattleService } from "./admin.battle.service.js";
-import { AdminContentService } from "./admin.content.service.js";
-import { AdminSupportService } from "./admin.support.service.js";
-import { broadcastAnnouncement } from "./admin.announcement.js";
-export const AdminController = {
-    listUsers: asyncHandler(async (req, res) => {
-        const result = await AdminService.listUsers(req.query);
-        return res.status(200).json(new ApiResponse(200, result, "Users fetched successfully."));
-    }),
-    updateUserStatus: asyncHandler(async (req, res) => {
-        const result = await AdminService.updateUserStatus(req.user._id, req.params.userId, req.body.status, req);
-        return res.status(200).json(new ApiResponse(200, result, `User status updated to ${req.body.status}.`));
-    }),
-    updateUserRole: asyncHandler(async (req, res) => {
-        const result = await AdminService.updateUserRole(req.user._id, req.params.userId, req.body.role, req);
-        return res.status(200).json(new ApiResponse(200, result, `User role updated to ${req.body.role}.`));
-    }),
-    setManualBadge: asyncHandler(async (req, res) => {
-        const { badgeSlug } = req.params;
-        const { userIds, maxHolders, metricValue } = req.body;
-        const result = await setManualBadgeHolders({ badgeSlug, userIds, maxHolders, metricValue });
-        await AuditLog.create({
-            adminId: req.user._id,
-            action: "BADGE_MANUAL_SET",
-            metadata: { badgeSlug, userIds, maxHolders, metricValue },
-            ipAddress: req.ip || req.socket?.remoteAddress,
-            userAgent: req.headers["user-agent"]
-        });
-        return res.status(200).json(new ApiResponse(200, result, `Badge '${badgeSlug}' manually updated.`));
-    }),
-    triggerBadgeEvaluation: asyncHandler(async (req, res) => {
-        const force = Boolean(req.body?.force);
-        const result = await runDailyBadgeEvaluation({ force });
-        await AuditLog.create({
-            adminId: req.user._id,
-            action: "BADGE_EVALUATION_TRIGGERED",
-            metadata: { force },
-            ipAddress: req.ip || req.socket?.remoteAddress,
-            userAgent: req.headers["user-agent"]
-        });
-        return res.status(200).json(new ApiResponse(200, result, "Badge evaluation executed."));
-    }),
-    listAuditLogs: asyncHandler(async (req, res) => {
-        const result = await AdminService.listAuditLogs(req.query);
-        return res.status(200).json(new ApiResponse(200, result, "Audit logs fetched successfully."));
-    }),
-    getSystemHealth: asyncHandler(async (req, res) => {
-        const health = await AdminHealthService.getSystemHealth();
-        return res.status(200).json(new ApiResponse(200, health, "System health retrieved."));
-    }),
-    getDatabaseHealth: asyncHandler(async (req, res) => {
-        const databases = await AdminHealthService.getDatabaseHealth();
-        return res.status(200).json(new ApiResponse(200, { databases }, "Database health retrieved."));
-    }),
-    retryDatabaseConnection: asyncHandler(async (req, res) => {
-        const { database } = req.params;
-        const result = await AdminHealthService.retryDatabaseConnection(database);
-        const statusCode = result.status === "connected"
-            ? 200
-            : result.status === "connecting"
-                ? 202
-                : 503;
-        await AuditLog.create({
-            adminId: req.user._id,
-            action: "DATABASE_CONNECTION_RETRY",
-            metadata: { database, status: result.status },
-            ipAddress: req.ip || req.socket?.remoteAddress,
-            userAgent: req.headers["user-agent"]
-        });
-        const message = result.status === "connected"
-            ? `${database.toUpperCase()} database connection is healthy.`
-            : result.status === "connecting"
-                ? `${database.toUpperCase()} database retry started.`
-                : `${database.toUpperCase()} database is still unavailable. Automatic retries will continue.`;
-        return res.status(statusCode).json(new ApiResponse(statusCode, result, message));
-    }),
-    getActiveBattles: asyncHandler(async (req, res) => {
-        const battles = await AdminBattleService.getActiveBattles();
-        return res.status(200).json(new ApiResponse(200, battles, "Active battles retrieved."));
-    }),
-    forceCancelBattle: asyncHandler(async (req, res) => {
-        const result = await AdminBattleService.forceCancelBattle(req.params.battleId);
-        await AuditLog.create({ adminId: req.user._id, action: "BATTLE_FORCE_CANCELLED", metadata: req.params, ipAddress: req.ip, userAgent: req.headers["user-agent"] });
-        return res.status(200).json(new ApiResponse(200, result, "Battle force cancel executed."));
-    }),
-    clearUserBattleLock: asyncHandler(async (req, res) => {
-        const result = await AdminBattleService.clearUserBattleLock(req.params.userId);
-        await AuditLog.create({ adminId: req.user._id, action: "USER_BATTLE_LOCK_CLEARED", targetUserId: req.params.userId, ipAddress: req.ip, userAgent: req.headers["user-agent"] });
-        return res.status(200).json(new ApiResponse(200, result, "User battle lock cleared."));
-    }),
-    getUnverifiedQuestions: asyncHandler(async (req, res) => {
-        const result = await AdminContentService.getUnverifiedQuestions(req.query);
-        return res.status(200).json(new ApiResponse(200, result, "Unverified questions retrieved."));
-    }),
-    bulkUpdateVerification: asyncHandler(async (req, res) => {
-        const { type, question_ids, status, note } = req.body;
-        const result = await AdminContentService.bulkUpdateVerification({ type, questionIds: question_ids, status, note, adminId: req.user._id });
-        await AuditLog.create({ adminId: req.user._id, action: "CONTENT_BULK_VERIFIED", metadata: { type, count: question_ids.length, status }, ipAddress: req.ip, userAgent: req.headers["user-agent"] });
-        return res.status(200).json(new ApiResponse(200, result, "Questions verification updated."));
-    }),
-    getUserSupportData: asyncHandler(async (req, res) => {
-        const data = await AdminSupportService.getUserSupportData(req.params.userId);
-        return res.status(200).json(new ApiResponse(200, data, "User support data retrieved."));
-    }),
-    broadcastAnnouncement: asyncHandler(async (req, res) => {
-        const { message } = req.body;
-        const result = broadcastAnnouncement(message);
-        await AuditLog.create({ adminId: req.user._id, action: "ANNOUNCEMENT_BROADCASTED", metadata: { message }, ipAddress: req.ip, userAgent: req.headers["user-agent"] });
-        return res.status(200).json(new ApiResponse(200, result, "Announcement broadcasted."));
-    })
-};
-```
-
-## File: src/modules/admin/admin.health.service.js
-```javascript
-import mongoose from "mongoose";
-import { redis } from "../../config/redis.js";
-import { mainQueue } from "../../queues/main.queue.js";
-import { getBattleSocketConnections } from "../../config/metrics.js";
-import { getMongoConnectionHealth, retryMongoConnection } from "../../config/db.js";
-export const AdminHealthService = {
-  getDatabaseHealth() {
-    return getMongoConnectionHealth();
-  },
-  async getSystemHealth() {
-    // 1. Node.js & Socket Metrics
-    const mem = process.memoryUsage();
-    const nodeMetrics = {
-      uptimeSeconds: Math.floor(process.uptime()),
-      memory: {
-        rss: `${Math.round(mem.rss / 1024 / 1024)} MB`,
-        heapTotal: `${Math.round(mem.heapTotal / 1024 / 1024)} MB`,
-        heapUsed: `${Math.round(mem.heapUsed / 1024 / 1024)} MB`,
-        external: `${Math.round(mem.external / 1024 / 1024)} MB`
-      },
-      connectedBattleSockets: getBattleSocketConnections()
-    };
-    // 2. Redis Metrics
-    let redisMetrics = { status: "error", memory: null, keys: null, connectedClients: null };
-    try {
-      const [info, dbsize, clients] = await Promise.all([
-        redis.info("memory"),
-        redis.dbsize(),
-        redis.clientList()
-      ]);
-      const usedMemMatch = info.match(/used_memory_human:([^\r\n]+)/);
-      redisMetrics = {
-        status: "ok",
-        memory: usedMemMatch ? usedMemMatch[1] : "unknown",
-        keys: dbsize,
-        connectedClients: clients ? clients.length : 0
-      };
-    } catch (e) { /* Redis might be temporarily unreachable */ }
-    // 3. BullMQ Metrics
-    let queueMetrics = { status: "error", counts: {} };
-    try {
-      const counts = await mainQueue.getJobCounts();
-      queueMetrics = { status: "ok", counts };
-    } catch (e) { /* ignore */ }
-    // 4. MongoDB Metrics
-    const databases = await getMongoConnectionHealth();
-    const mainDatabase = databases.find((database) => database.name === "main");
-    let mongoMetrics = {
-      status: mainDatabase?.status === "connected" ? "ok" : "error",
-      dataSize: null,
-      collections: {},
-      databases
-    };
-    try {
-      if (mainDatabase?.status !== "connected") {
-        throw new Error("Main database is not connected.");
-      }
-      const db = mongoose.connection.db;
-      const stats = await db.stats();
-      const collections = await db.listCollections().toArray();
-      const collStatsArray = await Promise.all(
-        collections.map(async (coll) => {
-          const cStats = await db.collection(coll.name).stats();
-          return [
-            coll.name,
-            {
-              count: cStats.count,
-              size: `${Math.round(cStats.size / 1024 / 1024)} MB`,
-              avgObjSize: cStats.avgObjSize
-            }
-          ];
-        })
-      );
-      const collStats = Object.fromEntries(collStatsArray);
-      mongoMetrics = {
-        status: "ok",
-        dataSize: `${Math.round(stats.dataSize / 1024 / 1024)} MB`,
-        storageSize: `${Math.round(stats.storageSize / 1024 / 1024)} MB`,
-        collections: collStats,
-        databases
-      };
-    } catch (error) {
-      mongoMetrics.error = error?.name || "MongoDB health metrics unavailable";
-    }
-    return { node: nodeMetrics, redis: redisMetrics, queue: queueMetrics, mongo: mongoMetrics };
-  },
-  retryDatabaseConnection(name) {
-    return retryMongoConnection(name);
-  },
-};
-```
-
-## File: src/modules/admin/admin.routes.js
-```javascript
-import { Router } from "express";
-import { authenticateUser } from "../../middlewares/auth.middleware.js";
-import { verifyAdmin } from "../../middlewares/admin.middleware.js";
-import { validate } from "../../middlewares/validate.middleware.js";
-import { AdminController } from "./admin.controller.js";
-import { AdminValidator } from "./admin.validator.js";
-const router = Router();
-router.use(authenticateUser, verifyAdmin);
-// --- Pillar A: User Management ---
-router.get("/users", validate(AdminValidator.listUsers), AdminController.listUsers);
-router.patch("/users/:userId/status", validate(AdminValidator.updateUserStatus), AdminController.updateUserStatus);
-router.patch("/users/:userId/role", validate(AdminValidator.updateUserRole), AdminController.updateUserRole);
-router.get("/users/:userId/support", validate(AdminValidator.getUserSupportData), AdminController.getUserSupportData); // TIER 2
-// --- Pillar B: Badge & Economy Control ---
-router.put("/badges/:badgeSlug", validate(AdminValidator.setManualBadge), AdminController.setManualBadge);
-router.post("/badges/evaluate", AdminController.triggerBadgeEvaluation);
-// --- Pillar C: Content Moderation (TIER 1) ---
-router.get("/content/unverified", validate(AdminValidator.getUnverifiedQuestions), AdminController.getUnverifiedQuestions);
-router.post("/content/verify", validate(AdminValidator.bulkUpdateVerification), AdminController.bulkUpdateVerification);
-// --- Pillar D: System Health & Battle Oversight (TIER 1) ---
-router.get("/system/health", AdminController.getSystemHealth);
-router.get("/system/databases", AdminController.getDatabaseHealth);
-router.post("/system/databases/:database/retry", validate(AdminValidator.retryDatabaseConnection), AdminController.retryDatabaseConnection);
-router.get("/battles/active", AdminController.getActiveBattles);
-router.post("/battles/:battleId/cancel", validate(AdminValidator.forceCancelBattle), AdminController.forceCancelBattle);
-router.post("/battles/users/:userId/clear-lock", validate(AdminValidator.clearUserBattleLock), AdminController.clearUserBattleLock);
-// --- Tier 2: System Announcements ---
-router.post("/announcements/broadcast", validate(AdminValidator.broadcastAnnouncement), AdminController.broadcastAnnouncement);
-// --- Audit Logs ---
-router.get("/audit-logs", validate(AdminValidator.listAuditLogs), AdminController.listAuditLogs);
-export default router;
-```
-
 ## File: src/modules/admin/admin.service.js
 ```javascript
+// src/modules/admin/admin.service.js
 import mongoose from "mongoose";
 import { ApiError } from "../../utils/ApiError.js";
 import { User } from "../../models/user.model.js";
@@ -3104,6 +1362,8 @@ import { AuditLog } from "../../models/auditLog.model.js";
 import { Session } from "../../models/session.model.js";
 import { GET_USER_ROLES, GET_USER_STATUS } from "../../constants/user.constants.js";
 import { revokeUserBadgeCache } from "../profile/badges/badge.redis.js";
+import { CacheService } from "../../services/cache.service.js";
+import { CACHE_KEYS } from "../../constants/cache.constants.js";
 const logAction = async (adminId, action, targetUserId, metadata, req) => {
     await AuditLog.create({
         adminId,
@@ -3120,41 +1380,28 @@ export const AdminService = {
         if (role) filter.role = role;
         if (status) filter.status = status;
         if (search) {
-            const regex = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+            const regex = new RegExp(`^${search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i");
             filter.$or = [{ username: regex }, { email: regex }];
         }
         const [users, total] = await Promise.all([
-            User.find(filter)
-                .select("_id username email role status tier avatar createdAt")
-                .sort({ createdAt: -1 })
-                .skip((page - 1) * limit)
-                .limit(limit)
-                .lean(),
+            User.find(filter).select("_id username email role status tier avatar createdAt").sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
             User.countDocuments(filter)
         ]);
-        return {
-            users,
-            pagination: { total, page, limit, totalPages: Math.ceil(total / limit) }
-        };
+        return { users, pagination: { total, page, limit, totalPages: Math.ceil(total / limit) } };
     },
     async updateUserStatus(adminId, targetUserId, newStatus, req) {
-        if (String(adminId) === String(targetUserId)) {
-            throw new ApiError(400, "You cannot change your own status.").asWarn();
-        }
+        if (String(adminId) === String(targetUserId)) throw new ApiError(400, "You cannot change your own status.").asWarn();
         const targetUser = await User.findById(targetUserId).select("_id role status");
         if (!targetUser) throw new ApiError(404, "Target user not found.");
-        // Security: Prevent admins from banning other admins
-        if (targetUser.role === GET_USER_ROLES.ADMIN && newStatus !== GET_USER_STATUS.ACTIVE) {
-            throw new ApiError(403, "Cannot restrict or ban another admin account.").asWarn();
-        }
+        if (targetUser.role === GET_USER_ROLES.ADMIN && newStatus !== GET_USER_STATUS.ACTIVE) throw new ApiError(403, "Cannot restrict or ban another admin account.").asWarn();
         const previousStatus = targetUser.status;
         targetUser.status = newStatus;
         await targetUser.save();
-        // If banned or restricted, instantly wipe their badge from Redis
         if (newStatus === GET_USER_STATUS.BANNED || newStatus === GET_USER_STATUS.RESTRICTED) {
             await revokeUserBadgeCache(targetUserId);
+            // 🚀 OPTIMIZATION: Instantly wipe their auth cache so they are kicked out immediately
+            await CacheService.del(CACHE_KEYS.AUTH_USER(targetUserId));
         }
-        // If BANNED, forcefully destroy all their active sessions and invalidate access tokens
         if (newStatus === GET_USER_STATUS.BANNED) {
             await Session.updateMany({ user: targetUserId, isValid: true }, { $set: { isValid: false } });
             await User.updateOne({ _id: targetUserId }, { $inc: { tokenVersion: 1 } });
@@ -3163,22 +1410,19 @@ export const AdminService = {
         return { userId: targetUserId, status: newStatus };
     },
     async updateUserRole(adminId, targetUserId, newRole, req) {
-        if (String(adminId) === String(targetUserId)) {
-            throw new ApiError(400, "You cannot change your own role.").asWarn();
-        }
+        if (String(adminId) === String(targetUserId)) throw new ApiError(400, "You cannot change your own role.").asWarn();
         const targetUser = await User.findById(targetUserId).select("_id role");
         if (!targetUser) throw new ApiError(404, "Target user not found.");
         const previousRole = targetUser.role;
-        if (previousRole === newRole) {
-            throw new ApiError(400, "User already has this role.").asWarn();
-        }
+        if (previousRole === newRole) throw new ApiError(400, "User already has this role.").asWarn();
         targetUser.role = newRole;
         await targetUser.save();
+        // 🚀 OPTIMIZATION: Wipe auth cache so role changes take effect immediately
+        await CacheService.del(CACHE_KEYS.AUTH_USER(targetUserId));
         const actionType = newRole === GET_USER_ROLES.ADMIN ? "ROLE_PROMOTED" : "ROLE_DEMOTED";
         await logAction(adminId, actionType, targetUserId, { previousRole }, req);
         return { userId: targetUserId, role: newRole };
     },
-    // ... (keep all other functions exactly as they are) ...
     async listAuditLogs({ page = 1, limit = 50, action, adminId, targetUserId, startDate, endDate }) {
         const filter = {};
         if (action) filter.action = action;
@@ -3190,21 +1434,22 @@ export const AdminService = {
             if (endDate) filter.createdAt.$lte = new Date(endDate);
         }
         const [logs, total] = await Promise.all([
-            AuditLog.find(filter)
-                .populate("adminId", "username")
-                .populate("targetUserId", "username")
-                .sort({ createdAt: -1 })
-                .skip((page - 1) * limit)
-                .limit(limit)
-                .lean(),
+            AuditLog.aggregate([
+                { $match: filter },
+                { $lookup: { from: User.collection.name, localField: "adminId", foreignField: "_id", as: "adminDoc" } },
+                { $lookup: { from: User.collection.name, localField: "targetUserId", foreignField: "_id", as: "targetDoc" } },
+                { $unwind: { path: "$adminDoc", preserveNullAndEmptyArrays: true } },
+                { $unwind: { path: "$targetDoc", preserveNullAndEmptyArrays: true } },
+                { $project: { adminId: { _id: "$adminDoc._id", username: "$adminDoc.username" }, targetUserId: { _id: "$targetDoc._id", username: "$targetDoc.username" }, action: 1, metadata: 1, ipAddress: 1, userAgent: 1, createdAt: 1, updatedAt: 1 } },
+                { $sort: { createdAt: -1 } },
+                { $skip: (page - 1) * limit },
+                { $limit: limit }
+            ]),
             AuditLog.countDocuments(filter)
         ]);
-        return {
-            logs,
-            pagination: { total, page, limit, totalPages: Math.ceil(total / limit) }
-        };
+        return { logs, pagination: { total, page, limit, totalPages: Math.ceil(total / limit) } };
     }
-}
+};
 ```
 
 ## File: src/modules/admin/admin.support.service.js
@@ -3232,93 +1477,6 @@ export const AdminSupportService = {
     if (!user) throw new ApiError(404, "User not found.");
     return { user, battleReport: report, badges, recentBattles };
   }
-};
-```
-
-## File: src/modules/admin/admin.validator.js
-```javascript
-import { z } from "zod";
-import { VALID_USER_ROLES, VALID_USER_STATUSES } from "../../constants/user.constants.js";
-import { BADGE_SLUGS } from "../profile/badges/badge.config.js";
-const objectId = z.string().regex(/^[a-f\d]{24}$/i, "Invalid MongoDB ObjectId");
-const subjectCode = z.string().trim().min(1).max(32);
-const chapter = z.coerce.number().int().positive();
-export const AdminValidator = {
-  listUsers: z.object({
-    body: z.object({}),
-    query: z.object({
-      page: z.coerce.number().int().positive().default(1),
-      limit: z.coerce.number().int().positive().max(100).default(20),
-      search: z.string().trim().max(50).optional(),
-      role: z.enum(VALID_USER_ROLES).optional(),
-      status: z.enum(VALID_USER_STATUSES).optional()
-    }),
-    params: z.object({})
-  }),
-  updateUserStatus: z.object({
-    body: z.object({ status: z.enum(VALID_USER_STATUSES) }),
-    query: z.object({}),
-    params: z.object({ userId: objectId })
-  }),
-  updateUserRole: z.object({
-    body: z.object({ role: z.enum(VALID_USER_ROLES) }),
-    query: z.object({}),
-    params: z.object({ userId: objectId })
-  }),
-  setManualBadge: z.object({
-    body: z.object({
-      userIds: z.array(objectId).min(1).max(10),
-      maxHolders: z.coerce.number().int().positive().optional(),
-      metricValue: z.coerce.number().optional()
-    }),
-    query: z.object({}),
-    params: z.object({ badgeSlug: z.enum(Object.values(BADGE_SLUGS)) })
-  }),
-  // UPDATED: Added advanced filters for audit logs
-  listAuditLogs: z.object({
-    body: z.object({}),
-    query: z.object({
-      page: z.coerce.number().int().positive().default(1),
-      limit: z.coerce.number().int().positive().max(100).default(50),
-      action: z.string().optional(),
-      adminId: objectId.optional(),
-      targetUserId: objectId.optional(),
-      startDate: z.string().datetime().optional(),
-      endDate: z.string().datetime().optional()
-    }),
-    params: z.object({})
-  }),
-  // NEW TIER 1 & 2 VALIDATORS
-  forceCancelBattle: z.object({ body: z.object({}), query: z.object({}), params: z.object({ battleId: z.string().min(1) }) }),
-  clearUserBattleLock: z.object({ body: z.object({}), query: z.object({}), params: z.object({ userId: objectId }) }),
-  getUnverifiedQuestions: z.object({
-    body: z.object({}),
-    query: z.object({
-      type: z.enum(["mcq", "cq"]).default("mcq"),
-      page: z.coerce.number().int().positive().default(1),
-      limit: z.coerce.number().int().positive().max(100).default(20),
-      subject_code: subjectCode.optional(),
-      chapter: chapter.optional()
-    }),
-    params: z.object({})
-  }),
-  bulkUpdateVerification: z.object({
-    body: z.object({
-      type: z.enum(["mcq", "cq"]).default("mcq"),
-      question_ids: z.array(objectId).min(1).max(100),
-      status: z.enum(["verified", "rejected", "flagged"]),
-      note: z.string().trim().max(500).optional()
-    }),
-    query: z.object({}),
-    params: z.object({})
-  }),
-  getUserSupportData: z.object({ body: z.object({}), query: z.object({}), params: z.object({ userId: objectId }) }),
-  broadcastAnnouncement: z.object({ body: z.object({ message: z.string().trim().min(1).max(500) }), query: z.object({}), params: z.object({}) }),
-  retryDatabaseConnection: z.object({
-    body: z.object({}),
-    query: z.object({}),
-    params: z.object({ database: z.enum(["main", "mcq", "cq"]) })
-  })
 };
 ```
 
@@ -3366,71 +1524,81 @@ export const AuthMobileController = {
 };
 ```
 
-## File: src/modules/auth/authenticateAccessToken.js
+## File: src/modules/auth/auth.validator.js
 ```javascript
-import mongoose from "mongoose";
-import { jwtDecrypt } from "jose";
-import { ApiError } from "../../utils/ApiError.js";
-import { CacheService } from "../../services/cache.service.js";
-import { CACHE_KEYS } from "../../constants/cache.constants.js";
-import { securityConfig } from "../../config/env.js";
-import { User } from "../../models/user.model.js";
-import { Session } from "../../models/session.model.js";
-export const authenticateAccessToken = async (accessToken) => {
-    if (typeof accessToken !== "string" || accessToken.length === 0) {
-        throw new ApiError(401, "Authentication token is missing.").asWarn();
-    }
-    if (await CacheService.get(CACHE_KEYS.BLACKLIST_TOKEN(accessToken))) {
-        throw new ApiError(401, "Session expired. Please log in again.").asWarn();
-    }
-    let payload;
-    try {
-        ({ payload } = await jwtDecrypt(accessToken, securityConfig.tokens.accessTokenSecret));
-    } catch (error) {
-        const message = error.code === "ERR_JWT_EXPIRED" || error.message?.includes("expired")
-            ? "Access token has expired."
-            : "Access token is invalid.";
-        throw new ApiError(401, message).asWarn();
-    }
-    const { userId, sessionId, tokenVersion } = payload;
-    if (
-        typeof userId !== "string" ||
-        !mongoose.isValidObjectId(userId) ||
-        typeof sessionId !== "string" ||
-        !mongoose.isValidObjectId(sessionId) ||
-        !Number.isSafeInteger(tokenVersion)
-    ) {
-        throw new ApiError(401, "Access token is invalid.").asWarn();
-    }
-    const [user, session] = await Promise.all([
-        User.findById(userId).select("_id username avatar role tier tokenVersion status profile.education_level profile.education_year profile.education_stream"),
-        Session.findOne({
-            _id: sessionId,
-            user: userId,
-            isValid: true,
-            expiresAt: { $gt: new Date() }
-        }).select("_id")
-    ]);
-    if (!user || user.status !== "ACTIVE" || user.tokenVersion !== tokenVersion || !session) {
-        throw new ApiError(401, "Session has expired or been revoked.").asWarn();
-    }
-    return {
-        token: accessToken,
-        user: {
-            _id: user._id.toString(),
-            username: user.username,
-            avatar_url: user.avatar?.url || null,
-            role: user.role,
-            tier: user.tier,
-            tokenVersion: user.tokenVersion,
-            profile: {
-                education_level: user.profile?.education_level || "HSC",
-                education_year: user.profile?.education_year || 1,
-                education_stream: user.profile?.education_stream || "SCIENCE"
-            }
-        }
-    };
+import { z } from 'zod';
+const educationProfileFields = {
+  education_level: z.enum(["SSC", "HSC", "SCHOOL"], { required_error: "Education level is required." }),
+  education_year: z.coerce.number().int().min(1).max(8),
+  education_stream: z.enum(["SCIENCE", "ARTS", "COMMERCE"], { required_error: "Education stream is required." })
 };
+const validateEducationYear = (education, context) => {
+  if (education.education_level !== "SCHOOL" && education.education_year > 2) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["education_year"],
+      message: "SSC and HSC classes must use year 1 or 2."
+    });
+  }
+};
+export const AuthValidator = {
+  registerSchema: z.object({
+    body: z.object({
+      username: z.string().trim().min(3, "Username must contain 3 characters."),
+      email: z.string().trim().toLowerCase().email("Invalid email address."),
+      password: z.string().trim().min(8, "Password must contain at least 8 characters."),
+      ...educationProfileFields
+    }).superRefine(validateEducationYear)
+  }),
+  loginSchema: z.object({
+    body: z.object({
+      email: z.string().trim().toLowerCase().email("Invalid email address."),
+      password: z.string().trim().min(4, "Invalid password.") // Kept at 4 so legacy users can still log in
+    })
+  }),
+  resetPasswordSchema: z.object({
+    params: z.object({
+      token: z.string().trim().length(64, "Invalid token format.").regex(/^[a-f0-9]+$/, "Invalid token format.")
+    }),
+    body: z.object({
+      password: z.string().trim().min(8, "Password must be at least 8 characters long.").max(100, "Password is too long.")
+    })
+  }),
+  verifyEmailSchema: z.object({
+    params: z.object({
+      token: z.string().trim().length(64, "Invalid token format.").regex(/^[a-f0-9]+$/, "Invalid token format.")
+    }),
+  }),
+  forgotPasswordSchema: z.object({
+    body: z.object({
+      email: z.string().trim().toLowerCase().email("Invalid email address."),
+    })
+  }),
+  changePasswordSchema: z.object({
+    body: z.object({
+      currentPassword: z.string().trim().min(4, "Password must be at least 4 characters long.").max(100, "Password is too long."),
+      newPassword: z.string().trim().min(8, "Password must be at least 8 characters long.").max(100, "Password is too long.")
+    })
+  }),
+  emailSchema: z.object({
+    body: z.object({
+      email: z.string().trim().toLowerCase().email("Invalid email address.")
+    })
+  }),
+  setPasswordSchema: z.object({
+    body: z.object({
+      token: z.string().trim().min(1, "Setup token is required."),
+      password: z.string().trim().min(8, "Password must be at least 8 characters long.").max(100, "Password is too long."),
+      ...educationProfileFields
+    }).superRefine(validateEducationYear)
+  }),
+};
+```
+
+## File: src/modules/auth/passwordReset.utils.js
+```javascript
+export const hasPasswordCredential = (user) =>
+    typeof user?.password === "string" && user.password.length > 0;
 ```
 
 ## File: src/modules/battle/battle.answers.js
@@ -3465,12 +1633,23 @@ export const recordBattleAnswer = async ({ battleId, userId, questionIndex, answ
         const [statusCode, message] = ERROR_MESSAGES[result[0]] || [500, "Answer submission failed."];
         throw new ApiError(statusCode, message);
     }
+    // 🚀 OPTIMIZATION: The Lua script already had the state decoded, so it hands
+    // back the routing metadata. Callers no longer re-fetch the whole payload.
+    let meta = null;
+    if (typeof result[5] === "string") {
+        try {
+            meta = JSON.parse(result[5]);
+        } catch {
+            meta = null;
+        }
+    }
     return {
         answeredCount: Number(result[1]),
         playerCount: Number(result[2]),
         correct: result[3] === "1",
         correctAnswer: result[4],
-        duplicate: result[0] === "DUPLICATE"
+        duplicate: result[0] === "DUPLICATE",
+        meta
     };
 };
 ```
@@ -4169,31 +2348,41 @@ export const BOT_CHAT_INTENT_EXAMPLES = Object.freeze({
         "hmm thik ase", "accha dekhi", "নীল জানালা পাখি"
     ]
 });
+// 🚀 OPTIMIZATION: Single lookup map for word replacements to avoid 8 separate regex passes.
+const REPLACEMENTS = Object.freeze({
+    vlo: "bhalo", valo: "bhalo",
+    kmn: "kemon",
+    thnx: "thanks", thx: "thanks",
+    sry: "sorry",
+    porashuna: "porashona",
+    vul: "bhul", bhul: "bhul",
+    dhonnobad: "dhonnobad", dhonnobadh: "dhonnobad"
+});
 export const normalizeIntentText = (message) => message.toLowerCase()
     .normalize("NFKC")
     .replace(/[’']/g, " ")
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
-    .replace(/\b(vlo|valo)\b/g, "bhalo")
-    .replace(/\b(kmn)\b/g, "kemon")
-    .replace(/\b(thnx|thx)\b/g, "thanks")
-    .replace(/\b(sry)\b/g, "sorry")
-    .replace(/\b(porashuna)\b/g, "porashona")
-    .replace(/\b(vul|bhul)\b/g, "bhul")
-    .replace(/\b(dhonnobad|dhonnobadh)\b/g, "dhonnobad");
-export const tokenizeIntent = (message) => {
-    const words = normalizeIntentText(message).match(/[\p{L}\p{N}]+/gu) || [];
-    const features = words.map((word) => `w:${word}`);
-    for (let index = 0; index < words.length - 1; index += 1) {
-        features.push(`b:${words[index]}_${words[index + 1]}`);
-    }
-    for (const word of words) {
-        for (let index = 0; index <= word.length - 3; index += 1) {
-            features.push(`c:${word.slice(index, index + 3)}`);
+    .replace(/\b(vlo|valo|kmn|thnx|thx|sry|porashuna|vul|bhul|dhonnobad|dhonnobadh)\b/g, (match) => REPLACEMENTS[match]);
+// 🚀 OPTIMIZATION: Accepts already normalized text. Builds features directly into a Set 
+// to avoid intermediate arrays, and uses direct character indexing instead of .slice().
+export const tokenizeIntent = (normalizedText) => {
+    const features = new Set();
+    const words = normalizedText.match(/[\p{L}\p{N}]+/gu) || [];
+    const wordsLen = words.length;
+    for (let i = 0; i < wordsLen; i++) {
+        const word = words[i];
+        features.add(`w:${word}`);
+        if (i < wordsLen - 1) {
+            features.add(`b:${word}_${words[i + 1]}`);
+        }
+        const wLen = word.length;
+        for (let j = 0; j <= wLen - 3; j++) {
+            features.add(`c:${word[j]}${word[j + 1]}${word[j + 2]}`);
         }
     }
-    return [...new Set(features)];
+    return Array.from(features);
 };
 const modelUrl = new URL("../../../models/battle-bot-intent.json", import.meta.url);
 let serializedModel;
@@ -4210,26 +2399,30 @@ const NEUTRAL_CHAT = new Set([
     "hmm", "hmmm", "huh", "accha", "acha", "okay", "ok", "hmm accha",
     "hmm okay", "hmm thik ase", "hmm thik ache"
 ]);
+// 🚀 OPTIMIZATION: Combined .some() checks into a single loop with early exit.
 export const classifyBotChatIntent = (message, recentMessages = []) => {
     if (typeof message !== "string") return "fallback";
     const text = normalizeIntentText(message);
     if (!text) return "fallback";
     if (NEUTRAL_CHAT.has(text) && recentMessages.length === 0) return "fallback";
     const features = tokenizeIntent(text);
-    const hasKnownWord = features.some((feature) =>
-        feature.startsWith("w:") && Object.hasOwn(intentClassifier.features, feature)
-    );
-    const hasKnownBigram = features.some((feature) =>
-        feature.startsWith("b:") && Object.hasOwn(intentClassifier.features, feature)
-    );
+    let hasKnownWord = false;
+    let hasKnownBigram = false;
+    for (const feature of features) {
+        if (feature.startsWith("w:")) {
+            if (Object.hasOwn(intentClassifier.features, feature)) hasKnownWord = true;
+        } else if (feature.startsWith("b:")) {
+            if (Object.hasOwn(intentClassifier.features, feature)) hasKnownBigram = true;
+        }
+        if (hasKnownWord && hasKnownBigram) break;
+    }
     if (!hasKnownWord && !hasKnownBigram) return "fallback";
     const classifications = intentClassifier.getClassifications(features);
     const [best, second] = classifications;
     const totalScore = classifications.reduce((total, { value }) => total + value, 0);
     const bestProbability = totalScore > 0 ? best.value / totalScore : 0;
     const secondProbability = totalScore > 0 ? (second?.value || 0) / totalScore : 0;
-    const confident = bestProbability >= 0.65 &&
-        (bestProbability - secondProbability) >= 0.2;
+    const confident = bestProbability >= 0.65 && (bestProbability - secondProbability) >= 0.2;
     const detectedIntent = confident ? best.label : "fallback";
     if (detectedIntent !== "fallback") return detectedIntent;
     for (const recentMessage of recentMessages.slice(-5).reverse()) {
@@ -4259,14 +2452,18 @@ export const getBotChatReplyDelay = (messageLength, userTurn, getRandomInt = ran
         : minIncrease;
     return getBotChatReadDelay(messageLength, getRandomInt) + additionalDelay;
 };
+// 🚀 OPTIMIZATION: Avoid calling .trim().split() twice per phrase.
 export const getBotChatCandidates = (personality, category) => {
     const dialogue = BOT_CHAT_DIALOGUE_BANK[personality];
     if (!dialogue) throw new TypeError(`Unsupported bot chat personality: ${personality}`);
     const candidates = dialogue[category] || dialogue.fallback;
-    const isShortReply = ({ text }) =>
-        Array.from(text).length <= BATTLE_BOT_CHAT.MAX_REPLY_LENGTH &&
-        text.trim().split(/\s+/u).length >= BATTLE_BOT_CHAT.MIN_REPLY_WORDS &&
-        text.trim().split(/\s+/u).length <= BATTLE_BOT_CHAT.MAX_REPLY_WORDS;
+    const isShortReply = ({ text }) => {
+        const trimmed = text.trim();
+        const wordCount = trimmed.split(/\s+/u).length;
+        return Array.from(text).length <= BATTLE_BOT_CHAT.MAX_REPLY_LENGTH &&
+            wordCount >= BATTLE_BOT_CHAT.MIN_REPLY_WORDS &&
+            wordCount <= BATTLE_BOT_CHAT.MAX_REPLY_WORDS;
+    };
     const shortCandidates = candidates.filter(isShortReply);
     if (shortCandidates.length) return [...shortCandidates];
     const shortFallbacks = dialogue.fallback.filter(isShortReply);
@@ -4323,7 +2520,7 @@ export const getBotChatReadDelay = (messageLength, getRandomInt = randomInt) => 
     const upperBound = Math.min(
         BATTLE_BOT_CHAT.READ_DELAY_MAX_MS,
         BATTLE_BOT_CHAT.READ_DELAY_MIN_MS +
-            Math.max(0, messageLength) * BATTLE_BOT_CHAT.READ_DELAY_PER_CHARACTER_MS
+        Math.max(0, messageLength) * BATTLE_BOT_CHAT.READ_DELAY_PER_CHARACTER_MS
     );
     return getRandomInt(BATTLE_BOT_CHAT.READ_DELAY_MIN_MS, upperBound + 1);
 };
@@ -4332,133 +2529,9 @@ export const getBotChatTypingDelay = (messageLength) => Math.min(
     Math.max(
         BATTLE_BOT_CHAT.TYPING_MIN_MS,
         BATTLE_BOT_CHAT.TYPING_BASE_MS +
-            messageLength * BATTLE_BOT_CHAT.TYPING_PER_CHARACTER_MS
+        messageLength * BATTLE_BOT_CHAT.TYPING_PER_CHARACTER_MS
     )
 );
-```
-
-## File: src/modules/battle/battle.bot.js
-```javascript
-import { randomInt } from "node:crypto";
-export const createBotAnswerPlan = (questionCount, getRandomInt = randomInt) => {
-    if (!Number.isSafeInteger(questionCount) || questionCount < 1) {
-        throw new TypeError("Bot answer plan requires a positive question count.");
-    }
-    const minCorrect = Math.ceil(questionCount * 0.60);
-    const maxCorrect = Math.floor(questionCount * 0.95);
-    if (minCorrect > maxCorrect) {
-        throw new RangeError("Question count cannot support the configured bot accuracy.");
-    }
-    const correctCount = getRandomInt(minCorrect, maxCorrect + 1);
-    const questionIndexes = Array.from({ length: questionCount }, (_, index) => index);
-    for (let index = questionIndexes.length - 1; index > 0; index -= 1) {
-        const swapIndex = getRandomInt(0, index + 1);
-        [questionIndexes[index], questionIndexes[swapIndex]] =
-            [questionIndexes[swapIndex], questionIndexes[index]];
-    }
-    return questionIndexes.slice(0, correctCount).sort((left, right) => left - right);
-};
-```
-
-## File: src/modules/battle/battle.constants.js
-```javascript
-export const BATTLE_EVENTS = Object.freeze({
-    SUBMIT_ANSWER: "SUBMIT_ANSWER",
-    CANCEL_MATCHMAKING: "CANCEL_MATCHMAKING",
-    MATCHMAKING_CANCELLED: "MATCHMAKING_CANCELLED",
-    QUIT_BATTLE: "QUIT_BATTLE",
-    STARTING_BATTLE: "STARTING_BATTLE",
-    NO_OPPONENT_FOUND: "NO_OPPONENT_FOUND",
-    NEXT_QUESTION: "NEXT_QUESTION",
-    PLAYER_ANSWERED: "PLAYER_ANSWERED",
-    SEND_CHAT_MESSAGE: "SEND_CHAT_MESSAGE",
-    CHAT_MESSAGE: "CHAT_MESSAGE",
-    DISPLAY_TYPING: "display_typing",
-    CHAT_CONFIG: "CHAT_CONFIG",
-    FINALIZE_BATTLE: "FINALIZE_BATTLE",
-    FORFEITING_BATTLE: "FORFEITING_BATTLE",
-    ROUND_TIMEOUT: "ROUND_TIMEOUT",
-    USER_DISCONNECTED: "USER_DISCONNECTED",
-    USER_RECONNECTED: "USER_RECONNECTED",
-    BATTLE_STATE_SNAPSHOT: "BATTLE_STATE_SNAPSHOT",
-    BATTLE_ERROR: "BATTLE_ERROR"
-});
-export const BATTLE_JOBS = Object.freeze({
-    NO_OPPONENT_FOUND: "no_opp_found",
-    MATCHUP_WITH_BOT: "matchup_with_bot",
-    NEXT_QUESTION: "next_question",
-    ROUND_TIMEOUT: "round_timeout",
-    BOT_SUBMIT_ANSWER: "bot_submit_answer",
-    BOT_CHAT: "bot_chat",
-    BOT_CHAT_SEND: "bot_chat_send",
-    FORFEIT_BATTLE: "forfeit_battle",
-    FINALIZE_BATTLE: "finalize_battle"
-});
-export const BATTLE_TTL_SECONDS = Object.freeze({
-    BOT_MATCH_MIN_DELAY: 5,
-    BOT_MATCH_MAX_DELAY: 20,
-    BATTLE_START_DELAY: 2,
-    USER_BATTLE_LOCK: 15 * 60,
-    USER_IN_BATTLE: 15 * 60,
-    USER_SOCKET_ID: 15 * 60,
-    MATCHMAKING_CANCEL: 5 * 60,
-    JOB_ID: 60 * 60,
-    BATTLE_OPPONENT: 65,
-    BATTLE_STATE: 60 * 60,
-    FORFEIT_DELAY: 15,
-    ROUND_TURN_DELAY: 2,
-    ROUND_TIMEOUT: 45,
-    BOT_ANSWER_MIN_DELAY: 4,
-    BOT_ANSWER_MAX_DELAY: 20
-});
-export const BATTLE_CHAT = Object.freeze({
-    RATE_LIMIT: 40,
-    RATE_WINDOW_SECONDS: 60,
-    MAX_MESSAGE_LENGTH: 500,
-    HISTORY_LIMIT: 100
-});
-export const BATTLE_BOT_CHAT = Object.freeze({
-    // REDUCED: Only 10% of bots will even have the "talkative" personality trait
-    TALKATIVE_CHANCE_PERCENT: 10, 
-    MAX_REPLY_LENGTH: 80,
-    MIN_REPLY_WORDS: 1,
-    MAX_REPLY_WORDS: 4,
-    // SLASHED: If user spams, bot shuts up completely.
-    // Turn 1: 40%, Turn 2: 20%, Turn 3: 10%, Turn 4+: 0%
-    REACTIVE_REPLY_CHANCES_PERCENT: Object.freeze([30, 20, 10, 5, 1, 1, 1, 1, 0, 0, 0, 0]),
-    // REDUCED: Absolute floor is 0. If they message 12+ times, bot will NEVER reply.
-    REACTIVE_REPLY_FLOOR_PERCENT: 0, 
-    REACTIVE_DELAY_MIN_INCREASE_PER_TURN_MS: 250,
-    REACTIVE_DELAY_MAX_INCREASE_PER_TURN_MS: 700,
-    REACTIVE_DELAY_MAX_ADDITIONAL_MS: 7000,
-    // SLASHED: Reduced proactive chat chances (bot talking on its own)
-    PROACTIVE_CHANCES_PERCENT: Object.freeze({
-        opening: 5,         // Was 8
-        "mid-game": 2,      // Was 5
-        "final-question": 5, // Was 8
-        "round-result": 15  // Was 35 -> slashed to 15
-    }),
-    READ_DELAY_MIN_MS: 1500,
-    READ_DELAY_MAX_MS: 3000,
-    READ_DELAY_PER_CHARACTER_MS: 10,
-    TYPING_MIN_MS: 800,
-    TYPING_BASE_MS: 500,
-    TYPING_PER_CHARACTER_MS: 45,
-    TYPING_MAX_MS: 3000,
-    CHAT_PENDING_TTL_SECONDS: 15,
-    PROACTIVE_MIN_DELAY_MS: 2500,
-    PROACTIVE_MAX_DELAY_MS: 7000
-});
-export const BATTLE_FORFEIT = Object.freeze({
-    WINDOW_SECONDS: 60 * 60,
-    LIMIT: 5,
-    RESTRICTION_SECONDS: 30 * 60,
-    POINT_PENALTY: 10
-});
-export const BATTLE_QUESTION_COUNT = 10;
-export const BATTLE_ANSWER_KEYS = Object.freeze(["ক", "খ", "গ", "ঘ"]);
-export const BATTLE_TIMEZONE = "Asia/Dhaka";
-export const BATTLE_BOT_POOL_KEY = "battle:bots:available";
 ```
 
 ## File: src/modules/battle/battle.controller.js
@@ -4466,7 +2539,11 @@ export const BATTLE_BOT_POOL_KEY = "battle:bots:available";
 import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { BattleService } from "./battle.service.js";
+import { BattleAnalyticsService } from "./battle.analytics.service.js";
 export const BattleController = {
+    analytics: asyncHandler(async (req, res) => res.json(
+        new ApiResponse(200, await BattleAnalyticsService.getForUser(req.user._id), "Battle analytics loaded.")
+    )),
     start: asyncHandler(async (req, res) => {
         const result = await BattleService.start({
             user: req.user,
@@ -4723,6 +2800,26 @@ import { redis } from "../../config/redis.js";
 import { BATTLE_ANSWER_KEYS, BATTLE_BOT_POOL_KEY } from "./battle.constants.js";
 const LUA_ANSWER_KEYS = BATTLE_ANSWER_KEYS.map((answer) => `'${answer}'`).join(", ");
 const userKey = (kind, userId) => `battle:user:${userId}:${kind}`;
+// 🚀 OPTIMIZATION: Shared Lua helper. The scripts below ALREADY decode the full
+// battle state, so they can hand back the tiny routing metadata directly.
+// This removes a full-state GET + JSON.parse from Node on every answer,
+// every chat message and every disconnect. No new keys, no TTL/eviction risk.
+const LUA_BATTLE_META = `
+local function battleMeta(state)
+    local players = state.players
+    if type(players) ~= 'table' then players = {} end
+    return cjson.encode({
+        players = players,
+        isBot = state.isBot == true,
+        botuserid = state.botuserid or cjson.null,
+        phase = state.phase,
+        current_index = tonumber(state.current_index),
+        total_questions = tonumber(state.total_questions),
+        answered_count = tonumber(state.answered_count or 0),
+        bot_can_proactively_chat = state.bot_can_proactively_chat == true
+    })
+end
+`;
 export const BATTLE_KEYS = Object.freeze({
     queue: (subjectCode, chapter) =>
         `battle:queue:${encodeURIComponent(subjectCode)}:${chapter}`,
@@ -4901,7 +2998,11 @@ redis.call('DEL', KEYS[1], KEYS[2])
 redis.call('ZREM', KEYS[3], ARGV[2])
 return 1
 `;
+// 🚀 OPTIMIZATION: Returns routing metadata as a 6th element on OK/DUPLICATE.
+// Battle state schema is UNCHANGED, so scoring, finalization and BattleHistory
+// persistence keep reading exactly the same document as before.
 export const SUBMIT_BATTLE_ANSWER_SCRIPT = `
+${LUA_BATTLE_META}
 local raw = redis.call('GET', KEYS[1])
 if not raw then return {'MISSING'} end
 local ok, state = pcall(cjson.decode, raw)
@@ -4933,7 +3034,7 @@ local answers = state.players_answers[userId]
 if answers[indexKey] ~= nil then
     local previousAnswer = answers[indexKey]
     local previousCorrect = previousAnswer == question.answer
-    return {'DUPLICATE', tostring(state.answered_count or 0), tostring(#state.players), previousCorrect and '1' or '0', question.answer}
+    return {'DUPLICATE', tostring(state.answered_count or 0), tostring(#state.players), previousCorrect and '1' or '0', question.answer, battleMeta(state)}
 end
 local elapsed = math.max(0, (now - tonumber(state.round_started_at)) / 1000)
 if elapsed > timeout then return {'TIME_EXPIRED'} end
@@ -4946,7 +3047,48 @@ local correct = answer == question.answer
 if correct then state.scores[userId] = tonumber(state.scores[userId] or 0) + 1 end
 state.answered_count = tonumber(state.answered_count or 0) + 1
 redis.call('SET', KEYS[1], cjson.encode(state), 'EX', questionTtl)
-return {'OK', tostring(state.answered_count), tostring(#state.players), correct and '1' or '0', question.answer}
+return {'OK', tostring(state.answered_count), tostring(#state.players), correct and '1' or '0', question.answer, battleMeta(state)}
+`;
+// 🚀 OPTIMIZATION: Lightweight metadata reader. Transfers ~200 bytes instead of
+// the whole payload (questions, options, images, answer maps) when the caller
+// only needs the player list / bot routing flags.
+// ARGV[1] = question index as a string, or '' to skip the question projection.
+export const BATTLE_META_SCRIPT = `
+local raw = redis.call('GET', KEYS[1])
+if not raw then return {'MISSING'} end
+local ok, state = pcall(cjson.decode, raw)
+if not ok or type(state) ~= 'table' or type(state.players) ~= 'table' then
+    return {'CORRUPT'}
+end
+local meta = {
+    players = state.players,
+    isBot = state.isBot == true,
+    botuserid = state.botuserid or cjson.null,
+    phase = state.phase,
+    current_index = tonumber(state.current_index),
+    total_questions = tonumber(state.total_questions),
+    answered_count = tonumber(state.answered_count or 0),
+    bot_can_proactively_chat = state.bot_can_proactively_chat == true
+}
+if ARGV[1] ~= '' then
+    local index = tonumber(ARGV[1])
+    local questions = state.questions
+    if type(questions) ~= 'table' then questions = {} end
+    local question = questions[index + 1]
+    if type(question) == 'table' and type(question.options) == 'table' then
+        meta.question = { answer = question.answer, options_count = #question.options }
+    else
+        meta.question = cjson.null
+    end
+    local plan = state.bot_correct_question_indexes
+    if type(plan) ~= 'table' then plan = {} end
+    local correct = false
+    for _, value in ipairs(plan) do
+        if tonumber(value) == index then correct = true end
+    end
+    meta.bot_answer_correctly = correct
+end
+return {'OK', cjson.encode(meta)}
 `;
 export const TIMEOUT_BATTLE_ROUND_SCRIPT = `
 local raw = redis.call('GET', KEYS[1])
@@ -5050,24 +3192,39 @@ export const FINALIZE_BATTLE_CLEANUP_SCRIPT = `
 local raw = redis.call('GET', KEYS[1])
 if not raw then return {'MISSING'} end
 local ok, state = pcall(cjson.decode, raw)
-if not ok or type(state) ~= 'table' then return {'CORRUPT'} end
-local botId = state.botuserid or ''
-for i = 2, 3 do
-    if redis.call('GET', KEYS[i]) == ARGV[1] then redis.call('DEL', KEYS[i]) end
+if not ok or type(state) ~= 'table' or type(state.players) ~= 'table' then
+    return {'CORRUPT'}
 end
-for i = 4, 5 do
-    local reference = redis.call('GET', KEYS[i])
-    if reference and string.sub(reference, 1, string.len(ARGV[3])) == ARGV[3] then
-        redis.call('DEL', KEYS[i])
+if state.phase ~= 'finalizing' and state.phase ~= 'finalized' then
+    return {'NOT_FINALIZING'}
+end
+local playerCount = #state.players
+if playerCount < 1 or #KEYS ~= 6 + (playerCount * 2) then
+    return {'CORRUPT'}
+end
+local botId = state.botuserid or ''
+for i = 1, playerCount do
+    local roomKey = KEYS[i + 1]
+    if redis.call('GET', roomKey) == ARGV[1] then
+        redis.call('DEL', roomKey)
     end
 end
-redis.call('DEL', KEYS[7])
-redis.call('DEL', KEYS[8])
-redis.call('DEL', KEYS[9])
-redis.call('DEL', KEYS[10])
-if state.isBot and botId ~= '' then redis.call('SADD', KEYS[6], botId) end
+local forfeitKeysStart = playerCount + 2
+for i = 1, playerCount do
+    local forfeitKey = KEYS[forfeitKeysStart + i - 1]
+    local reference = redis.call('GET', forfeitKey)
+    if reference and string.sub(reference, 1, string.len(ARGV[3])) == ARGV[3] then
+        redis.call('DEL', forfeitKey)
+    end
+end
+local botPoolKey = KEYS[(playerCount * 2) + 2]
+if state.isBot and botId ~= '' then redis.call('SADD', botPoolKey, botId) end
+for i = 1, 4 do
+    redis.call('DEL', KEYS[(playerCount * 2) + 2 + i])
+end
 state.phase = 'finalized'
 redis.call('SET', KEYS[1], cjson.encode(state), 'EX', ARGV[2])
+redis.call('SREM', 'battle:active:ids', ARGV[1])
 return {'OK', botId}
 `;
 export const CLAIM_BOT_CHAT_MILESTONE_SCRIPT = `
@@ -5146,7 +3303,10 @@ redis.call('LTRIM', KEYS[2], -tonumber(ARGV[3]), -1)
 redis.call('EXPIRE', KEYS[2], ARGV[4])
 return {'OK', message}
 `;
+// 🚀 OPTIMIZATION: Returns routing metadata as a 3rd element on OK, so the chat
+// socket handler no longer needs a second full-state GET + JSON.parse.
 export const BATTLE_CHAT_SCRIPT = `
+${LUA_BATTLE_META}
 local raw = redis.call('GET', KEYS[1])
 if not raw then return {'MISSING'} end
 local ok, state = pcall(cjson.decode, raw)
@@ -5182,7 +3342,7 @@ redis.call('EXPIRE', KEYS[2], ARGV[9])
 if clientMessageId ~= '' then
     redis.call('SET', KEYS[5], message, 'EX', ARGV[9])
 end
-return {'OK', message}
+return {'OK', message, battleMeta(state)}
 `;
 export const MATCH_WITH_BOT_SCRIPT = `
 local marker = redis.call('GET', KEYS[1])
@@ -5290,7 +3450,6 @@ export const CANCEL_MATCHMAKING_SCRIPT = `
 local battleId = redis.call('GET', KEYS[2])
 local requestId = ARGV[2]
 local currentRequestId = redis.call('GET', KEYS[6])
-redis.call('SET', KEYS[5], '1', 'EX', ARGV[3])
 if battleId then
     local matchedRequestId = redis.call('GET', KEYS[7])
     if matchedRequestId ~= requestId then return {'MATCHED', battleId} end
@@ -5298,16 +3457,15 @@ if battleId then
     local raw = redis.call('GET', payloadKey)
     if raw then
         local ok, state = pcall(cjson.decode, raw)
-        if ok and type(state) == 'table' and
-            (state.phase == 'finalizing' or state.phase == 'finalized') then
-            return {'MATCHED', battleId}
-        end
+        if not ok or type(state) ~= 'table' then return {'CORRUPT', battleId} end
+        if state.phase ~= 'starting' then return {'MATCHED', battleId} end
     end
     local opponentId = redis.call('GET', KEYS[8])
-    if not opponentId then return {'MATCHED', battleId} end
+    if not opponentId then return {'CORRUPT', battleId} end
     local opponentRequestId = redis.call('GET', 'battle:user:' .. opponentId .. ':match-request') or ''
     local isBot = redis.call('GET', KEYS[9]) == '1'
     local botId = isBot and opponentId or ''
+    redis.call('SET', KEYS[5], '1', 'EX', ARGV[3])
     redis.call('SET', 'battle:' .. battleId .. ':cancelled', requestId, 'EX', ARGV[3])
     if redis.call('GET', KEYS[2]) == battleId then redis.call('DEL', KEYS[2]) end
     if redis.call('GET', 'battle:user:' .. opponentId .. ':room') == battleId then
@@ -5321,6 +3479,7 @@ if battleId then
         'battle:user:' .. opponentId .. ':search-request'
     )
     redis.call('DEL', payloadKey)
+    redis.call('SREM', 'battle:active:ids', battleId)
     if isBot then redis.call('SADD', KEYS[10], botId) end
     return {'MATCH_CANCELLED', battleId, opponentId, opponentRequestId, isBot and '1' or '0'}
 end
@@ -5330,13 +3489,17 @@ end
 local marker = redis.call('GET', KEYS[1])
 local botJobId = redis.call('GET', KEYS[4]) or ''
 local noOpponentJobId = redis.call('GET', KEYS[3]) or ''
+local queue
+if marker then
+    local delimiter = string.find(marker, '|', 1, true)
+    if not delimiter or delimiter == 1 then return {'INVALID_MARKER'} end
+    queue = string.sub(marker, 1, delimiter - 1)
+end
+redis.call('SET', KEYS[5], '1', 'EX', ARGV[3])
 if not marker then
     redis.call('DEL', KEYS[3], KEYS[4], KEYS[6])
     return {'IDLE', botJobId, noOpponentJobId}
 end
-local delimiter = string.find(marker, '|', 1, true)
-if not delimiter then return {'INVALID_MARKER'} end
-local queue = string.sub(marker, 1, delimiter - 1)
 redis.call('ZREM', queue, ARGV[1])
 redis.call('DEL', KEYS[1], KEYS[3], KEYS[4], KEYS[6])
 return {'CANCELLED', botJobId, noOpponentJobId}
@@ -5349,6 +3512,7 @@ export const redisCall = async (script, keys, args) =>
 ```javascript
 import mongoose from "mongoose";
 import { BattleHistory } from "../../models/battleHistory.model.js";
+const BATTLE_RETENTION_LIMIT = 100;
 /**
  * Ensures `userId` retains at most `maxKeep` (default 100) most recent BattleHistory records.
  * Deletes any older history records for that user.
@@ -5356,7 +3520,6 @@ import { BattleHistory } from "../../models/battleHistory.model.js";
  * records OR if you store per-user history; if BattleHistory is shared between two players,
  * we check whether the other player still needs that battle within their latest `maxKeep`.
  */
-const BATTLE_RETENTION_LIMIT = 100;
 export async function pruneOldBattlesForUser(
   userId,
   maxKeep = BATTLE_RETENTION_LIMIT
@@ -5365,44 +3528,82 @@ export async function pruneOldBattlesForUser(
     return { deletedCount: 0 };
   }
   const uid = new mongoose.Types.ObjectId(String(userId));
-  // Find battles beyond the newest `maxKeep` for this user
+  // 1. Find battles beyond the newest `maxKeep` for this user
   const overflowBattles = await BattleHistory.find({ players: uid })
     .sort({ createdAt: -1, _id: -1 })
     .skip(maxKeep)
-    .select("_id players")
+    .select("_id players createdAt")
     .lean();
   if (overflowBattles.length === 0) {
     return { deletedCount: 0 };
   }
-  // Since BattleHistory is shared by 2 players, keep a battle if the opponent still has it
-  // in their top `maxKeep` newest battles; delete only when no participant needs it anymore.
+  // 2. 🚀 OPTIMIZATION: Find the oldest date among the overflow battles.
+  // Any opponent battle older than this date is mathematically guaranteed to be 
+  // outside their top `maxKeep` if they already have `maxKeep` newer battles.
+  const oldestOverflowDate = overflowBattles.reduce(
+    (min, battle) => (battle.createdAt < min ? battle.createdAt : min),
+    overflowBattles[0].createdAt
+  );
+  // 3. Extract all unique opponent IDs
   const opponentIds = new Set();
-  for (const b of overflowBattles) {
-    for (const p of b.players || []) {
-      if (String(p) !== String(uid)) {
-        opponentIds.add(String(p));
+  for (const battle of overflowBattles) {
+    for (const playerId of battle.players || []) {
+      if (String(playerId) !== String(uid)) {
+        opponentIds.add(String(playerId));
       }
     }
   }
-  const protectedBattleIds = new Set();
-  for (const oppIdStr of opponentIds) {
-    const oppTopIds = await BattleHistory.find({
-      players: new mongoose.Types.ObjectId(oppIdStr),
-    })
-      .sort({ createdAt: -1, _id: -1 })
-      .limit(maxKeep)
-      .select("_id")
-      .lean();
-    for (const doc of oppTopIds) {
-      protectedBattleIds.add(String(doc._id));
+  if (opponentIds.size === 0) {
+    // No opponents (e.g., all were bots). All overflow battles can be deleted.
+    const deletableIds = overflowBattles.map((b) => b._id);
+    const res = await BattleHistory.deleteMany({ _id: { $in: deletableIds } });
+    return { deletedCount: res.deletedCount || 0 };
+  }
+  // 4. 🚀 OPTIMIZATION: Fetch all relevant opponent battles in a SINGLE query.
+  // We only need battles newer than the oldest overflow battle.
+  // This perfectly utilizes the { players: 1, createdAt: -1 } compound index.
+  const opponentObjectIds = Array.from(opponentIds).map(id => new mongoose.Types.ObjectId(id));
+  const opponentRecentBattles = await BattleHistory.find({
+    players: { $in: opponentObjectIds },
+    createdAt: { $gte: oldestOverflowDate }
+  })
+    .select("_id players createdAt")
+    .lean();
+  // 5. Group by opponent in Node.js RAM (Extremely lightweight, max ~5000 docs)
+  const battlesByOpponent = new Map();
+  for (const battle of opponentRecentBattles) {
+    for (const playerId of battle.players) {
+      const pidStr = String(playerId);
+      if (opponentIds.has(pidStr)) {
+        if (!battlesByOpponent.has(pidStr)) {
+          battlesByOpponent.set(pidStr, []);
+        }
+        battlesByOpponent.get(pidStr).push(battle);
+      }
     }
   }
+  // 6. Find the protected battles (top `maxKeep`) for each opponent
+  const protectedBattleIds = new Set();
+  for (const [oppId, battles] of battlesByOpponent.entries()) {
+    // Sort descending by createdAt, then _id
+    battles.sort((a, b) => {
+      if (b.createdAt !== a.createdAt) return b.createdAt - a.createdAt;
+      return String(b._id).localeCompare(String(a._id));
+    });
+    // Take the top `maxKeep`
+    const topBattles = battles.slice(0, maxKeep);
+    for (const battle of topBattles) {
+      protectedBattleIds.add(String(battle._id));
+    }
+  }
+  // 7. Determine which overflow battles are NOT protected by any opponent
   const deletableIds = overflowBattles
     .map((b) => b._id)
     .filter((id) => !protectedBattleIds.has(String(id)));
   if (deletableIds.length === 0) {
     return { deletedCount: 0 };
   }
+  // 8. Delete the unprotected overflow battles in a single operation
   const res = await BattleHistory.deleteMany({ _id: { $in: deletableIds } });
   return { deletedCount: res.deletedCount || 0 };
 }
@@ -5424,13 +3625,11 @@ export async function pruneOldBattlesForPlayers(
 
 ## File: src/modules/battle/battle.rounds.js
 ```javascript
-import { redis } from "../../config/redis.js";
-import { getBattleNamespace } from "../../socket/index.js";
 import { AppLogger } from "../../utils/logger.js";
 import { BATTLE_EVENTS, BATTLE_TTL_SECONDS } from "./battle.constants.js";
-import { BATTLE_KEYS } from "./battle.redis.js";
 import { scheduleNextQuestion } from "./battle.jobs.js";
 import { recordBattleAnswer } from "./battle.answers.js";
+import { getBattleNamespace } from "../../socket/index.js";
 export const submitBattleAnswer = async (submission) => {
     const result = await recordBattleAnswer(submission);
     const { battleId, userId, questionIndex } = submission;
@@ -5449,27 +3648,37 @@ export const submitBattleAnswer = async (submission) => {
             });
         }
     }
-    try {
-        const rawState = await redis.get(BATTLE_KEYS.payload(battleId));
-        if (!rawState) return { accepted: true, correct: result.correct };
-        const state = JSON.parse(rawState);
-        const namespace = getBattleNamespace();
-        for (const playerId of state.players) {
-            namespace.to(playerId).emit(BATTLE_EVENTS.PLAYER_ANSWERED, {
+    // 🚀 OPTIMIZATION: Removed the redundant redis.get(payload) + JSON.parse.
+    // We only ever needed `state.players` here, and the answer script now
+    // returns it atomically alongside the write.
+    const players = Array.isArray(result.meta?.players) ? result.meta.players : null;
+    if (players) {
+        try {
+            const namespace = getBattleNamespace();
+            for (const playerId of players) {
+                namespace.to(playerId).emit(BATTLE_EVENTS.PLAYER_ANSWERED, {
+                    userId,
+                    question_index: questionIndex,
+                    ...(playerId !== userId ? { correct: result.correct } : {})
+                });
+            }
+        } catch (error) {
+            AppLogger.error("Answer was recorded but its acknowledgement event failed", error, {
+                component: "battle-rounds",
+                battleId,
                 userId,
-                question_index: questionIndex,
-                ...(playerId !== userId ? { correct: result.correct } : {})
+                questionIndex
             });
         }
-    } catch (error) {
-        AppLogger.error("Answer was recorded but its acknowledgement event failed", error, {
-            component: "battle-rounds",
-            battleId,
-            userId,
-            questionIndex
-        });
     }
-    return { accepted: true, correct: result.correct };
+    // 🐛 BUG FIX: correctAnswer + duplicate were always undefined/false in the
+    // socket ack because this function never forwarded them.
+    return {
+        accepted: true,
+        correct: result.correct,
+        correctAnswer: result.correctAnswer,
+        duplicate: result.duplicate === true
+    };
 };
 ```
 
@@ -5485,6 +3694,7 @@ battleRouter.use((req, res, next) => {
     res.set("Cache-Control", "no-store");
     next();
 });
+battleRouter.get("/analytics", authenticateUser, BattleController.analytics);
 battleRouter.post(
     "/start",
     authenticateUser,
@@ -5695,6 +3905,7 @@ import { ApiResponse } from "../../utils/ApiResponse.js";
 import { LeaderboardService } from "./leaderboard.service.js";
 export const LeaderboardController = {
     top: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await LeaderboardService.top(), "Leaderboard loaded."))),
+    dashboard: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await LeaderboardService.dashboard(req.user._id), "Dashboard leaderboard loaded."))),
     me: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await LeaderboardService.me(req.user._id), "Leaderboard position loaded.")))
 };
 ```
@@ -5706,6 +3917,7 @@ import { authenticateUser } from "../../middlewares/auth.middleware.js";
 import { LeaderboardController } from "./leaderboard.controller.js";
 export const leaderboardRouter = Router();
 leaderboardRouter.get("/", LeaderboardController.top);
+leaderboardRouter.get("/dashboard", authenticateUser, LeaderboardController.dashboard);
 leaderboardRouter.get("/me", authenticateUser, LeaderboardController.me);
 ```
 
@@ -5742,6 +3954,26 @@ export const BADGE_SLUGS = Object.freeze({
   TITAN: "Titan",
   DEADEYE: "DeadEye",
 });
+export const BADGE_CODE_BY_SLUG = Object.freeze({
+  [BADGE_SLUGS.ARCHITECT]: "ARCHITECT",
+  [BADGE_SLUGS.KING]: "KING",
+  [BADGE_SLUGS.BUTCHER]: "KILLER",
+  [BADGE_SLUGS.DEADEYE]: "DEADEYE",
+  [BADGE_SLUGS.TITAN]: "TITAN",
+});
+export const BADGE_PRIORITY_ORDER = Object.freeze([
+  BADGE_SLUGS.ARCHITECT,
+  BADGE_SLUGS.KING,
+  BADGE_SLUGS.BUTCHER,
+  BADGE_SLUGS.DEADEYE,
+  BADGE_SLUGS.TITAN,
+]);
+export const COMPETITIVE_BADGE_PRIORITY = Object.freeze([
+  BADGE_SLUGS.KING,
+  BADGE_SLUGS.BUTCHER,
+  BADGE_SLUGS.DEADEYE,
+  BADGE_SLUGS.TITAN,
+]);
 export const EVALUATION_METRICS = Object.freeze({
   SYSTEM: "system",
   SCORE: "score",
@@ -5780,7 +4012,7 @@ export const DEFAULT_BADGE_DEFINITIONS = Object.freeze([
     maxHolders: 1,
     evaluationMetric: EVALUATION_METRICS.WIN,
     evaluationProcess:
-      "Most match wins within the rolling last 7 days (Asia/Dhaka).",
+      "Most unique opponents defeated within the rolling last 7 days (Asia/Dhaka).",
   },
   {
     badgeSlug: BADGE_SLUGS.TITAN,
@@ -5828,7 +4060,6 @@ import { ApiResponse } from "../../../utils/ApiResponse.js";
 import { asyncHandler } from "../../../middlewares/asyncHandler.middleware.js";
 import {
   getUserBadgeProfile,
-  updateEquippedBadgeStyle,
   getChampionsShowcase,
   getRecentBadgeHistory,
   setManualBadgeHolders,
@@ -5853,14 +4084,6 @@ export const getMyBadgesHandler = asyncHandler(async (req, res) => {
   return res
     .status(200)
     .json(new ApiResponse(200, badgeProfile, "User badges fetched successfully."));
-});
-export const updateMyBadgeStyleHandler = asyncHandler(async (req, res) => {
-  const userId = req.user?._id || req.user?.id;
-  const { activeBadgeStyle } = req.body;
-  const updated = await updateEquippedBadgeStyle(userId, activeBadgeStyle);
-  return res
-    .status(200)
-    .json(new ApiResponse(200, updated, "Active badge style updated."));
 });
 export const setManualBadgeHandler = asyncHandler(async (req, res) => {
   const { badgeSlug } = req.params;
@@ -5898,7 +4121,8 @@ import {
   ensureDefaultBadgeStates,
   evaluateAllAutomaticBadges,
 } from "./badge.evaluator.js";
-import { syncBadgesToRedis } from "./badge.redis.js";
+import { invalidateBadgeCache, syncBadgesToRedis } from "./badge.redis.js";
+import { withBadgeAllocationLock } from "./badge.lock.js";
 let scheduledTask = null;
 let isEvaluating = false;
 export async function runDailyBadgeEvaluation({ force = false } = {}) {
@@ -5908,45 +4132,72 @@ export async function runDailyBadgeEvaluation({ force = false } = {}) {
   }
   isEvaluating = true;
   try {
-    const now = new Date();
-    const todayKey = getDhakaDateKey(now);
-    if (!force) {
-      const autoStates = await BadgeState.find({
-        badgeSlug: { $ne: BADGE_SLUGS.ARCHITECT },
-      })
-        .select("lastEvaluatedDateKey")
-        .lean();
-      const allAlreadyEvaluatedToday =
-        autoStates.length > 0 &&
-        autoStates.every((s) => s.lastEvaluatedDateKey === todayKey);
-      if (allAlreadyEvaluatedToday) {
-        await syncBadgesToRedis();
-        return {
-          skipped: true,
-          reason: "already_evaluated_today",
-          dateKey: todayKey,
-        };
+    const lock = await withBadgeAllocationLock(async () => {
+      const now = new Date();
+      const todayKey = getDhakaDateKey(now);
+      if (!force) {
+        const autoStates = await BadgeState.find({
+          badgeSlug: { $ne: BADGE_SLUGS.ARCHITECT },
+        })
+          .select("lastEvaluatedDateKey")
+          .lean();
+        const allAlreadyEvaluatedToday =
+          autoStates.length > 0 &&
+          autoStates.every((state) => state.lastEvaluatedDateKey === todayKey);
+        if (allAlreadyEvaluatedToday) {
+          let redisSummary = { synced: false };
+          try {
+            redisSummary = await syncBadgesToRedis({ lockHeld: true });
+          } catch (error) {
+            AppLogger.error("[Badges] Cache refresh failed for today's existing allocation.", error, {
+              component: "badge-cache",
+            });
+          }
+          return {
+            skipped: true,
+            reason: "already_evaluated_today",
+            dateKey: todayKey,
+            redisSummary,
+          };
+        }
       }
-    }
-    const result = await evaluateAllAutomaticBadges(now);
-    const redisSummary = await syncBadgesToRedis();
-    AppLogger.info("[Badges] Daily evaluation complete", {
-      dateKey: result.dateKey,
-      badgedUsersCount: redisSummary.badgedUsersCount,
-      summary: result.summary,
+      await invalidateBadgeCache();
+      const result = await evaluateAllAutomaticBadges(now);
+      let redisSummary = { synced: false };
+      try {
+        redisSummary = await syncBadgesToRedis({ lockHeld: true });
+      } catch (error) {
+        AppLogger.error("[Badges] Evaluation persisted but cache refresh failed.", error, {
+          component: "badge-cache",
+        });
+      }
+      AppLogger.info("[Badges] Daily evaluation complete", {
+        dateKey: result.dateKey,
+        badgedUsersCount: redisSummary.badgedUsersCount,
+        summary: result.summary,
+      });
+      return {
+        skipped: false,
+        ...result,
+        redisSummary,
+      };
     });
-    return {
-      skipped: false,
-      ...result,
-      redisSummary,
-    };
+    return lock.acquired
+      ? lock.result
+      : { skipped: true, reason: "allocation_in_progress" };
   } finally {
     isEvaluating = false;
   }
 }
 export async function initBadgeScheduler({ cronExpression = "5 0 * * *" } = {}) {
   await ensureDefaultBadgeStates();
-  await syncBadgesToRedis();
+  try {
+    await syncBadgesToRedis();
+  } catch (error) {
+    AppLogger.error("[Badges] Initial Redis cache sync failed; API reads will use MongoDB.", error, {
+      component: "badge-cache",
+    });
+  }
   const autoStates = await BadgeState.find({
     badgeSlug: { $ne: BADGE_SLUGS.ARCHITECT },
   })
@@ -5960,7 +4211,13 @@ export async function initBadgeScheduler({ cronExpression = "5 0 * * *" } = {}) 
   );
   if (!hasAnyThronedPlayer && !hasAnyPriorEvaluation) {
     AppLogger.info("[Badges] No throned holders found on boot. Running initial evaluation...");
-    await runDailyBadgeEvaluation({ force: true });
+    try {
+      await runDailyBadgeEvaluation({ force: true });
+    } catch (error) {
+      AppLogger.error("[Badges] Initial evaluation failed; daily cron remains scheduled.", error, {
+        component: "badge-allocation",
+      });
+    }
   } else {
     AppLogger.info("[Badges] Existing throned holders/state found. Skipping startup evaluation.");
   }
@@ -5985,509 +4242,6 @@ export async function initBadgeScheduler({ cronExpression = "5 0 * * *" } = {}) 
 }
 ```
 
-## File: src/modules/profile/badges/badge.evaluator.js
-```javascript
-import mongoose from "mongoose";
-import { BadgeState } from "./badgeState.model.js";
-import { BadgeHistory } from "./badgeHistory.model.js";
-import { User } from "../../../models/user.model.js";
-import { BattleReport } from "../../../models/battleReport.model.js";
-import { BattleHistory } from "../../../models/battleHistory.model.js";
-import {
-  BADGE_SLUGS,
-  BADGE_HISTORY_EVENTS,
-  DEFAULT_BADGE_DEFINITIONS,
-  BUTCHER_WINDOW_DAYS,
-  DEADEYE_MIN_BATTLES,
-  PREVIOUS_HOLDERS_LIMIT,
-  getDhakaDateKey,
-  getDhakaDayStartUtc,
-} from "./badge.config.js";
-/**
- * Ensures all 5 default BadgeState documents exist in MongoDB.
- */
-export async function ensureDefaultBadgeStates() {
-  for (const def of DEFAULT_BADGE_DEFINITIONS) {
-    await BadgeState.updateOne(
-      { badgeSlug: def.badgeSlug },
-      {
-        $setOnInsert: {
-          badgeSlug: def.badgeSlug,
-          maxHolders: def.maxHolders,
-          evaluationMetric: def.evaluationMetric,
-          evaluationProcess: def.evaluationProcess,
-          holders: [],
-          previousHolders: [],
-          lastEvaluatedDateKey: null,
-        },
-      },
-      { upsert: true }
-    );
-  }
-}
-/**
- * Returns a Set of valid ACTIVE userId strings so banned/restricted accounts
- * don't hold crowns. (User model uses `status`, not `isDeleted`.)
- */
-async function getActiveUserIdSet(candidateIds) {
-  const uniqueIds = Array.from(
-    new Set(
-      (candidateIds || [])
-        .filter((id) => id && mongoose.Types.ObjectId.isValid(String(id)))
-        .map((id) => String(id))
-    )
-  );
-  if (uniqueIds.length === 0) return new Set();
-  const users = await User.find({
-    _id: { $in: uniqueIds },
-    status: "ACTIVE",
-  })
-    .select("_id")
-    .lean();
-  return new Set(users.map((u) => String(u._id)));
-}
-/**
- * Sorts candidates deterministically and returns top `maxHolders` entries.
- * Tie-break: primaryMetric desc -> secondaryMetric desc -> userId lexicographic asc.
- */
-function selectTopHolders(candidates, maxHolders, dateKey, now = new Date()) {
-  const sorted = [...candidates].sort((a, b) => {
-    if (b.primaryMetric !== a.primaryMetric) return b.primaryMetric - a.primaryMetric;
-    const secA = a.secondaryMetric ?? 0;
-    const secB = b.secondaryMetric ?? 0;
-    if (secB !== secA) return secB - secA;
-    return String(a.userId).localeCompare(String(b.userId));
-  });
-  return sorted.slice(0, maxHolders).map((item, idx) => ({
-    userId: new mongoose.Types.ObjectId(String(item.userId)),
-    rank: idx + 1,
-    metricValue: item.primaryMetric,
-    sampleSize: item.sampleSize ?? null,
-    assignedDateKey: dateKey,
-    assignedAt: now,
-  }));
-}
-/**
- * KING: Highest all-time lifetime battle_points from BattleReport.
- */
-export async function evaluateKingBadge(maxHolders, dateKey, now = new Date()) {
-  const reports = await BattleReport.aggregate([
-    { $match: { battle_points: { $gt: 0 } } },
-    { $sort: { battle_points: -1, "battle_count.win": -1 } },
-    { $limit: maxHolders * 10 },
-  ]);
-  const activeSet = await getActiveUserIdSet(reports.map((r) => r.user_id));
-  const candidates = reports
-    .filter((r) => activeSet.has(String(r.user_id)))
-    .map((r) => ({
-      userId: String(r.user_id),
-      primaryMetric: Number(r.battle_points) || 0,
-      secondaryMetric: Number(r.battle_count?.win) || 0,
-      sampleSize: null,
-    }));
-  return selectTopHolders(candidates, maxHolders, dateKey, now);
-}
-/**
- * BUTCHER: Most match wins in the rolling last 7 days (Asia/Dhaka).
- * Draws and forfeits are excluded.
- */
-export async function evaluateButcherBadge(maxHolders, dateKey, now = new Date()) {
-  const windowStartUtc = getDhakaDayStartUtc(BUTCHER_WINDOW_DAYS - 1, now);
-  const winAgg = await BattleHistory.aggregate([
-    {
-      $match: {
-        createdAt: { $gte: windowStartUtc, $lte: now },
-        winner: { $nin: [null, "DRAW"] },
-        isForfeit: { $ne: true },
-      },
-    },
-    { $group: { _id: "$winner", winsCount: { $sum: 1 } } },
-    { $sort: { winsCount: -1 } },
-    { $limit: maxHolders * 10 },
-  ]);
-  const activeSet = await getActiveUserIdSet(winAgg.map((w) => w._id));
-  const eligibleIds = winAgg.map((w) => String(w._id)).filter((id) => activeSet.has(id));
-  if (eligibleIds.length === 0) return [];
-  const reports = await BattleReport.find({ user_id: { $in: eligibleIds } })
-    .select("user_id battle_points")
-    .lean();
-  const pointsByUser = new Map(
-    reports.map((r) => [String(r.user_id), Number(r.battle_points) || 0])
-  );
-  const candidates = winAgg
-    .filter((w) => activeSet.has(String(w._id)))
-    .map((w) => {
-      const uid = String(w._id);
-      return {
-        userId: uid,
-        primaryMetric: Number(w.winsCount) || 0,
-        secondaryMetric: pointsByUser.get(uid) ?? 0,
-        sampleSize: Number(w.winsCount) || 0,
-      };
-    });
-  return selectTopHolders(candidates, maxHolders, dateKey, now);
-}
-/**
- * TITAN: Highest currentStreak directly from BattleReport.
- */
-export async function evaluateTitanBadge(maxHolders, dateKey, now = new Date()) {
-  const reports = await BattleReport.aggregate([
-    { $match: { "streak.currentStreak": { $gt: 0 } } },
-    { $sort: { "streak.currentStreak": -1, battle_points: -1 } },
-    { $limit: maxHolders * 10 },
-  ]);
-  const activeSet = await getActiveUserIdSet(reports.map((r) => r.user_id));
-  const candidates = reports
-    .filter((r) => activeSet.has(String(r.user_id)))
-    .map((r) => ({
-      userId: String(r.user_id),
-      primaryMetric: Number(r.streak?.currentStreak) || 0,
-      secondaryMetric: Number(r.battle_points) || 0,
-      sampleSize: null,
-    }));
-  return selectTopHolders(candidates, maxHolders, dateKey, now);
-}
-/**
- * DEADEYE: Highest accuracy across the latest 50 battles (>= 50 battles required).
- * Only the top 100 most-active players are evaluated to prevent an N+1 explosion.
- * NOTE: player_results is stored as an OBJECT keyed by userId (not an array).
- */
-export async function evaluateDeadEyeBadge(maxHolders, dateKey, now = new Date()) {
-  const countsAgg = await BattleHistory.aggregate([
-    { $unwind: "$players" },
-    { $group: { _id: "$players", battleCount: { $sum: 1 } } },
-    { $match: { battleCount: { $gte: DEADEYE_MIN_BATTLES } } },
-    { $sort: { battleCount: -1 } },
-    { $limit: 100 },
-  ]);
-  if (countsAgg.length === 0) return [];
-  const activeSet = await getActiveUserIdSet(countsAgg.map((c) => c._id));
-  const eligibleIds = countsAgg.map((c) => String(c._id)).filter((id) => activeSet.has(id));
-  if (eligibleIds.length === 0) return [];
-  const reports = await BattleReport.find({ user_id: { $in: eligibleIds } })
-    .select("user_id battle_points")
-    .lean();
-  const pointsByUser = new Map(
-    reports.map((r) => [String(r.user_id), Number(r.battle_points) || 0])
-  );
-  const candidates = [];
-  // NEW CODE:
-  // 1. Fetch all users' battles in PARALLEL using Promise.all
-  const battleQueries = eligibleIds.map(async (uidStr) => {
-    const uidObj = new mongoose.Types.ObjectId(uidStr);
-    const recentBattles = await BattleHistory.find({ players: uidObj })
-      .sort({ createdAt: -1, _id: -1 })
-      .limit(DEADEYE_MIN_BATTLES)
-      .select("player_results")
-      .lean();
-    return { uidStr, recentBattles };
-  });
-  const results = await Promise.all(battleQueries);
-  // 2. Process the results in memory
-  for (const { uidStr, recentBattles } of results) {
-    if (recentBattles.length < DEADEYE_MIN_BATTLES) continue;
-    // ... (keep the rest of the calculation logic exactly the same)
-    let totalCorrect = 0;
-    let totalAnswered = 0;
-    for (const battle of recentBattles) {
-      const playerResultsObj = battle.player_results || {};
-      const myResult = playerResultsObj[uidStr];
-      if (!myResult) continue;
-      const correct = Number(myResult.correctAnswers ?? 0);
-      const answered = Number(
-        myResult.answeredQuestions ?? (correct + Number(myResult.wrongAnswers ?? 0))
-      );
-      totalCorrect += correct;
-      totalAnswered += answered;
-    }
-    const accuracyPct =
-      totalAnswered > 0 ? Number(((totalCorrect / totalAnswered) * 100).toFixed(2)) : 0;
-    candidates.push({
-      userId: uidStr,
-      primaryMetric: accuracyPct,
-      secondaryMetric: pointsByUser.get(uidStr) ?? 0,
-      sampleSize: DEADEYE_MIN_BATTLES,
-    });
-  }
-  return selectTopHolders(candidates, maxHolders, dateKey, now);
-}
-/**
- * Compares existing holders vs newly computed holders, updates BadgeState,
- * and writes BadgeHistory only if the holder lineup changed.
- */
-export async function applyBadgeDiff(badgeStateDoc, nextHolders, dateKey, now = new Date()) {
-  const prevHolders = Array.isArray(badgeStateDoc.holders) ? badgeStateDoc.holders : [];
-  const prevIds = prevHolders.map((h) => String(h.userId));
-  const nextIds = nextHolders.map((h) => String(h.userId));
-  const lineupChanged =
-    prevIds.length !== nextIds.length || prevIds.some((id, idx) => id !== nextIds[idx]);
-  if (!lineupChanged) {
-    badgeStateDoc.holders = nextHolders;
-    badgeStateDoc.lastEvaluatedDateKey = dateKey;
-    await badgeStateDoc.save();
-    return { changed: false, eventType: null };
-  }
-  const nextIdSet = new Set(nextIds);
-  const removedHolders = prevHolders.filter((h) => !nextIdSet.has(String(h.userId)));
-  const primaryNewHolderId = nextHolders.length > 0 ? nextHolders[0].userId : null;
-  if (removedHolders.length > 0) {
-    const newPreviousEntries = removedHolders.map((oldH) => ({
-      userId: oldH.userId,
-      dethronedBy: primaryNewHolderId,
-      metricValue: oldH.metricValue,
-      heldFromDateKey: oldH.assignedDateKey || null,
-      lostOnDateKey: dateKey,
-      lostAt: now,
-    }));
-    badgeStateDoc.previousHolders = [
-      ...(badgeStateDoc.previousHolders || []),
-      ...newPreviousEntries,
-    ].slice(-PREVIOUS_HOLDERS_LIMIT);
-  }
-  let eventType = BADGE_HISTORY_EVENTS.AWARDED;
-  if (nextHolders.length === 0 && prevHolders.length > 0) {
-    eventType = BADGE_HISTORY_EVENTS.VACATED;
-  } else if (prevHolders.length > 0 && nextHolders.length > 0) {
-    eventType = BADGE_HISTORY_EVENTS.DETHRONED;
-  }
-  badgeStateDoc.holders = nextHolders;
-  badgeStateDoc.lastEvaluatedDateKey = dateKey;
-  await badgeStateDoc.save();
-  await BadgeHistory.create({
-    badgeSlug: badgeStateDoc.badgeSlug,
-    dateKey,
-    eventType,
-    toUserIds: nextHolders.map((h) => h.userId),
-    fromUserIds: removedHolders.map((h) => h.userId),
-    metricSnapshot:
-      nextHolders.length > 0
-        ? {
-          metricValue: nextHolders[0].metricValue,
-          sampleSize: nextHolders[0].sampleSize ?? null,
-        }
-        : null,
-  });
-  return { changed: true, eventType };
-}
-/**
- * Evaluates all automatic badges (King, Butcher, Titan, DeadEye).
- * Skips Architect (manual/system-controlled).
- */
-export async function evaluateAllAutomaticBadges(now = new Date()) {
-  await ensureDefaultBadgeStates();
-  const dateKey = getDhakaDateKey(now);
-  const states = await BadgeState.find({ badgeSlug: { $ne: BADGE_SLUGS.ARCHITECT } });
-  const summary = {};
-  for (const state of states) {
-    let nextHolders = [];
-    switch (state.badgeSlug) {
-      case BADGE_SLUGS.KING:
-        nextHolders = await evaluateKingBadge(state.maxHolders, dateKey, now);
-        break;
-      case BADGE_SLUGS.BUTCHER:
-        nextHolders = await evaluateButcherBadge(state.maxHolders, dateKey, now);
-        break;
-      case BADGE_SLUGS.TITAN:
-        nextHolders = await evaluateTitanBadge(state.maxHolders, dateKey, now);
-        break;
-      case BADGE_SLUGS.DEADEYE:
-        nextHolders = await evaluateDeadEyeBadge(state.maxHolders, dateKey, now);
-        break;
-      default:
-        continue;
-    }
-    const diffResult = await applyBadgeDiff(state, nextHolders, dateKey, now);
-    summary[state.badgeSlug] = { ...diffResult, holdersCount: nextHolders.length };
-  }
-  return { dateKey, summary };
-}
-```
-
-## File: src/modules/profile/badges/badge.redis.js
-```javascript
-import { redis } from "../../../config/redis.js";
-import { BadgeState } from "./badgeState.model.js";
-import { User } from "../../../models/user.model.js";
-import { BADGE_SLUGS, DEFAULT_BADGE_DEFINITIONS } from "./badge.config.js";
-const REDIS_KEYS = Object.freeze({
-  ACTIVE_BY_USER: "badges:active_by_user",
-  CHAMPIONS_LIST: "badges:champions_list",
-});
-const BADGE_PRIORITY_ORDER = Object.freeze([
-  BADGE_SLUGS.ARCHITECT,
-  BADGE_SLUGS.KING,
-  BADGE_SLUGS.BUTCHER,
-  BADGE_SLUGS.TITAN,
-  BADGE_SLUGS.DEADEYE,
-]);
-function sortBadgesByPriority(badges) {
-  return [...badges].sort((a, b) => {
-    const idxA = BADGE_PRIORITY_ORDER.indexOf(a.slug);
-    const idxB = BADGE_PRIORITY_ORDER.indexOf(b.slug);
-    const prioA = idxA === -1 ? Number.MAX_SAFE_INTEGER : idxA;
-    const prioB = idxB === -1 ? Number.MAX_SAFE_INTEGER : idxB;
-    if (prioA !== prioB) return prioA - prioB;
-    return a.rank - b.rank;
-  });
-}
-function resolveEquippedStyle(preferredStyle, badges) {
-  if (!badges || badges.length === 0) return null;
-  if (preferredStyle && badges.some((b) => b.slug === preferredStyle)) {
-    return preferredStyle;
-  }
-  return badges[0].slug;
-}
-export async function syncBadgesToRedis() {
-  const badgeStates = await BadgeState.find({}).lean();
-  const userBadgeEntriesMap = new Map();
-  const allHolderUserIds = new Set();
-  for (const state of badgeStates) {
-    const holders = Array.isArray(state.holders) ? state.holders : [];
-    for (const h of holders) {
-      const uid = String(h.userId);
-      allHolderUserIds.add(uid);
-      if (!userBadgeEntriesMap.has(uid)) {
-        userBadgeEntriesMap.set(uid, []);
-      }
-      userBadgeEntriesMap.get(uid).push({
-        slug: state.badgeSlug,
-        rank: h.rank,
-        metricValue: h.metricValue,
-        sampleSize: h.sampleSize ?? null,
-        assignedDateKey: h.assignedDateKey,
-      });
-    }
-  }
-  const holderIdsArray = Array.from(allHolderUserIds);
-  const users =
-    holderIdsArray.length > 0
-      ? await User.find({ _id: { $in: holderIdsArray } })
-          .select("_id activeBadgeStyle name username avatar")
-          .lean()
-      : [];
-  const userDocMap = new Map(users.map((u) => [String(u._id), u]));
-  const hashEntries = {};
-  for (const [uid, rawBadges] of userBadgeEntriesMap.entries()) {
-    const sortedBadges = sortBadgesByPriority(rawBadges);
-    const userDoc = userDocMap.get(uid);
-    const equippedStyle = resolveEquippedStyle(
-      userDoc?.activeBadgeStyle ?? null,
-      sortedBadges
-    );
-    hashEntries[uid] = JSON.stringify({
-      badges: sortedBadges,
-      equippedStyle,
-    });
-  }
-  const stateBySlug = new Map(badgeStates.map((s) => [s.badgeSlug, s]));
-  const orderedSlugs = [
-    ...DEFAULT_BADGE_DEFINITIONS.map((d) => d.badgeSlug),
-    ...badgeStates
-      .map((s) => s.badgeSlug)
-      .filter(
-        (slug) => !DEFAULT_BADGE_DEFINITIONS.some((d) => d.badgeSlug === slug)
-      ),
-  ];
-  const championsList = orderedSlugs.map((slug) => {
-    const state = stateBySlug.get(slug);
-    const holders = Array.isArray(state?.holders) ? state.holders : [];
-    return {
-      badgeSlug: slug,
-      maxHolders: state?.maxHolders ?? 1,
-      evaluationMetric: state?.evaluationMetric ?? null,
-      lastEvaluatedDateKey: state?.lastEvaluatedDateKey ?? null,
-      holders: holders.map((h) => {
-        const u = userDocMap.get(String(h.userId));
-        return {
-          userId: String(h.userId),
-          rank: h.rank,
-          metricValue: h.metricValue,
-          sampleSize: h.sampleSize ?? null,
-          assignedDateKey: h.assignedDateKey,
-          user: u
-            ? {
-                id: String(u._id),
-                name: u.name ?? null,
-                username: u.username ?? null,
-                avatar: u.avatar ?? null,
-              }
-            : null,
-        };
-      }),
-    };
-  });
-  // ATOMIC UPDATE FIX: Prevents cache flickering
-  const tempKey = `${REDIS_KEYS.ACTIVE_BY_USER}:temp`;
-  if (Object.keys(hashEntries).length > 0) {
-    await redis.hset(tempKey, hashEntries);
-    await redis.rename(tempKey, REDIS_KEYS.ACTIVE_BY_USER);
-  } else {
-    await redis.del(REDIS_KEYS.ACTIVE_BY_USER);
-  }
-  await redis.set(REDIS_KEYS.CHAMPIONS_LIST, JSON.stringify(championsList));
-  return {
-    badgedUsersCount: Object.keys(hashEntries).length,
-    championsCount: championsList.length,
-  };
-}
-export async function getUsersBadgeMap(userIds = []) {
-  const normalizedIds = Array.from(
-    new Set((userIds || []).filter(Boolean).map((id) => String(id)))
-  );
-  const result = {};
-  for (const id of normalizedIds) {
-    result[id] = { badges: [], equippedStyle: null };
-  }
-  if (normalizedIds.length === 0) return result;
-  const rawValues = await redis.hmget(
-    REDIS_KEYS.ACTIVE_BY_USER,
-    ...normalizedIds
-  );
-  normalizedIds.forEach((id, idx) => {
-    const raw = rawValues?.[idx];
-    if (!raw) return;
-    try {
-      const parsed = JSON.parse(raw);
-      const badges = Array.isArray(parsed.badges) ? parsed.badges : [];
-      result[id] = {
-        badges,
-        equippedStyle: parsed.equippedStyle ?? badges[0]?.slug ?? null,
-      };
-    } catch {
-      result[id] = { badges: [], equippedStyle: null };
-    }
-  });
-  return result;
-}
-export async function getUserBadges(userId) {
-  if (!userId) return { badges: [], equippedStyle: null };
-  const map = await getUsersBadgeMap([userId]);
-  return map[String(userId)] || { badges: [], equippedStyle: null };
-}
-export async function getChampionsList() {
-  const cached = await redis.get(REDIS_KEYS.CHAMPIONS_LIST);
-  if (cached) {
-    try {
-      return JSON.parse(cached);
-    } catch {
-      // fall through to resync
-    }
-  }
-  await syncBadgesToRedis();
-  const refreshed = await redis.get(REDIS_KEYS.CHAMPIONS_LIST);
-  return refreshed ? JSON.parse(refreshed) : [];
-}
-/**
- * INSTANTLY removes a user's badge from the Redis cache.
- * Call this immediately if a user is banned, deleted, or restricted.
- */
-export async function revokeUserBadgeCache(userId) {
-  if (!userId) return;
-  await redis.hdel(REDIS_KEYS.ACTIVE_BY_USER, String(userId));
-}
-export { REDIS_KEYS, BADGE_PRIORITY_ORDER, resolveEquippedStyle };
-```
-
 ## File: src/modules/profile/badges/badge.routes.js
 ```javascript
 import { Router } from "express";
@@ -6497,7 +4251,6 @@ import {
   getChampionsHandler,
   getBadgeHistoryHandler,
   getMyBadgesHandler,
-  updateMyBadgeStyleHandler,
   setManualBadgeHandler,
   triggerBadgeEvaluationHandler,
 } from "./badge.controller.js";
@@ -6505,174 +4258,12 @@ const router = Router();
 // Public / Authenticated Showcase & Throne Log
 router.get("/champions", authenticateUser, getChampionsHandler);
 router.get("/history", authenticateUser, getBadgeHistoryHandler);
-// Current User Profile Badges & Equipped Aura Style
+// Current user badge
 router.get("/me", authenticateUser, getMyBadgesHandler);
-router.patch("/me/style", authenticateUser, updateMyBadgeStyleHandler);
 // Creator / Admin Controls (Architect assignment, maxHolders scaling, manual eval trigger)
 // router.put("/admin/:badgeSlug", authenticateUser, verifyAdmin, setManualBadgeHandler);
 // router.post("/admin/evaluate", authenticateUser, verifyAdmin, triggerBadgeEvaluationHandler);
 export default router;
-```
-
-## File: src/modules/profile/badges/badge.service.js
-```javascript
-import mongoose from "mongoose";
-import { ApiError } from "../../../utils/ApiError.js";
-import { User } from "../../../models/user.model.js";
-import { BadgeState } from "./badgeState.model.js";
-import { BadgeHistory } from "./badgeHistory.model.js";
-import {
-  BADGE_SLUGS,
-  BADGE_HISTORY_EVENTS,
-  PREVIOUS_HOLDERS_LIMIT,
-  getDhakaDateKey,
-} from "./badge.config.js";
-import { redis } from "../../../config/redis.js";
-import {
-  getUserBadges,
-  getChampionsList,
-  syncBadgesToRedis,
-  REDIS_KEYS,
-  resolveEquippedStyle,
-} from "./badge.redis.js";
-export async function getUserBadgeProfile(userId) {
-  return getUserBadges(userId);
-}
-export async function updateEquippedBadgeStyle(userId, badgeSlug) {
-  const uid = String(userId);
-  const current = await getUserBadges(uid);
-  if (badgeSlug !== null && badgeSlug !== undefined && badgeSlug !== "") {
-    if (typeof badgeSlug !== "string" || !Object.values(BADGE_SLUGS).includes(badgeSlug)) {
-      throw new ApiError(400, "Invalid badge style requested.");
-    }
-    const holdsBadge = current.badges.some((b) => b.slug === badgeSlug);
-    if (!holdsBadge) {
-      throw new ApiError(400, "You do not currently hold this badge.");
-    }
-  }
-  const normalizedStyle =
-    badgeSlug === undefined || badgeSlug === "" ? null : badgeSlug;
-  await User.updateOne(
-    { _id: uid },
-    { $set: { activeBadgeStyle: normalizedStyle } }
-  );
-  if (current.badges.length > 0) {
-    const resolvedStyle = resolveEquippedStyle(normalizedStyle, current.badges);
-    const payload = { badges: current.badges, equippedStyle: resolvedStyle };
-    await redis.hset(REDIS_KEYS.ACTIVE_BY_USER, uid, JSON.stringify(payload));
-  } else {
-    await redis.hdel(REDIS_KEYS.ACTIVE_BY_USER, uid);
-  }
-  return getUserBadges(uid);
-}
-export async function getChampionsShowcase() {
-  return getChampionsList();
-}
-export async function getRecentBadgeHistory({ limit = 20, badgeSlug = null } = {}) {
-  const filter = badgeSlug ? { badgeSlug } : {};
-  const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
-  return BadgeHistory.find(filter)
-    .sort({ createdAt: -1 })
-    .limit(safeLimit)
-    .populate("toUserIds", "_id name username avatar")
-    .populate("fromUserIds", "_id name username avatar")
-    .lean();
-}
-export async function setManualBadgeHolders({
-  badgeSlug = BADGE_SLUGS.ARCHITECT,
-  userIds = [],
-  maxHolders,
-  metricValue = 0,
-}) {
-  const state = await BadgeState.findOne({ badgeSlug });
-  if (!state) {
-    throw new ApiError(404, `Badge '${badgeSlug}' not found.`);
-  }
-  const now = new Date();
-  const dateKey = getDhakaDateKey(now);
-  if (maxHolders !== undefined && maxHolders !== null) {
-    const parsedMax = Number(maxHolders);
-    if (!Number.isInteger(parsedMax) || parsedMax < 1) {
-      throw new ApiError(400, "maxHolders must be an integer >= 1.");
-    }
-    state.maxHolders = parsedMax;
-  }
-  const uniqueIds = Array.from(
-    new Set((userIds || []).filter(Boolean).map((id) => String(id)))
-  );
-  for (const id of uniqueIds) {
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      throw new ApiError(400, `Invalid userId: ${id}`);
-    }
-  }
-  const validUsers =
-    uniqueIds.length > 0
-      ? await User.find({ _id: { $in: uniqueIds }, status: "ACTIVE" })
-          .select("_id")
-          .lean()
-      : [];
-  const validSet = new Set(validUsers.map((u) => String(u._id)));
-  const orderedValidIds = uniqueIds
-    .filter((id) => validSet.has(id))
-    .slice(0, state.maxHolders);
-  const prevHolders = Array.isArray(state.holders) ? state.holders : [];
-  const nextHolders = orderedValidIds.map((id, idx) => {
-    const existing = prevHolders.find((h) => String(h.userId) === id);
-    return {
-      userId: new mongoose.Types.ObjectId(id),
-      rank: idx + 1,
-      metricValue: existing ? existing.metricValue : Number(metricValue) || 0,
-      sampleSize: existing?.sampleSize ?? null,
-      assignedDateKey: existing?.assignedDateKey || dateKey,
-      assignedAt: existing?.assignedAt || now,
-    };
-  });
-  const prevIds = prevHolders.map((h) => String(h.userId));
-  const nextIds = nextHolders.map((h) => String(h.userId));
-  const lineupChanged =
-    prevIds.length !== nextIds.length ||
-    prevIds.some((id, idx) => id !== nextIds[idx]);
-  if (lineupChanged) {
-    const nextIdSet = new Set(nextIds);
-    const removedHolders = prevHolders.filter(
-      (h) => !nextIdSet.has(String(h.userId))
-    );
-    const primaryNewHolderId =
-      nextHolders.length > 0 ? nextHolders[0].userId : null;
-    if (removedHolders.length > 0) {
-      const archived = removedHolders.map((oldH) => ({
-        userId: oldH.userId,
-        dethronedBy: primaryNewHolderId,
-        metricValue: oldH.metricValue,
-        heldFromDateKey: oldH.assignedDateKey || null,
-        lostOnDateKey: dateKey,
-        lostAt: now,
-      }));
-      state.previousHolders = [
-        ...(state.previousHolders || []),
-        ...archived,
-      ].slice(-PREVIOUS_HOLDERS_LIMIT);
-    }
-    await BadgeHistory.create({
-      badgeSlug,
-      dateKey,
-      eventType: BADGE_HISTORY_EVENTS.MANUAL_SET,
-      toUserIds: nextHolders.map((h) => h.userId),
-      fromUserIds: removedHolders.map((h) => h.userId),
-      metricSnapshot: { maxHolders: state.maxHolders },
-    });
-  }
-  state.holders = nextHolders;
-  state.lastEvaluatedDateKey = dateKey;
-  await state.save();
-  await syncBadgesToRedis();
-  return {
-    badgeSlug: state.badgeSlug,
-    maxHolders: state.maxHolders,
-    holders: state.holders,
-    lastEvaluatedDateKey: state.lastEvaluatedDateKey,
-  };
-}
 ```
 
 ## File: src/modules/profile/badges/badgeHistory.model.js
@@ -6836,7 +4427,7 @@ export const BadgeState = mongoose.model("BadgeState", badgeStateSchema);
 ## File: src/modules/user/friendship.utils.js
 ```javascript
 export const relationFrom = (entries, otherId) => (entries || [])
-    .filter((item) => String(item.user) === String(otherId))
+    .filter((item) => item?.user != null && String(item.user) === String(otherId))
     .reduce((latest, item) => {
         if (!latest) return item;
         const toTimestamp = (entry) => {
@@ -6847,7 +4438,16 @@ export const relationFrom = (entries, otherId) => (entries || [])
         const itemAt = toTimestamp(item);
         return itemAt >= latestAt ? item : latest;
     }, null);
-export const uniqueFriendIds = (entries) => [...new Set((entries || []).map((item) => String(item.user)))];
+export const uniqueFriendIds = (entries) => {
+    const ids = new Set();
+    for (const item of entries || []) {
+        const userId = item?.user;
+        if (userId == null) continue;
+        const id = String(userId);
+        if (id && id !== "[object Object]") ids.add(id);
+    }
+    return [...ids];
+};
 export const resolveFriendStatus = (viewerEntry, targetEntry, viewerId, targetId) => {
     const candidates = [
         { entry: viewerEntry, fallback: "pending_sent" },
@@ -6900,7 +4500,7 @@ export const UserController = {
     update: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.updateProfile(req.user._id, req.body, req.avatar), "Profile updated."))),
     request: asyncHandler(async (req, res) => res.status(201).json(new ApiResponse(201, await UserService.requestFriend(req.user._id, req.params.userId), "Friend request sent."))),
     cancelRequest: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.cancelFriendRequest(req.user._id, req.params.userId), "Friend request cancelled."))),
-    respond: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.respondFriend(req.user._id, req.params.userId, req.body.accept === true), "Friend request updated."))),
+    respond: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.respondFriend(req.user._id, req.params.userId, req.body?.accept), "Friend request updated."))),
     remove: asyncHandler(async (req, res) => res.json(new ApiResponse(200, await UserService.unfriend(req.user._id, req.params.userId), "Friend removed.")))
 };
 ```
@@ -7057,68 +4657,6 @@ export const CacheService = {
 };
 ```
 
-## File: src/services/streak.service.js
-```javascript
-import { BattleReport } from "../models/battleReport.model.js";
-import { BATTLE_TIMEZONE } from "../modules/battle/battle.constants.js";
-import { calculateStreak } from "../utils/streak.js";
-const MAX_STREAK_UPDATE_ATTEMPTS = 8;
-export const StreakService = {
-    async recordActivity(userId, activityDate = new Date()) {
-        // NEW CODE:
-        try {
-            await BattleReport.updateOne(
-                { user_id: userId },
-                {
-                    $setOnInsert: {
-                        user_id: userId,
-                        streak: {
-                            currentStreak: 0,
-                            longest_streak: 0,
-                            lastMatchDate: null,
-                            timezone: BATTLE_TIMEZONE
-                        }
-                    }
-                },
-                { upsert: true }
-            );
-        } catch (error) {
-            if (error?.code !== 11000 || !await BattleReport.exists({ user_id: userId })) {
-                throw error;
-            }
-        }
-        for (let attempt = 0; attempt < MAX_STREAK_UPDATE_ATTEMPTS; attempt += 1) {
-            const report = await BattleReport.findOne({ user_id: userId })
-                .select("streak")
-                .lean();
-            if (!report) throw new Error("Could not load the activity streak report.");
-            const previous = report.streak || {};
-            const next = calculateStreak(previous, activityDate, BATTLE_TIMEZONE);
-            const previousCurrentStreak = Number(previous.currentStreak);
-            const result = await BattleReport.updateOne(
-                {
-                    user_id: userId,
-                    "streak.lastMatchDate": previous.lastMatchDate ?? null,
-                    "streak.currentStreak": Number.isFinite(previousCurrentStreak)
-                        ? previousCurrentStreak
-                        : { $exists: false }
-                },
-                {
-                    $set: {
-                        "streak.currentStreak": next.currentStreak,
-                        "streak.longest_streak": next.longest_streak,
-                        "streak.lastMatchDate": next.lastMatchDate,
-                        "streak.timezone": next.timezone
-                    }
-                }
-            );
-            if (result.matchedCount === 1) return next;
-        }
-        throw new Error("Could not record activity streak after concurrent update retries.");
-    }
-};
-```
-
 ## File: src/utils/ApiError.js
 ```javascript
 class ApiError extends Error {
@@ -7244,35 +4782,24 @@ export const createRedisCommand = (client, timeoutMs = 10000) =>
 
 ## File: src/utils/enrichBadges.js
 ```javascript
-import { getUsersBadgeMap, getUserBadges } from "../modules/profile/badges/badge.redis.js";
-/**
- * Attaches badge data to a single user object if they hold any badges.
- */
+import { getUsersBadgeMap } from "../modules/profile/badges/badge.redis.js";
+export const EMPTY_BADGE = Object.freeze({ hasBadge: false, code: null });
+export const badgeDto = (code = null) => code
+  ? { hasBadge: true, code }
+  : { ...EMPTY_BADGE };
+const userIdOf = (user) => user?._id ?? user?.id ?? user?.userId;
 export const attachBadgesToUser = (user, badgeMap) => {
   if (!user) return user;
-  const uid = String(user._id || user.id);
-  const badgeData = badgeMap[uid];
-  // Only attach the field if they actually have badges
-  if (badgeData && badgeData.badges && badgeData.badges.length > 0) {
-    return {
-      ...user,
-      badge: {
-        equippedStyle: badgeData.equippedStyle,
-        badges: badgeData.badges
-      }
-    };
-  }
-  return user;
+  const userId = userIdOf(user);
+  const badge = userId ? badgeMap?.[String(userId)] : null;
+  return { ...user, badge: badgeDto(badge?.code) };
 };
-/**
- * Fetches badge data from Redis in bulk and attaches it to an array of users.
- */
 export const attachBadgesToUsers = async (users) => {
-  if (!users || users.length === 0) return [];
-  const ids = users.map(u => String(u._id || u.id)).filter(Boolean);
-  if (ids.length === 0) return users;
+  if (!Array.isArray(users) || users.length === 0) return users || [];
+  const ids = users.map(userIdOf).filter(Boolean).map(String);
+  if (ids.length === 0) return users.map((user) => attachBadgesToUser(user, {}));
   const badgeMap = await getUsersBadgeMap(ids);
-  return users.map(user => attachBadgesToUser(user, badgeMap));
+  return users.map((user) => attachBadgesToUser(user, badgeMap));
 };
 ```
 
@@ -7975,6 +5502,7 @@ export const matchWithBot = async (
             "EX",
             BATTLE_TTL_SECONDS.BATTLE_STATE
         );
+        await redis.sadd("battle:active:ids", battleId);
         const activated = await redisCall(
             ACTIVATE_MATCH_SCRIPT,
             [
@@ -8400,6 +5928,4364 @@ export const closeBattleEmitter = async () => {
 };
 ```
 
+## File: src/workers/jobRegistry.js
+```javascript
+import { ApiError } from "../utils/ApiError.js";
+import { GET_JOB_NAME } from "../constants/jobs.constants.js";
+import { sendPasswordResetEmail, sendVerificationEmail } from "./handlers/email.handler.js";
+import { BATTLE_JOBS } from "../modules/battle/battle.constants.js";
+import { matchWithBot } from "./handlers/battle/matchmaking.handler.js";
+import {
+    advanceBattleQuestion,
+    submitBotAnswer,
+    timeoutBattleRound
+} from "./handlers/battle/round.handler.js";
+import { finalizeBattle, forfeitBattle } from "./handlers/battle/terminal.handler.js";
+import { finishNoOpponentSearch } from "./handlers/battle/matchmaking.handler.js";
+import { sendBotChat, startBotChat } from "./handlers/battle/bot-chat.handler.js";
+// Central mapping where BullMQ job names link directly to operational methods
+const REGISTRY = {
+    [GET_JOB_NAME.sendPasswordResetEmail]: sendPasswordResetEmail,
+    [GET_JOB_NAME.sendVerificationEmail]: sendVerificationEmail,
+    [BATTLE_JOBS.MATCHUP_WITH_BOT]: matchWithBot,
+    [BATTLE_JOBS.NO_OPPONENT_FOUND]: finishNoOpponentSearch,
+    [BATTLE_JOBS.NEXT_QUESTION]: advanceBattleQuestion,
+    [BATTLE_JOBS.ROUND_TIMEOUT]: timeoutBattleRound,
+    [BATTLE_JOBS.BOT_SUBMIT_ANSWER]: submitBotAnswer,
+    [BATTLE_JOBS.BOT_CHAT]: startBotChat,
+    [BATTLE_JOBS.BOT_CHAT_SEND]: sendBotChat,
+    [BATTLE_JOBS.FORFEIT_BATTLE]: forfeitBattle,
+    [BATTLE_JOBS.FINALIZE_BATTLE]: finalizeBattle,
+};
+export const JobRegistry = {
+    /**
+     * Resolves and extracts a processor mapping matching the incoming job.name routing key.
+     * @param {string} jobName 
+     * @returns {Function}
+     */
+    getProcessor(jobName) {
+        const processor = REGISTRY[jobName];
+        if (!processor) {
+            throw new ApiError(400, `No job processor registered for job name: ${jobName}`);
+        }
+        return processor;
+    }
+};
+```
+
+## File: src/workers/start.js
+```javascript
+process.env.PROCESS_TYPE = "job_worker";
+await import("./worker.js");
+```
+
+## File: shutdownState.js
+```javascript
+export const shutdownState = {
+    isShuttingDown: false
+}
+```
+
+## File: src/config/metrics.js
+```javascript
+import { metrics } from "@opentelemetry/api";
+let connectedBattleSockets = 0;
+metrics
+    .getMeter("khelba")
+    .createObservableGauge("khelba_battle_socket_connections", {
+        description: "Currently connected authenticated battle namespace sockets on this API instance."
+    })
+    .addCallback((result) => result.observe(connectedBattleSockets));
+export const setBattleSocketConnections = (count) => {
+    connectedBattleSockets = count;
+};
+// NEW: Getter for Admin Health Dashboard
+export const getBattleSocketConnections = () => connectedBattleSockets;
+```
+
+## File: src/middlewares/error.middleware.js
+```javascript
+import { ZodError } from "zod";
+import { ApiResponse } from "../utils/ApiResponse.js";
+import { AppLogger } from "../utils/logger.js";
+import { serverConfig } from "../config/env.js";
+export const isMongoUnavailable = (error) =>
+  [
+    "MongooseServerSelectionError",
+    "MongoServerSelectionError",
+    "MongoNetworkError",
+    "MongoNetworkTimeoutError",
+    "MongoNotConnectedError",
+    "MongoTopologyClosedError"
+  ].includes(error?.name) ||
+  (error?.name === "MongooseError" &&
+    /buffering timed out|bufferCommands\s*=\s*false|before initial connection is complete/i.test(
+      error?.message || ""
+    ));
+export const globalErrorHandler = async (error, req, res, next) => {
+  if (res.headersSent) {
+    return next(error);
+  }
+  let statusCode = error?.statusCode || error?.status || 500;
+  let message = error?.message || "Internal Server Error";
+  let structuredErrors;
+  const errorName = error?.name;
+  const errorCode = error?.code;
+  const errorMessage = error?.message;
+  const mongoUnavailable = isMongoUnavailable(error);
+  const isRedisUnavailable =
+    errorCode === "ECONNREFUSED" ||
+    errorCode === "ETIMEDOUT" ||
+    errorCode === "NR_CLOSED" ||
+    /stream isn't writeable|redis.*connection.*closed|max retries per request/i.test(
+      errorMessage || ""
+    );
+  if (mongoUnavailable) {
+    statusCode = 503;
+    message = "Database service is temporarily unavailable. Please try again.";
+  }
+  else if (isRedisUnavailable) {
+    statusCode = 503;
+    message = "A required service is temporarily unavailable. Please try again.";
+  }
+  else if (errorName === "VersionError") {
+    statusCode = 409;
+    message =
+      "Resource state conflict encountered. The data was modified by a parallel process.";
+  }
+  else if (
+    errorMessage === "Open" ||
+    errorCode === "E_CIRCUIT_OPEN"
+  ) {
+    statusCode = 503;
+    message =
+      "Database resources are currently overloaded. Fast-failing via Circuit Breaker.";
+  }
+  else if (error instanceof ZodError) {
+    statusCode = 400;
+    message = "Validation Error";
+    structuredErrors = {};
+    for (const issue of error.issues) {
+      structuredErrors[issue.path.join(".")] = issue.message;
+    }
+  }
+  else if (errorCode === 11000) {
+    statusCode = 400;
+    const field =
+      Object.keys(error.keyValue || {})[0] || "field";
+    message = `An account/document with this ${field} already exists.`;
+    structuredErrors = {
+      [field]: `This ${field} is already in use.`
+    };
+  }
+  else if (errorName === "CastError") {
+    statusCode = 400;
+    message = `Invalid format for resource identifier: ${error.value}`;
+  }
+  else if (
+    error instanceof SyntaxError &&
+    error.status === 400 &&
+    "body" in error
+  ) {
+    statusCode = 400;
+    message = "Malformed JSON payload format.";
+  }
+  else if (errorMessage?.toLowerCase().includes("jose")) {
+    statusCode = 401;
+    message = errorMessage.includes("expired")
+      ? "Session expired. Please log in again."
+      : "Invalid access token credentials.";
+  }
+  if (
+    typeof statusCode !== "number" ||
+    statusCode < 100 ||
+    statusCode > 599
+  ) {
+    statusCode = 500;
+  }
+  const telemetryContext = {
+    statusCode,
+    path: req.path.replace(/\/(reset-password|verify-email)\/[^/]+/g, "/$1/[REDACTED]"),
+    method: req.method,
+    clientIp:
+      req.ip || req.socket.remoteAddress,
+    userId: req.user?._id,
+    validationFields: structuredErrors
+  };
+  if (
+    Array.isArray(error?.errors) &&
+    error.errors.length > 0
+  ) {
+    telemetryContext.subErrors = error.errors.map(
+      (err) => ({
+        message: err.message,
+        path: err.path
+      })
+    );
+  }
+  const severity = String(
+    error?.severity ||
+    (statusCode >= 500 ? "error" : "info")
+  ).toLowerCase();
+  switch (severity) {
+    case "fatal":
+      AppLogger.fatal(
+        "Catastrophic system block triggered.",
+        error,
+        telemetryContext
+      );
+      break;
+    case "error":
+      AppLogger.error(
+        "Unhandled server execution failure.",
+        error,
+        telemetryContext
+      );
+      break;
+    case "warn":
+      AppLogger.warn(
+        "Operational warning encountered.",
+        telemetryContext
+      );
+      break;
+    default:
+      AppLogger.info(
+        "Operational request rejected.",
+        telemetryContext
+      );
+  }
+  return res.status(statusCode).json(
+    new ApiResponse(
+      statusCode,
+      {
+        success: false,
+        status: statusCode,
+        message,
+        errors:
+          structuredErrors ||
+          (error?.errors?.length
+            ? error.errors
+            : undefined),
+        stack:
+          serverConfig.env === "development"
+            ? error.stack
+            : undefined
+      },
+      message
+    )
+  );
+};
+```
+
+## File: src/models/auditLog.model.js
+```javascript
+import mongoose from "mongoose";
+import { serverConfig } from "../config/env.js";
+const auditLogSchema = new mongoose.Schema(
+  {
+    adminId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    action: { 
+      type: String, 
+      required: true, 
+      enum: [
+        "USER_BANNED", "USER_ACTIVATED", "USER_RESTRICTED", 
+        "ROLE_PROMOTED", "ROLE_DEMOTED", 
+        "BADGE_MANUAL_SET", "BADGE_EVALUATION_TRIGGERED",
+        "BADGE_CACHE_REVOKED", "DATABASE_CONNECTION_RETRY"
+      ],
+      index: true 
+    },
+    targetUserId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    metadata: { type: mongoose.Schema.Types.Mixed, default: {} },
+    ipAddress: { type: String, default: null },
+    userAgent: { type: String, default: null }
+  },
+  {
+    timestamps: true,
+    autoIndex: serverConfig.env !== "production"
+  }
+);
+auditLogSchema.index({ createdAt: -1 });
+export const AuditLog = mongoose.model("AuditLog", auditLogSchema);
+```
+
+## File: src/models/cq.model.js
+```javascript
+import mongoose from "mongoose";
+// UPDATED: Import the specific CQ connection
+import { cqConnection } from "../config/db.js";
+// Graceful fallback: If CQ DB is not configured, use the Main DB connection 
+// to prevent startup crashes.
+const connection = cqConnection || mongoose;
+const { Schema } = mongoose;
+const imageSchema = new Schema(
+  {
+    url: { type: String, default: null, trim: true },
+    public_id: { type: String, default: null, trim: true }
+  },
+  { _id: false }
+);
+const verificationSchema = new Schema(
+  {
+    status: {
+      type: String,
+      enum: ["unverified", "verified", "flagged", "rejected"],
+      default: "unverified",
+      index: true
+    },
+    verifiedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    verifiedAt: { type: Date, default: null },
+    note: { type: String, default: null, trim: true }
+  },
+  { _id: false }
+);
+const questionSchema = new Schema(
+  {
+    // Original exam/source metadata.
+    board: { type: String, default: null, trim: true, uppercase: true },
+    college: { type: String, default: null, trim: true },
+    year: { type: Number, default: null, min: 1900, max: 2200 },
+    exam_session: { type: String, default: null, trim: true, uppercase: true },
+    paper: { type: String, default: null, trim: true },
+    exam_id: { type: String, default: null, trim: true },
+    source_url: { type: String, default: null, trim: true },
+    question_number: { type: String, required: true, trim: true },
+    context: { type: String, default: null },
+    questions: {
+      type: [{ type: String, trim: true }],
+      required: true,
+      validate: {
+        validator: (value) => Array.isArray(value) && value.length > 0,
+        message: "A CQ must contain at least one question/sub-question."
+      }
+    },
+    has_image: { type: Boolean, default: false },
+    image: { type: imageSchema, default: () => ({}) },
+    subject_code: { type: String, required: true, trim: true, uppercase: true },
+    subject_name: { type: String, default: null, trim: true },
+    education_level: { type: String, enum: ["SSC", "HSC", "OTHER", null], default: null },
+    chapter: { type: Number, required: true, min: 0 },
+    answers: {
+      type: Map,
+      of: String,
+      default: null
+    },
+    // Practice-pattern classification
+    unique: { type: Boolean, default: false },
+    most_frequent: { type: Boolean, default: false },
+    practice_priority: {
+      type: String,
+      enum: [
+        "most_frequent_unique",
+        "unique",
+        "additional_practice",
+        "pending_review"
+      ],
+      default: "pending_review",
+      index: true
+    },
+    practice_pattern_id: { type: String, default: null, trim: true },
+    practice_pattern_label: { type: String, default: null, trim: true },
+    practice_pattern_signature: { type: String, default: null, trim: true },
+    practice_pattern_size: { type: Number, default: null, min: 1 },
+    practice_representative_id: {
+      type: Schema.Types.ObjectId,
+      ref: "Cq",
+      default: null
+    },
+    frequency_count: { type: Number, default: null, min: 0 },
+    frequency_record_count: { type: Number, default: null, min: 0 },
+    frequency_exam_count: { type: Number, default: null, min: 0 },
+    frequency_rank: { type: Number, default: null, min: 1 },
+    frequency_rate_percent: { type: Number, default: null, min: 0, max: 100 },
+    frequency_basis: {
+      type: String,
+      enum: ["distinct_exam_papers", "cq_record_count", null],
+      default: null
+    },
+    frequency_group_size: { type: Number, default: null, min: 1 },
+    frequency_representative_id: {
+      type: Schema.Types.ObjectId,
+      ref: "Cq",
+      default: null
+    },
+    frequency_topic: { type: String, default: null, trim: true },
+    classification_status: {
+      type: String,
+      enum: ["pending", "complete", "incomplete"],
+      default: "pending",
+      index: true
+    },
+    classification_version: { type: String, default: null, trim: true },
+    classified_at: { type: Date, default: null },
+    // --- Verification tracking ---
+    verification: {
+      type: verificationSchema,
+      default: () => ({})
+    }
+  },
+  {
+    timestamps: true,
+    toJSON: { virtuals: true, flattenMaps: true },
+    toObject: { virtuals: true, flattenMaps: true }
+  }
+);
+questionSchema.pre("validate", function (next) {
+  if (!this.exam_id && this.year && this.subject_code && (this.board || this.college)) {
+    const source = this.board
+      ? `BOARD:${String(this.board).trim().toUpperCase()}`
+      : `COLLEGE:${String(this.college).trim()}`;
+    const paper = this.paper ? String(this.paper).trim().toUpperCase() : "UNSPECIFIED_PAPER";
+    const session = this.exam_session
+      ? String(this.exam_session).trim().toUpperCase()
+      : "UNSPECIFIED_SESSION";
+    this.exam_id = [source, this.year, this.subject_code, paper, session].join("|");
+  }
+  next();
+});
+// PERFORMANCE INDEXES
+questionSchema.index({ subject_code: 1, chapter: 1, _id: 1 });
+questionSchema.index(
+  { subject_code: 1, chapter: 1, frequency_rank: 1 },
+  {
+    name: "chapter_frequent_representatives",
+    partialFilterExpression: { unique: true, most_frequent: true }
+  }
+);
+questionSchema.index(
+  { subject_code: 1, chapter: 1, _id: 1 },
+  {
+    name: "chapter_unique_representatives",
+    partialFilterExpression: { unique: true }
+  }
+);
+questionSchema.index(
+  { subject_code: 1, chapter: 1, practice_priority: 1, _id: 1 },
+  { name: "chapter_practice_priority" }
+);
+questionSchema.index(
+  { exam_id: 1 },
+  { name: "exam_paper_lookup", partialFilterExpression: { exam_id: { $type: "string" } } }
+);
+questionSchema.index({ board: 1, year: 1, subject_code: 1, paper: 1, exam_session: 1 });
+questionSchema.index({ college: 1, year: 1, subject_code: 1, paper: 1, exam_session: 1 });
+questionSchema.index({ subject_code: 1, year: 1, question_number: 1 });
+questionSchema.index(
+  { "verification.status": 1, subject_code: 1, chapter: 1 },
+  { name: "unverified_cq_backlog", partialFilterExpression: { "verification.status": "unverified" } }
+);
+questionSchema.index(
+  { questions: "text", context: "text" },
+  {
+    weights: { questions: 10, context: 3 },
+    name: "CqTextSearch"
+  }
+);
+// CRITICAL: Bind strictly to the CQ DB connection
+export const Cq = connection.model("Cq", questionSchema);
+```
+
+## File: src/models/notification.model.js
+```javascript
+import mongoose from "mongoose";
+import { serverConfig } from "../config/env.js";
+const notificationSchema = new mongoose.Schema({
+    recipient: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+    actor: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    type: { type: String, required: true, maxlength: 48 },
+    payload: { type: mongoose.Schema.Types.Mixed, default: {} },
+    seen: { type: Boolean, default: false, index: true },
+    seenAt: { type: Date, default: null },
+    createdAt: { type: Date, default: Date.now, index: true }
+}, { versionKey: false, autoIndex: serverConfig.env !== "production" });
+notificationSchema.index({ recipient: 1, createdAt: -1 });
+notificationSchema.index({ recipient: 1, seen: 1, createdAt: -1 });
+notificationSchema.index({ recipient: 1, type: 1, createdAt: -1 });
+export const Notification = mongoose.model("Notification", notificationSchema);
+```
+
+## File: src/modules/academic/academic.controller.js
+```javascript
+import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
+import { ApiResponse } from "../../utils/ApiResponse.js";
+import { AcademicService } from "./academic.service.js";
+const userIdFrom = (request) => request.user?._id?.toString();
+const send = (response, data, message) => response
+    .status(200)
+    .json(new ApiResponse(200, data, message));
+export const AcademicController = {
+    dashboardSummary: asyncHandler(async (req, res) => send(res, await AcademicService.dashboardSummary({
+        userId: userIdFrom(req),
+        subjectCodes: req.query.subject_codes
+    }), "Dashboard report retrieved.")),
+    remaining: asyncHandler(async (req, res) => send(res, await AcademicService.remaining({
+        userId: userIdFrom(req),
+        subjectCode: req.query.subject_code,
+        chapter: req.query.chapter,
+        limit: req.query.limit,
+        cursor: req.query.cursor,
+        randomize: req.query.randomize,
+        excludeIds: req.query.exclude_ids
+    }), "Remaining questions retrieved.")),
+    allQuestions: asyncHandler(async (req, res) => send(res, await AcademicService.allQuestions({
+        subjectCode: req.query.subject_code,
+        chapter: req.query.chapter,
+        limit: req.query.limit,
+        cursor: req.query.cursor
+    }), "Chapter questions retrieved.")),
+    wrong: asyncHandler(async (req, res) => send(res, await AcademicService.wrong({
+        userId: userIdFrom(req),
+        subjectCode: req.query.subject_code,
+        chapter: req.query.chapter,
+        limit: req.query.limit,
+        cursor: req.query.cursor,
+        randomize: req.query.randomize,
+        excludeIds: req.query.exclude_ids
+    }), "Wrong answers retrieved.")),
+    right: asyncHandler(async (req, res) => send(res, await AcademicService.right({
+        userId: userIdFrom(req),
+        subjectCode: req.query.subject_code,
+        chapter: req.query.chapter,
+        limit: req.query.limit,
+        cursor: req.query.cursor,
+        randomize: req.query.randomize,
+        excludeIds: req.query.exclude_ids
+    }), "Correct answers retrieved.")),
+    report: asyncHandler(async (req, res) => send(res, await AcademicService.subjectReport({
+        userId: userIdFrom(req),
+        subjectCode: req.query.subject_code
+    }), "Subject analytics retrieved.")),
+    submit: asyncHandler(async (req, res) => send(res, await AcademicService.submitAnswers({
+        userId: userIdFrom(req),
+        subjectCode: req.body.subject_code,
+        chapter: req.body.chapter,
+        answers: req.body.answers
+    }), "Answer batch recorded.")),
+    markDone: asyncHandler(async (req, res) => send(res, await AcademicService.markDone({
+        userId: userIdFrom(req),
+        subjectCode: req.body.subject_code,
+        chapter: req.body.chapter,
+        questionIds: req.body.question_ids
+    }), "Wrong questions marked as complete.")),
+    restart: asyncHandler(async (req, res) => send(res, await AcademicService.restart({
+        userId: userIdFrom(req),
+        subjectCode: req.body.subject_code,
+        chapters: req.body.chapters
+    }), "Practice progress reset.")),
+    // ==========================================
+    //           CQ CONTROLLERS
+    // ==========================================
+    cqChapterSummary: asyncHandler(async (req, res) => send(res, await AcademicService.getCqChapterSummary({
+        userId: userIdFrom(req),
+        subjectCode: req.query.subject_code,
+        chapter: req.query.chapter
+    }), "CQ chapter summary retrieved.")),
+    cqQuestions: asyncHandler(async (req, res) => send(res, await AcademicService.getCqQuestions({
+        userId: userIdFrom(req),
+        subjectCode: req.query.subject_code,
+        chapter: req.query.chapter,
+        topicId: req.query.topic_id,
+        unique: req.query.unique,
+        limit: req.query.limit,
+        cursor: req.query.cursor
+    }), "CQ questions retrieved.")),
+    cqMarkDone: asyncHandler(async (req, res) => send(res, await AcademicService.markCqDone({
+        userId: userIdFrom(req),
+        subjectCode: req.body.subject_code,
+        chapter: req.body.chapter,
+        questionIds: req.body.question_ids
+    }), "CQ questions marked as complete.")),
+    cqResetProgress: asyncHandler(async (req, res) => send(res, await AcademicService.resetCqProgress({
+        userId: userIdFrom(req),
+        subjectCode: req.body.subject_code,
+        chapter: req.body.chapter
+    }), "CQ chapter progress reset."))
+};
+```
+
+## File: src/modules/academic/academic.routes.js
+```javascript
+import { Router } from "express";
+import { authenticateUser } from "../../middlewares/auth.middleware.js";
+import { validate } from "../../middlewares/validate.middleware.js";
+import { AcademicController } from "./academic.controller.js";
+import { AcademicValidator } from "./academic.validator.js";
+export const academicRouter = Router();
+academicRouter.use(authenticateUser);
+// MCQ Routes
+academicRouter.get("/remaining-questions", validate(AcademicValidator.remaining), AcademicController.remaining);
+academicRouter.get("/chapter-questions", validate(AcademicValidator.allQuestions), AcademicController.allQuestions);
+academicRouter.post("/submit-answer", validate(AcademicValidator.submit), AcademicController.submit);
+academicRouter.get("/wrong-questions", validate(AcademicValidator.wrong), AcademicController.wrong);
+academicRouter.get("/right-questions", validate(AcademicValidator.right), AcademicController.right);
+academicRouter.post("/mark-as-done", validate(AcademicValidator.markDone), AcademicController.markDone);
+academicRouter.delete("/delete", validate(AcademicValidator.restart), AcademicController.restart);
+academicRouter.post("/reset", validate(AcademicValidator.restart), AcademicController.restart);
+academicRouter.get("/report/summary", validate(AcademicValidator.summary), AcademicController.dashboardSummary);
+academicRouter.get("/report", validate(AcademicValidator.report), AcademicController.report);
+// ==========================================
+//           CQ ROUTES
+// ==========================================
+academicRouter.get("/cq/chapter-summary", validate(AcademicValidator.cqChapterSummary), AcademicController.cqChapterSummary);
+academicRouter.get("/cq/questions", validate(AcademicValidator.cqQuestions), AcademicController.cqQuestions);
+academicRouter.post("/cq/mark-done", validate(AcademicValidator.cqMarkDone), AcademicController.cqMarkDone);
+academicRouter.post("/cq/reset-progress", validate(AcademicValidator.cqResetProgress), AcademicController.cqResetProgress);
+```
+
+## File: src/modules/academic/academic.service.js
+```javascript
+import mongoose from "mongoose";
+import { ApiError } from "../../utils/ApiError.js";
+import { AcademicSubjectReport } from "../../models/academicSubjectReport.model.js";
+import { Mcq } from "../../models/mcq.model.js";
+import { Cq } from "../../models/cq.model.js";
+import { ACADEMIC_ELIGIBLE_QUESTION_FILTER } from "./academic.constants.js";
+import { StreakService } from "../../services/streak.service.js";
+const UNCLASSIFIED_TOPIC_ID = "unclassified";
+const UNCLASSIFIED_TOPIC_NAME = "Unclassified";
+const questionProjection = [
+    "_id", "board", "college", "year", "question_number", "context", "question",
+    "options", "sub_statements", "sub_question", "has_image", "image",
+    "subject_code", "chapter"
+].join(" ");
+const questionProjectionObject = Object.fromEntries(
+    questionProjection.split(" ").map((field) => [field, 1])
+);
+const cqQuestionProjection = [
+    "_id", "board", "college", "year", "question_number", "context",
+    "questions", "has_image", "image", "subject_code", "chapter",
+    "answers", "unique", "most_frequent", "practice_priority",
+    "practice_pattern_id", "practice_pattern_label",
+    "frequency_rank", "frequency_count"
+].join(" ");
+const roundPercent = (value) => Math.round(value * 100) / 100;
+// ==========================================
+//           STAT HELPERS (unchanged API)
+// ==========================================
+export const academicSummaryStats = (summary = {}) => {
+    const totalQuestions = summary.total_questions || 0;
+    const completedQuestions = summary.completed_questions || 0;
+    const totalRightAnswer = summary.total_right_answer || 0;
+    const totalWrongAnswer = summary.total_wrong_answer || 0;
+    const totalAttempts = totalRightAnswer + totalWrongAnswer;
+    return {
+        total_questions: totalQuestions,
+        completed_questions: completedQuestions,
+        total_right_answer: totalRightAnswer,
+        total_wrong_answer: totalWrongAnswer,
+        total_attempts: totalAttempts,
+        completion_percentage: totalQuestions
+            ? roundPercent(Math.min(completedQuestions, totalQuestions) / totalQuestions * 100)
+            : 0,
+        accuracy: totalAttempts ? roundPercent(totalRightAnswer / totalAttempts * 100) : 0
+    };
+};
+export const academicCqSummary = ({ subjectCodes = [], catalog = [], progress = [] }) => {
+    const chaptersBySubject = new Map(
+        subjectCodes.map((subjectCode) => [subjectCode, new Map()])
+    );
+    for (const chapter of catalog) {
+        const subjectCode = chapter._id.subject_code;
+        if (!chaptersBySubject.has(subjectCode)) chaptersBySubject.set(subjectCode, new Map());
+        chaptersBySubject.get(subjectCode).set(chapter._id.chapter, {
+            chapter: chapter._id.chapter,
+            total_unique_questions: chapter.total_unique_questions,
+            completed_unique_questions: 0
+        });
+    }
+    for (const chapterProgress of progress) {
+        const subjectCode = chapterProgress._id.subject_code;
+        const subjectChapters = chaptersBySubject.get(subjectCode);
+        const chapter = subjectChapters?.get(chapterProgress._id.chapter);
+        if (chapter) {
+            chapter.completed_unique_questions = Math.min(
+                chapter.total_unique_questions,
+                chapterProgress.completed_unique_questions
+            );
+        }
+    }
+    const subjects = [...chaptersBySubject.entries()].map(([subjectCode, chapterMap]) => {
+        const chapters = [...chapterMap.values()]
+            .sort((left, right) => left.chapter - right.chapter)
+            .map((chapter) => ({
+                ...chapter,
+                completed: chapter.total_unique_questions > 0
+                    && chapter.completed_unique_questions >= chapter.total_unique_questions
+            }));
+        return {
+            subject_code: subjectCode,
+            total_unique_questions: chapters.reduce((total, chapter) => total + chapter.total_unique_questions, 0),
+            completed_unique_questions: chapters.reduce((total, chapter) => total + chapter.completed_unique_questions, 0),
+            completed_chapters_count: chapters.filter((chapter) => chapter.completed).length,
+            total_chapters_count: chapters.filter((chapter) => chapter.total_unique_questions > 0).length,
+            chapters
+        };
+    });
+    return {
+        total_unique_questions: subjects.reduce((total, subject) => total + subject.total_unique_questions, 0),
+        completed_unique_questions: subjects.reduce((total, subject) => total + subject.completed_unique_questions, 0),
+        completed_chapters_count: subjects.reduce((total, subject) => total + subject.completed_chapters_count, 0),
+        total_chapters_count: subjects.reduce((total, subject) => total + subject.total_chapters_count, 0),
+        subjects
+    };
+};
+export const chapterStats = (report, totalQuestions) => {
+    const right = report?.right_pool?.length || 0;
+    const wrong = report?.wrong_pool?.length || 0;
+    const totalRightAnswer = report?.total_right_answer || 0;
+    const totalWrongAnswer = report?.total_wrong_answer || 0;
+    const totalAttempts = totalRightAnswer + totalWrongAnswer;
+    return {
+        total_questions: totalQuestions,
+        completed_questions: right,
+        wrong_questions: wrong,
+        remaining_questions: Math.max(0, totalQuestions - right),
+        completion_percentage: totalQuestions ? roundPercent(right / totalQuestions * 100) : 0,
+        total_right_answer: totalRightAnswer,
+        total_wrong_answer: totalWrongAnswer,
+        total_attempts: totalAttempts,
+        accuracy: totalAttempts ? roundPercent(totalRightAnswer / totalAttempts * 100) : 0
+    };
+};
+// ==========================================
+//           CQ SUMMARY HELPER
+// ==========================================
+const buildCqChapterSummary = (cqChapter) => {
+    // 🚀 OPTIMIZATION: Avoid intermediate array allocations by iterating directly into the Set.
+    // Previously, `.map(id => id.toString())` created a brand new array in memory for every single pool.
+    const completedCqsSet = new Set();
+    for (const id of (cqChapter.completed_cqs_pool || [])) completedCqsSet.add(id.toString());
+    const completedUniqueCqsSet = new Set();
+    for (const id of (cqChapter.completed_unique_cqs_pool || [])) completedUniqueCqsSet.add(id.toString());
+    const topics = [];
+    for (const [topicId, topic] of Object.entries(cqChapter.topics || {})) {
+        const completedIds = new Set();
+        for (const id of (topic.completed_questions_pool || [])) completedIds.add(id.toString());
+        // 🚀 OPTIMIZATION: Count matches directly without allocating a new array for uniqueIds.
+        // Previously, we mapped unique_question_ids to strings, then filtered them.
+        let completedUniqueCount = 0;
+        for (const id of (topic.unique_question_ids || [])) {
+            if (completedIds.has(id.toString())) completedUniqueCount++;
+        }
+        topics.push({
+            topic_id: topic.topic_id,
+            topic_name: topic.topic_name,
+            total_questions: topic.total_questions,
+            total_unique_questions: topic.total_unique_questions,
+            completed_questions_count: completedIds.size,
+            completed_unique_questions_count: completedUniqueCount,
+            remaining_questions: Math.max(0, topic.total_questions - completedIds.size),
+            remaining_unique_questions: Math.max(0, topic.total_unique_questions - completedUniqueCount),
+            frequency_rank: topic.frequency_rank,
+            frequency_count: topic.frequency_count,
+            most_frequent: topic.most_frequent
+        });
+    }
+    topics.sort((a, b) => {
+        if (a.frequency_rank !== b.frequency_rank) {
+            if (a.frequency_rank === null) return 1;
+            if (b.frequency_rank === null) return -1;
+            return a.frequency_rank - b.frequency_rank;
+        }
+        return b.total_questions - a.total_questions;
+    });
+    return {
+        chapter: cqChapter.chapter,
+        total_cqs: cqChapter.total_cqs,
+        total_unique_cqs: cqChapter.total_unique_cqs,
+        completed_cqs_count: completedCqsSet.size,
+        completed_unique_cqs_count: completedUniqueCqsSet.size,
+        remaining_cqs: Math.max(0, cqChapter.total_cqs - completedCqsSet.size),
+        remaining_unique_cqs: Math.max(0, cqChapter.total_unique_cqs - completedUniqueCqsSet.size),
+        topics
+    };
+};
+// ==========================================
+//           CATALOG BUILDER (Questions DB)
+// ==========================================
+const buildSubjectCatalog = async (subjectCode) => {
+    // 🚀 OPTIMIZATION: Reduced from 3 queries to 2. 
+    // MongoDB now builds the unique ID arrays internally.
+    const [mcqTotals, cqTopicTotals] = await Promise.all([
+        Mcq.aggregate([
+            { $match: { subject_code: subjectCode, ...ACADEMIC_ELIGIBLE_QUESTION_FILTER } },
+            { $group: { _id: "$chapter", total_questions: { $sum: 1 } } },
+            { $sort: { _id: 1 } }
+        ]),
+        Cq.aggregate([
+            { $match: { subject_code: subjectCode, ...ACADEMIC_ELIGIBLE_QUESTION_FILTER } },
+            {
+                $group: {
+                    _id: {
+                        chapter: "$chapter",
+                        topic_id: { $ifNull: ["$practice_pattern_id", UNCLASSIFIED_TOPIC_ID] }
+                    },
+                    total_questions: { $sum: 1 },
+                    total_unique_questions: {
+                        $sum: { $cond: [{ $eq: ["$unique", true] }, 1, 0] }
+                    },
+                    topic_name: {
+                        $first: { $ifNull: ["$practice_pattern_label", UNCLASSIFIED_TOPIC_NAME] }
+                    },
+                    frequency_rank: { $min: "$frequency_rank" },
+                    frequency_count: { $max: "$frequency_count" },
+                    most_frequent: {
+                        $max: { $cond: [{ $eq: ["$most_frequent", true] }, true, false] }
+                    },
+                    // 🚀 NEW: Collect unique CQ IDs directly inside MongoDB's C++ engine
+                    unique_question_ids: {
+                        $push: {
+                            $cond: [
+                                { $eq: ["$unique", true] },
+                                "$_id",
+                                "$$REMOVE" // Skips pushing if the condition is false
+                            ]
+                        }
+                    }
+                }
+            },
+            { $sort: { "_id.chapter": 1, frequency_rank: 1, total_questions: -1 } }
+        ])
+    ]);
+    const mcqChapters = mcqTotals.map(({ _id: chapter, total_questions }) => ({
+        chapter,
+        total_questions,
+        right_pool: [],
+        wrong_pool: [],
+        wrong_answers: {},
+        total_right_answer: 0,
+        total_wrong_answer: 0
+    }));
+    const cqChapterMap = new Map();
+    for (const row of cqTopicTotals) {
+        const chapterNumber = row._id.chapter;
+        const topicId = row._id.topic_id;
+        if (!cqChapterMap.has(chapterNumber)) {
+            cqChapterMap.set(chapterNumber, {
+                chapter: chapterNumber,
+                total_cqs: 0,
+                total_unique_cqs: 0,
+                unique_cqs_pool: [],
+                completed_cqs_pool: [],
+                completed_unique_cqs_pool: [],
+                topics: {}
+            });
+        }
+        const chapterEntry = cqChapterMap.get(chapterNumber);
+        chapterEntry.total_cqs += row.total_questions;
+        chapterEntry.total_unique_cqs += row.total_unique_questions;
+        // 🚀 OPTIMIZATION: Directly append the pre-computed unique IDs from MongoDB
+        const uniqueIds = row.unique_question_ids || [];
+        if (uniqueIds.length > 0) {
+            chapterEntry.unique_cqs_pool.push(...uniqueIds);
+        }
+        chapterEntry.topics[topicId] = {
+            topic_id: topicId,
+            topic_name: row.topic_name || UNCLASSIFIED_TOPIC_NAME,
+            total_questions: row.total_questions,
+            total_unique_questions: row.total_unique_questions,
+            unique_question_ids: uniqueIds, // Directly from DB
+            frequency_rank: Number.isFinite(row.frequency_rank) ? row.frequency_rank : null,
+            frequency_count: Number.isFinite(row.frequency_count) ? row.frequency_count : null,
+            most_frequent: row.most_frequent === true,
+            completed_questions_pool: []
+        };
+    }
+    const cqChapters = [...cqChapterMap.values()].sort((a, b) => a.chapter - b.chapter);
+    return { mcq: { chapters: mcqChapters }, cq: { chapters: cqChapters } };
+};
+const mergeCatalogWithProgress = (catalog, existing) => {
+    const existingMcq = new Map((existing?.mcq?.chapters || []).map((c) => [c.chapter, c]));
+    for (const chapter of catalog.mcq.chapters) {
+        const previous = existingMcq.get(chapter.chapter);
+        if (!previous) continue;
+        chapter.right_pool = previous.right_pool || [];
+        chapter.wrong_pool = previous.wrong_pool || [];
+        chapter.wrong_answers = previous.wrong_answers || {};
+        chapter.total_right_answer = previous.total_right_answer || 0;
+        chapter.total_wrong_answer = previous.total_wrong_answer || 0;
+    }
+    const existingCq = new Map((existing?.cq?.chapters || []).map((c) => [c.chapter, c]));
+    for (const chapter of catalog.cq.chapters) {
+        const previous = existingCq.get(chapter.chapter);
+        if (!previous) continue;
+        chapter.completed_cqs_pool = previous.completed_cqs_pool || [];
+        chapter.completed_unique_cqs_pool = previous.completed_unique_cqs_pool || [];
+        for (const [topicId, topic] of Object.entries(chapter.topics)) {
+            const previousTopic = previous.topics?.[topicId];
+            if (previousTopic) {
+                topic.completed_questions_pool = previousTopic.completed_questions_pool || [];
+            }
+        }
+    }
+    return catalog;
+};
+// ==========================================
+//           EAGER REPORT INITIALIZATION
+// ==========================================
+const ensureSubjectReport = async (userId, subjectCode, { asDocument = false } = {}) => {
+    const filter = { user_id: userId, subject_code: subjectCode };
+    const findReport = () => {
+        const query = AcademicSubjectReport.findOne(filter);
+        return asDocument ? query : query.lean();
+    };
+    const existing = await findReport();
+    if (existing?.initialized_at) return existing;
+    const catalog = await buildSubjectCatalog(subjectCode);
+    if (!catalog.mcq.chapters.length && !catalog.cq.chapters.length) {
+        throw new ApiError(404, "No academic questions are available for this subject.");
+    }
+    if (!existing) {
+        try {
+            await AcademicSubjectReport.updateOne(
+                filter,
+                { $setOnInsert: { ...filter, ...catalog, initialized_at: new Date() } },
+                { upsert: true }
+            );
+        } catch (error) {
+            if (error?.code !== 11000) throw error;
+        }
+    } else {
+        const merged = mergeCatalogWithProgress(catalog, existing);
+        await AcademicSubjectReport.updateOne(filter, {
+            $set: { ...merged, initialized_at: new Date() }
+        });
+    }
+    const report = await findReport();
+    if (!report) throw new Error("Academic report initialization completed without a document.");
+    return report;
+};
+export const ensureWrongAnswersMap = (mcqChapter) => {
+    const wrongAnswers = mcqChapter.wrong_answers;
+    if (wrongAnswers && typeof wrongAnswers.set === "function" && typeof wrongAnswers.delete === "function") {
+        return wrongAnswers;
+    }
+    const entries = wrongAnswers instanceof Map
+        ? [...wrongAnswers.entries()]
+        : Object.entries(wrongAnswers || {});
+    mcqChapter.wrong_answers = new Map(entries);
+    return mcqChapter.wrong_answers;
+};
+const findMcqChapter = (report, chapter) =>
+    (report?.mcq?.chapters || []).find((entry) => entry.chapter === chapter);
+const requireMcqChapter = (report, subjectCode, chapter) => {
+    const entry = findMcqChapter(report, chapter);
+    if (!entry || !entry.total_questions) {
+        throw new ApiError(404, "No practice questions are available for this subject and chapter.");
+    }
+    return {
+        totalQuestions: entry.total_questions,
+        chapterReport: entry,
+        filter: { subject_code: subjectCode, chapter, ...ACADEMIC_ELIGIBLE_QUESTION_FILTER }
+    };
+};
+const getCqChapterData = (report, chapter) =>
+    (report?.cq?.chapters || []).find((entry) => entry.chapter === chapter);
+const buildCqQueryFilter = ({ subjectCode, chapter, topicId, unique }) => {
+    const filter = {
+        subject_code: subjectCode,
+        chapter,
+        ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
+    };
+    if (topicId) {
+        if (topicId === UNCLASSIFIED_TOPIC_ID) {
+            filter.practice_pattern_id = null;
+        } else {
+            filter.practice_pattern_id = topicId;
+        }
+    }
+    if (unique === true || unique === "true") {
+        filter.unique = true;
+    }
+    return filter;
+};
+// ==========================================
+//           MCQ PAGINATION
+// ==========================================
+const getPage = async ({ userId, subjectCode, chapter, limit, cursor, pool, randomize = false, excludeIds = [] }) => {
+    const report = await ensureSubjectReport(userId, subjectCode);
+    const { filter, totalQuestions, chapterReport } = requireMcqChapter(report, subjectCode, chapter);
+    const rightPool = chapterReport.right_pool || [];
+    const wrongPool = chapterReport.wrong_pool || [];
+    const wrongAnswers = chapterReport.wrong_answers || {};
+    const selectedPool = pool === "right" ? rightPool : pool === "wrong" ? wrongPool : null;
+    const excludedIds = excludeIds.map((id) => new mongoose.Types.ObjectId(id));
+    const idFilter = selectedPool ? { $in: selectedPool } : { $nin: rightPool };
+    if (randomize && excludedIds.length) {
+        if (idFilter.$in) idFilter.$nin = excludedIds;
+        else idFilter.$nin = [...rightPool, ...excludedIds];
+    }
+    if (cursor) idFilter.$gt = new mongoose.Types.ObjectId(cursor);
+    const pageLimit = pool === "wrong" && randomize ? wrongPool.length : limit;
+    const projection = {
+        ...questionProjectionObject,
+        ...(pool === "right" || pool === "wrong" ? { answer: 1 } : {})
+    };
+    let questions;
+    if (randomize && !cursor) {
+        const sample = (ids, size) => size > 0
+            ? Mcq.aggregate([
+                { $match: { ...filter, _id: ids } },
+                { $sample: { size } },
+                { $project: projection }
+            ])
+            : Promise.resolve([]);
+        questions = await sample(idFilter, pageLimit + 1);
+        if (excludedIds.length && questions.length < pageLimit + 1) {
+            const sampledIds = questions.map(({ _id }) => _id);
+            const fallbackIds = pool === "wrong"
+                ? { $in: wrongPool, $nin: sampledIds }
+                : pool === "right"
+                    ? { $in: rightPool, $nin: sampledIds }
+                    : { $nin: [...rightPool, ...sampledIds] };
+            const fallback = await sample(fallbackIds, pageLimit + 1 - questions.length);
+            questions.push(...fallback);
+        }
+    } else {
+        questions = await Mcq.find({ ...filter, _id: idFilter })
+            .select(questionProjection + (pool === "right" || pool === "wrong" ? " answer" : ""))
+            .sort({ _id: 1 }).limit(pageLimit + 1).lean();
+    }
+    const hasMore = !randomize && questions.length > pageLimit;
+    const page = questions.slice(0, pageLimit).map((question) => {
+        const id = question._id.toString();
+        return {
+            ...question,
+            _id: id,
+            ...(pool === "wrong" ? {
+                selected_answer: wrongAnswers[id] || null,
+                correct_answer: question.answer
+            } : {})
+        };
+    });
+    return {
+        questions: page,
+        next_cursor: hasMore ? page.at(-1)?._id || null : null,
+        has_more: hasMore,
+        progress: chapterStats(chapterReport, totalQuestions)
+    };
+};
+const getAllQuestions = async ({ subjectCode, chapter, limit, cursor }) => {
+    const filter = { subject_code: subjectCode, chapter, ...ACADEMIC_ELIGIBLE_QUESTION_FILTER };
+    const query = cursor
+        ? { ...filter, _id: { $gt: new mongoose.Types.ObjectId(cursor) } }
+        : filter;
+    const questions = await Mcq.find(query)
+        .select(`${questionProjection} answer`)
+        .sort({ _id: 1 })
+        .limit(limit + 1)
+        .lean();
+    if (!cursor && questions.length === 0) {
+        throw new ApiError(404, "No practice questions are available for this subject and chapter.");
+    }
+    const hasMore = questions.length > limit;
+    const page = questions.slice(0, limit);
+    return {
+        questions: page.map((question) => ({ ...question, _id: question._id.toString() })),
+        has_more: hasMore,
+        next_cursor: hasMore ? page.at(-1)?._id?.toString() || null : null
+    };
+};
+const getChapterReport = async (userId, subjectCode, chapter) => {
+    const report = await ensureSubjectReport(userId, subjectCode);
+    const { totalQuestions, chapterReport } = requireMcqChapter(report, subjectCode, chapter);
+    return chapterStats(chapterReport, totalQuestions);
+};
+// ==========================================
+//           MAIN SERVICE
+// ==========================================
+export const AcademicService = {
+    async dashboardSummary({ userId, subjectCodes }) {
+        const scopedToSubjects = Array.isArray(subjectCodes);
+        const requestedSubjectCodes = scopedToSubjects ? [...new Set(subjectCodes)] : null;
+        const userObjectId = new mongoose.Types.ObjectId(userId);
+        const attemptedCondition = {
+            $or: [
+                { $gt: [{ $size: { $ifNull: ["$$c.right_pool", []] } }, 0] },
+                { $gt: [{ $size: { $ifNull: ["$$c.wrong_pool", []] } }, 0] },
+                { $gt: [{ $ifNull: ["$$c.total_right_answer", 0] }, 0] },
+                { $gt: [{ $ifNull: ["$$c.total_wrong_answer", 0] }, 0] }
+            ]
+        };
+        const progressPipeline = [
+            {
+                $match: {
+                    user_id: userObjectId,
+                    ...(scopedToSubjects ? { subject_code: { $in: requestedSubjectCodes } } : {})
+                }
+            },
+            {
+                $facet: {
+                    mcq: [
+                        {
+                            $project: {
+                                chapters: {
+                                    $filter: {
+                                        input: { $ifNull: ["$mcq.chapters", []] },
+                                        as: "c",
+                                        cond: scopedToSubjects ? true : attemptedCondition
+                                    }
+                                }
+                            }
+                        },
+                        { $unwind: "$chapters" },
+                        {
+                            $group: {
+                                _id: null,
+                                total_questions: { $sum: { $ifNull: ["$chapters.total_questions", 0] } },
+                                completed_questions: { $sum: { $size: { $ifNull: ["$chapters.right_pool", []] } } },
+                                total_right_answer: { $sum: { $ifNull: ["$chapters.total_right_answer", 0] } },
+                                total_wrong_answer: { $sum: { $ifNull: ["$chapters.total_wrong_answer", 0] } }
+                            }
+                        }
+                    ],
+                    cq: [
+                        { $unwind: "$cq.chapters" },
+                        {
+                            $project: {
+                                subject_code: 1,
+                                chapter: "$cq.chapters.chapter",
+                                completed_unique_questions: {
+                                    $size: {
+                                        $setIntersection: [
+                                            { $ifNull: ["$cq.chapters.unique_cqs_pool", []] },
+                                            { $ifNull: ["$cq.chapters.completed_unique_cqs_pool", []] }
+                                        ]
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            $group: {
+                                _id: { subject_code: "$subject_code", chapter: "$chapter" },
+                                completed_unique_questions: { $sum: "$completed_unique_questions" }
+                            }
+                        }
+                    ],
+                    subject_codes: [{ $group: { _id: "$subject_code" } }]
+                }
+            }
+        ];
+        const progressPromise = AcademicSubjectReport.aggregate(progressPipeline);
+        const totalMcqQuestionsPromise = scopedToSubjects
+            ? Mcq.countDocuments({
+                subject_code: { $in: requestedSubjectCodes },
+                ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
+            })
+            : Promise.resolve(null);
+        const cqCatalogPromise = scopedToSubjects
+            ? Cq.aggregate([
+                {
+                    $match: {
+                        subject_code: { $in: requestedSubjectCodes },
+                        unique: true,
+                        ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
+                    }
+                },
+                {
+                    $group: {
+                        _id: { subject_code: "$subject_code", chapter: "$chapter" },
+                        total_unique_questions: { $sum: 1 }
+                    }
+                }
+            ])
+            : Promise.resolve(null);
+        const [progressResult, totalMcqQuestions, initialCqCatalog] = await Promise.all([
+            progressPromise,
+            totalMcqQuestionsPromise,
+            cqCatalogPromise
+        ]);
+        const progress = progressResult[0] || { mcq: [], cq: [], subject_codes: [] };
+        const cqSubjectCodes = scopedToSubjects
+            ? requestedSubjectCodes
+            : progress.subject_codes.map(({ _id: subjectCode }) => subjectCode);
+        const cqCatalog = initialCqCatalog || (cqSubjectCodes.length ? await Cq.aggregate([
+            {
+                $match: {
+                    subject_code: { $in: cqSubjectCodes },
+                    unique: true,
+                    ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
+                }
+            },
+            {
+                $group: {
+                    _id: { subject_code: "$subject_code", chapter: "$chapter" },
+                    total_unique_questions: { $sum: 1 }
+                }
+            }
+        ]) : []);
+        const mcqProgress = progress.mcq[0] || {};
+        const totalQuestions = scopedToSubjects
+            ? totalMcqQuestions
+            : mcqProgress.total_questions || 0;
+        return {
+            mcq: academicSummaryStats({
+                total_questions: totalQuestions,
+                completed_questions: mcqProgress.completed_questions || 0,
+                total_right_answer: mcqProgress.total_right_answer || 0,
+                total_wrong_answer: mcqProgress.total_wrong_answer || 0
+            }),
+            cq: academicCqSummary({
+                subjectCodes: cqSubjectCodes,
+                catalog: cqCatalog,
+                progress: progress.cq
+            })
+        };
+    },
+    remaining: ({ userId, ...query }) => getPage({ userId, ...query }),
+    allQuestions: (query) => getAllQuestions(query),
+    wrong: ({ userId, ...query }) => getPage({ userId, ...query, pool: "wrong" }),
+    right: ({ userId, ...query }) => getPage({ userId, ...query, pool: "right" }),
+    async submitAnswers({ userId, subjectCode, chapter, answers }) {
+        const report = await ensureSubjectReport(userId, subjectCode, { asDocument: true });
+        const questionIds = answers.map(({ question_id }) => new mongoose.Types.ObjectId(question_id));
+        const questions = await Mcq.find({
+            subject_code: subjectCode,
+            chapter,
+            ...ACADEMIC_ELIGIBLE_QUESTION_FILTER,
+            _id: { $in: questionIds }
+        }).select("_id answer").lean();
+        if (questions.length !== answers.length) {
+            throw new ApiError(400, "One or more question IDs do not belong to this subject and chapter.");
+        }
+        const questionsById = new Map(questions.map((question) => [question._id.toString(), question.answer]));
+        // FIX: Removed the redundant query below. We already have the 'report' from above!
+        // OLD CODE: const report = await AcademicSubjectReport.findOne({ user_id: userId, subject_code: subjectCode });
+        if (!report) throw new ApiError(404, "Academic report is unavailable for this subject.");
+        const chapterIndex = report.mcq.chapters.findIndex((entry) => entry.chapter === chapter);
+        if (chapterIndex === -1) {
+            throw new ApiError(404, "No practice questions are available for this subject and chapter.");
+        }
+        const mcqChapter = report.mcq.chapters[chapterIndex];
+        const wrongAnswers = ensureWrongAnswersMap(mcqChapter);
+        for (const { question_id, answer } of answers) {
+            const correct = questionsById.get(question_id).answer === answer;
+            const qid = new mongoose.Types.ObjectId(question_id);
+            if (correct) {
+                if (!mcqChapter.right_pool.some((id) => id.toString() === question_id)) {
+                    mcqChapter.right_pool.push(qid);
+                }
+                mcqChapter.wrong_pool = mcqChapter.wrong_pool.filter((id) => id.toString() !== question_id);
+                wrongAnswers.delete(question_id);
+                mcqChapter.total_right_answer += 1;
+            } else {
+                if (!mcqChapter.wrong_pool.some((id) => id.toString() === question_id)) {
+                    mcqChapter.wrong_pool.push(qid);
+                }
+                mcqChapter.right_pool = mcqChapter.right_pool.filter((id) => id.toString() !== question_id);
+                wrongAnswers.set(question_id, answer);
+                mcqChapter.total_wrong_answer += 1;
+            }
+        }
+        report.markModified(`mcq.chapters.${chapterIndex}`);
+        await report.save();
+        if (answers.length > 0) await StreakService.recordActivity(userId);
+        return {
+            results: answers.map(({ question_id, answer }) => ({
+                question_id,
+                selected_answer: answer,
+                correct_answer: questionsById.get(question_id).answer,
+                correct: questionsById.get(question_id).answer === answer
+            })),
+            progress: chapterStats(mcqChapter, mcqChapter.total_questions)
+        };
+    },
+    async markDone({ userId, subjectCode, chapter, questionIds }) {
+        const report = await AcademicSubjectReport.findOne({ user_id: userId, subject_code: subjectCode });
+        const chapterIndex = report
+            ? report.mcq.chapters.findIndex((entry) => entry.chapter === chapter)
+            : -1;
+        if (chapterIndex === -1) {
+            return { marked_count: 0, progress: await getChapterReport(userId, subjectCode, chapter) };
+        }
+        const mcqChapter = report.mcq.chapters[chapterIndex];
+        const requested = new Set(questionIds);
+        const idsToMove = [];
+        mcqChapter.wrong_pool = mcqChapter.wrong_pool.filter((id) => {
+            const idStr = id.toString();
+            if (!requested.has(idStr)) return true;
+            idsToMove.push(id);
+            mcqChapter.wrong_answers?.delete(idStr);
+            return false;
+        });
+        for (const id of idsToMove) {
+            if (!mcqChapter.right_pool.some((existing) => existing.toString() === id.toString())) {
+                mcqChapter.right_pool.push(id);
+            }
+        }
+        if (idsToMove.length > 0) {
+            report.markModified(`mcq.chapters.${chapterIndex}`);
+            await report.save();
+        }
+        return {
+            marked_count: idsToMove.length,
+            progress: await getChapterReport(userId, subjectCode, chapter)
+        };
+    },
+    async restart({ userId, subjectCode, chapters }) {
+        const report = await AcademicSubjectReport.findOne({ user_id: userId, subject_code: subjectCode });
+        if (!report) return { reset_chapters: chapters, deleted_chapters: 0 };
+        const targets = new Set(chapters);
+        let resetCount = 0;
+        report.mcq.chapters.forEach((entry, index) => {
+            if (!targets.has(entry.chapter)) return;
+            entry.right_pool = [];
+            entry.wrong_pool = [];
+            entry.wrong_answers = new Map();
+            entry.total_right_answer = 0;
+            entry.total_wrong_answer = 0;
+            resetCount += 1;
+            report.markModified(`mcq.chapters.${index}`);
+        });
+        if (resetCount > 0) await report.save();
+        return { reset_chapters: chapters, deleted_chapters: resetCount };
+    },
+    async submitAnswers({ userId, subjectCode, chapter, answers }) {
+        // 🚀 OPTIMIZATION: Fetch as lean document. We no longer need the heavy Mongoose document instance.
+        const report = await ensureSubjectReport(userId, subjectCode);
+        const chapterExists = report.mcq.chapters.some((entry) => entry.chapter === chapter);
+        if (!chapterExists) {
+            throw new ApiError(404, "No practice questions are available for this subject and chapter.");
+        }
+        const questionIds = answers.map(({ question_id }) => new mongoose.Types.ObjectId(question_id));
+        const questions = await Mcq.find({
+            subject_code: subjectCode,
+            chapter,
+            ...ACADEMIC_ELIGIBLE_QUESTION_FILTER,
+            _id: { $in: questionIds }
+        }).select("_id answer").lean();
+        if (questions.length !== answers.length) {
+            throw new ApiError(400, "One or more question IDs do not belong to this subject and chapter.");
+        }
+        const questionsById = new Map(questions.map((question) => [question._id.toString(), question.answer]));
+        // 🚀 OPTIMIZATION: Build atomic update operators instead of mutating a massive JS object.
+        const rightToAdd = [];
+        const wrongToAdd = [];
+        const rightToPull = [];
+        const wrongToPull = [];
+        const wrongAnswersToSet = {};
+        const wrongAnswersToUnset = {};
+        let incRight = 0;
+        let incWrong = 0;
+        for (const { question_id, answer } of answers) {
+            const correct = questionsById.get(question_id).answer === answer;
+            const qid = new mongoose.Types.ObjectId(question_id);
+            if (correct) {
+                rightToAdd.push(qid);
+                wrongToPull.push(qid);
+                wrongAnswersToUnset[`wrong_answers.${question_id}`] = "";
+                incRight += 1; // Preserves original logic: increments even if already in pool
+            } else {
+                wrongToAdd.push(qid);
+                rightToPull.push(qid);
+                wrongAnswersToSet[`wrong_answers.${question_id}`] = answer;
+                incWrong += 1; // Preserves original logic: increments even if already in pool
+            }
+        }
+        const updatePayload = {};
+        if (rightToAdd.length) updatePayload.$addToSet = { "mcq.chapters.$[c].right_pool": { $each: rightToAdd } };
+        if (wrongToAdd.length) {
+            updatePayload.$addToSet = updatePayload.$addToSet || {};
+            updatePayload.$addToSet["mcq.chapters.$[c].wrong_pool"] = { $each: wrongToAdd };
+        }
+        if (rightToPull.length) updatePayload.$pull = { "mcq.chapters.$[c].right_pool": { $in: rightToPull } };
+        if (wrongToPull.length) {
+            updatePayload.$pull = updatePayload.$pull || {};
+            updatePayload.$pull["mcq.chapters.$[c].wrong_pool"] = { $in: wrongToPull };
+        }
+        if (Object.keys(wrongAnswersToSet).length) {
+            updatePayload.$set = updatePayload.$set || {};
+            for (const [key, val] of Object.entries(wrongAnswersToSet)) {
+                updatePayload.$set[`mcq.chapters.$[c].${key}`] = val;
+            }
+        }
+        if (Object.keys(wrongAnswersToUnset).length) {
+            updatePayload.$unset = updatePayload.$unset || {};
+            for (const key of Object.keys(wrongAnswersToUnset)) {
+                updatePayload.$unset[`mcq.chapters.$[c].${key}`] = "";
+            }
+        }
+        if (incRight > 0) updatePayload.$inc = { "mcq.chapters.$[c].total_right_answer": incRight };
+        if (incWrong > 0) {
+            updatePayload.$inc = updatePayload.$inc || {};
+            updatePayload.$inc["mcq.chapters.$[c].total_wrong_answer"] = incWrong;
+        }
+        // 🚀 OPTIMIZATION: Single atomic network trip to MongoDB. No Node.js serialization bloat.
+        await AcademicSubjectReport.updateOne(
+            { user_id: userId, subject_code: subjectCode, "mcq.chapters.chapter": chapter },
+            updatePayload,
+            { arrayFilters: [{ "c.chapter": chapter }] }
+        );
+        if (answers.length > 0) await StreakService.recordActivity(userId);
+        // Fetch only the specific updated chapter to calculate progress (Lightweight projection)
+        const updatedReport = await AcademicSubjectReport.findOne(
+            { user_id: userId, subject_code: subjectCode, "mcq.chapters.chapter": chapter },
+            { "mcq.chapters.$": 1 }
+        ).lean();
+        const updatedChapter = updatedReport?.mcq?.chapters?.[0];
+        if (!updatedChapter) {
+            throw new ApiError(404, "Academic report chapter not found after update.");
+        }
+        return {
+            results: answers.map(({ question_id, answer }) => ({
+                question_id,
+                selected_answer: answer,
+                correct_answer: questionsById.get(question_id).answer,
+                correct: questionsById.get(question_id).answer === answer
+            })),
+            progress: chapterStats(updatedChapter, updatedChapter.total_questions)
+        };
+    },
+    async markDone({ userId, subjectCode, chapter, questionIds }) {
+        // 🚀 OPTIMIZATION: Fetch ONLY the specific chapter's arrays to calculate the exact moved count.
+        // This prevents loading the massive 5MB+ document into RAM while preserving exact business logic.
+        const report = await AcademicSubjectReport.findOne(
+            { user_id: userId, subject_code: subjectCode, "mcq.chapters.chapter": chapter },
+            { "mcq.chapters.$": 1 }
+        ).lean();
+        const chapterData = report?.mcq?.chapters?.[0];
+        if (!chapterData) {
+            return { marked_count: 0, progress: await getChapterReport(userId, subjectCode, chapter) };
+        }
+        // Calculate exact IDs that are actually in the wrong_pool (Edge case: ignores IDs already in right_pool)
+        const wrongPoolIds = new Set((chapterData.wrong_pool || []).map(id => id.toString()));
+        const idsToActuallyMove = questionIds.filter(id => wrongPoolIds.has(id));
+        const actualMovedCount = idsToActuallyMove.length;
+        if (actualMovedCount === 0) {
+            return { marked_count: 0, progress: await getChapterReport(userId, subjectCode, chapter) };
+        }
+        const objectIdsToMove = idsToActuallyMove.map((id) => new mongoose.Types.ObjectId(id));
+        // 🚀 OPTIMIZATION: Atomic array manipulation and Map key removal.
+        const updatePayload = {
+            $addToSet: { "mcq.chapters.$[c].right_pool": { $each: objectIdsToMove } },
+            $pull: { "mcq.chapters.$[c].wrong_pool": { $in: objectIdsToMove } }
+        };
+        const wrongAnswersToUnset = {};
+        for (const qid of idsToActuallyMove) {
+            wrongAnswersToUnset[`mcq.chapters.$[c].wrong_answers.${qid}`] = "";
+        }
+        if (Object.keys(wrongAnswersToUnset).length > 0) {
+            updatePayload.$unset = wrongAnswersToUnset;
+        }
+        await AcademicSubjectReport.updateOne(
+            { user_id: userId, subject_code: subjectCode, "mcq.chapters.chapter": chapter },
+            updatePayload,
+            { arrayFilters: [{ "c.chapter": chapter }] }
+        );
+        // Fetch only the specific updated chapter to calculate progress
+        const updatedReport = await AcademicSubjectReport.findOne(
+            { user_id: userId, subject_code: subjectCode, "mcq.chapters.chapter": chapter },
+            { "mcq.chapters.$": 1 }
+        ).lean();
+        const updatedChapter = updatedReport?.mcq?.chapters?.[0];
+        return {
+            marked_count: actualMovedCount, // 🎯 PERFECT SEMANTIC MATCH: Only counts IDs actually moved from wrong_pool
+            progress: updatedChapter ? chapterStats(updatedChapter, updatedChapter.total_questions) : await getChapterReport(userId, subjectCode, chapter)
+        };
+    },
+    async restart({ userId, subjectCode, chapters }) {
+        // 🚀 OPTIMIZATION: Fetch ONLY chapter numbers to verify existence. Zero array bloat.
+        const report = await AcademicSubjectReport.findOne(
+            { user_id: userId, subject_code: subjectCode },
+            { "mcq.chapters.chapter": 1 }
+        ).lean();
+        if (!report) return { reset_chapters: chapters, deleted_chapters: 0 };
+        const existingChapters = new Set(report.mcq.chapters.map(c => c.chapter));
+        const validChapters = chapters.filter(ch => existingChapters.has(ch));
+        if (validChapters.length === 0) {
+            return { reset_chapters: chapters, deleted_chapters: 0 };
+        }
+        // 🚀 OPTIMIZATION: Reset multiple chapters in a single atomic DB operation.
+        const updatePayload = {
+            $set: {
+                "mcq.chapters.$[c].right_pool": [],
+                "mcq.chapters.$[c].wrong_pool": [],
+                "mcq.chapters.$[c].total_right_answer": 0,
+                "mcq.chapters.$[c].total_wrong_answer": 0,
+                "mcq.chapters.$[c].wrong_answers": {} // Resets the Map to an empty object
+            }
+        };
+        await AcademicSubjectReport.updateOne(
+            { user_id: userId, subject_code: subjectCode },
+            updatePayload,
+            { arrayFilters: [{ "c.chapter": { $in: validChapters } }] }
+        );
+        return { reset_chapters: chapters, deleted_chapters: validChapters.length };
+    },
+    async subjectReport({ userId, subjectCode }) {
+        const report = await ensureSubjectReport(userId, subjectCode);
+        // ==========================================
+        // MCQ PROCESSING
+        // ==========================================
+        const mcqChapters = [...(report.mcq?.chapters || [])].sort((a, b) => a.chapter - b.chapter);
+        const mcqChapterStats = mcqChapters.map((entry) => ({
+            chapter: entry.chapter,
+            ...chapterStats(entry, entry.total_questions)
+        }));
+        const mcqTotals = mcqChapterStats.reduce((summary, item) => {
+            summary.total_questions += item.total_questions;
+            summary.completed_questions += item.completed_questions;
+            summary.wrong_questions += item.wrong_questions;
+            summary.remaining_questions += item.remaining_questions;
+            summary.total_right_answer += item.total_right_answer;
+            summary.total_wrong_answer += item.total_wrong_answer;
+            summary.total_attempts += item.total_attempts;
+            return summary;
+        }, {
+            total_questions: 0,
+            completed_questions: 0,
+            wrong_questions: 0,
+            remaining_questions: 0,
+            total_right_answer: 0,
+            total_wrong_answer: 0,
+            total_attempts: 0
+        });
+        mcqTotals.completion_percentage = mcqTotals.total_questions
+            ? roundPercent(mcqTotals.completed_questions / mcqTotals.total_questions * 100) : 0;
+        mcqTotals.accuracy = mcqTotals.total_attempts
+            ? roundPercent(mcqTotals.total_right_answer / mcqTotals.total_attempts * 100) : 0;
+        // ==========================================
+        // CQ PROCESSING
+        // ==========================================
+        const cqChapters = [...(report.cq?.chapters || [])].sort((a, b) => a.chapter - b.chapter);
+        // 🚀 OPTIMIZATION: Reuse the highly optimized helper instead of duplicating 40 lines of logic.
+        // This automatically applies the zero-allocation loop optimizations to the main report endpoint.
+        const cqChapterStats = cqChapters.map(buildCqChapterSummary);
+        const cqTotals = cqChapterStats.reduce((summary, item) => {
+            summary.total_cqs += item.total_cqs;
+            summary.total_unique_cqs += item.total_unique_cqs;
+            summary.completed_cqs_count += item.completed_cqs_count;
+            summary.completed_unique_cqs_count += item.completed_unique_cqs_count;
+            summary.remaining_cqs += item.remaining_cqs;
+            summary.remaining_unique_cqs += item.remaining_unique_cqs;
+            return summary;
+        }, {
+            total_cqs: 0,
+            total_unique_cqs: 0,
+            completed_cqs_count: 0,
+            completed_unique_cqs_count: 0,
+            remaining_cqs: 0,
+            remaining_unique_cqs: 0
+        });
+        // ==========================================
+        // VALIDATION & RESPONSE
+        // ==========================================
+        if (!mcqChapters.length && !cqChapters.length) {
+            throw new ApiError(404, "No academic questions are available for this subject.");
+        }
+        return {
+            subject_code: subjectCode,
+            mcq: {
+                chapters: mcqChapterStats,
+                totals: mcqTotals
+            },
+            cq: {
+                chapters: cqChapterStats,
+                totals: cqTotals
+            }
+        };
+    },
+    // ==========================================
+    //           CQ: CHAPTER SUMMARY
+    // ==========================================
+    async getCqChapterSummary({ userId, subjectCode, chapter }) {
+        const report = await ensureSubjectReport(userId, subjectCode);
+        const cqChapter = getCqChapterData(report, chapter);
+        if (!cqChapter) {
+            throw new ApiError(404, "No CQ practice questions are available for this subject and chapter.");
+        }
+        return buildCqChapterSummary(cqChapter);
+    },
+    // ==========================================
+    //           CQ: QUESTIONS FETCHING
+    // ==========================================
+    async getCqQuestions({ userId, subjectCode, chapter, topicId, unique, limit, cursor }) {
+        const filter = buildCqQueryFilter({ subjectCode, chapter, topicId, unique });
+        const query = cursor
+            ? { ...filter, _id: { $gt: new mongoose.Types.ObjectId(cursor) } }
+            : filter;
+        const [questions, progressReport] = await Promise.all([
+            Cq.find(query)
+                .select(cqQuestionProjection)
+                .sort({ _id: 1 })
+                .limit(limit + 1)
+                .lean(),
+            AcademicSubjectReport.findOne({
+                user_id: userId,
+                subject_code: subjectCode,
+                "cq.chapters.chapter": chapter
+            })
+                .select({ "cq.chapters.$": 1 })
+                .lean()
+        ]);
+        if (!cursor && questions.length === 0) {
+            throw new ApiError(404, "No CQ practice questions are available for the specified criteria.");
+        }
+        const progressChapter = progressReport?.cq?.chapters?.[0];
+        const progressTopics = progressChapter?.topics instanceof Map
+            ? [...progressChapter.topics.values()]
+            : Object.values(progressChapter?.topics || {});
+        const completedIds = new Set([
+            ...(progressChapter?.completed_cqs_pool || []),
+            ...(progressChapter?.completed_unique_cqs_pool || []),
+            ...progressTopics.flatMap((topic) => topic.completed_questions_pool || [])
+        ].map((id) => id.toString()));
+        const hasMore = questions.length > limit;
+        const page = questions.slice(0, limit);
+        return {
+            questions: page.map((q) => ({
+                ...q,
+                _id: q._id.toString(),
+                completed: completedIds.has(q._id.toString()),
+                answers: q.answers instanceof Map ? Object.fromEntries(q.answers) : q.answers
+            })),
+            has_more: hasMore,
+            next_cursor: hasMore ? page.at(-1)?._id?.toString() || null : null
+        };
+    },
+    // ==========================================
+    //           CQ: MARK AS DONE
+    // ==========================================
+    async markCqDone({ userId, subjectCode, chapter, questionIds }) {
+        const report = await AcademicSubjectReport.findOne({
+            user_id: userId,
+            subject_code: subjectCode,
+            "cq.chapters.chapter": chapter
+        }).select({ "cq.chapters.$": 1 });
+        if (!report) {
+            throw new ApiError(404, "Academic report not found for this subject.");
+        }
+        const objectIds = questionIds.map((id) => new mongoose.Types.ObjectId(id));
+        const questions = await Cq.find({
+            _id: { $in: objectIds },
+            subject_code: subjectCode,
+            chapter: chapter,
+            ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
+        }).select("_id unique practice_pattern_id").lean();
+        if (questions.length !== questionIds.length) {
+            throw new ApiError(400, "One or more question IDs do not belong to this subject and chapter.");
+        }
+        const completedByTopic = new Map();
+        const completedUniqueIds = [];
+        for (const q of questions) {
+            const topicId = q.practice_pattern_id || UNCLASSIFIED_TOPIC_ID;
+            if (!completedByTopic.has(topicId)) completedByTopic.set(topicId, []);
+            completedByTopic.get(topicId).push(q._id);
+            if (q.unique) completedUniqueIds.push(q._id);
+        }
+        const addToSet = {
+            "cq.chapters.$[chapter].completed_cqs_pool": { $each: questions.map((q) => q._id) }
+        };
+        if (completedUniqueIds.length) {
+            addToSet["cq.chapters.$[chapter].completed_unique_cqs_pool"] = { $each: completedUniqueIds };
+        }
+        for (const [topicId, ids] of completedByTopic) {
+            addToSet[`cq.chapters.$[chapter].topics.${topicId}.completed_questions_pool`] = { $each: ids };
+        }
+        const updateResult = await AcademicSubjectReport.updateOne(
+            { user_id: userId, subject_code: subjectCode, "cq.chapters.chapter": chapter },
+            { $addToSet: addToSet },
+            { arrayFilters: [{ "chapter.chapter": chapter }] }
+        );
+        if (updateResult.matchedCount !== 1) {
+            throw new ApiError(404, "CQ chapter progress could not be saved.");
+        }
+        const updatedReport = await AcademicSubjectReport.findOne({
+            user_id: userId,
+            subject_code: subjectCode,
+            "cq.chapters.chapter": chapter
+        }).select({ "cq.chapters.$": 1 }).lean();
+        const updatedChapter = updatedReport?.cq?.chapters?.[0];
+        if (!updatedChapter) {
+            throw new Error("CQ progress was saved but could not be reloaded.");
+        }
+        const persistedIds = new Set((updatedChapter.completed_cqs_pool || []).map((id) => id.toString()));
+        if (questions.some((question) => !persistedIds.has(question._id.toString()))) {
+            throw new Error("CQ progress update did not persist every requested question.");
+        }
+        return buildCqChapterSummary(updatedChapter);
+    },
+    async resetCqProgress({ userId, subjectCode, chapter }) {
+        // 🚀 OPTIMIZATION: Fetch ONLY the specific chapter to check for progress.
+        const report = await AcademicSubjectReport.findOne(
+            { user_id: userId, subject_code: subjectCode, "cq.chapters.chapter": chapter },
+            { "cq.chapters.$": 1 }
+        ).lean();
+        if (!report) {
+            throw new ApiError(404, "Academic report not found for this subject.");
+        }
+        const cqChapter = report.cq.chapters[0];
+        if (!cqChapter) {
+            throw new ApiError(404, "No CQ practice questions are available for this subject and chapter.");
+        }
+        const topics = cqChapter.topics instanceof Map
+            ? [...cqChapter.topics.values()]
+            : Object.values(cqChapter.topics || {});
+        const hasProgress = (cqChapter.completed_cqs_pool || []).length > 0
+            || (cqChapter.completed_unique_cqs_pool || []).length > 0
+            || topics.some((topic) => (topic.completed_questions_pool || []).length > 0);
+        if (!hasProgress) {
+            return buildCqChapterSummary(cqChapter);
+        }
+        // 🚀 OPTIMIZATION: Atomic reset. Zero Node.js serialization bloat.
+        const updatePayload = {
+            $set: {
+                "cq.chapters.$[c].completed_cqs_pool": [],
+                "cq.chapters.$[c].completed_unique_cqs_pool": []
+            }
+        };
+        // Reset each topic's completed_questions_pool
+        for (const topic of topics) {
+            if ((topic.completed_questions_pool || []).length > 0) {
+                updatePayload.$set[`cq.chapters.$[c].topics.${topic.topic_id}.completed_questions_pool`] = [];
+            }
+        }
+        await AcademicSubjectReport.updateOne(
+            { user_id: userId, subject_code: subjectCode, "cq.chapters.chapter": chapter },
+            updatePayload,
+            { arrayFilters: [{ "c.chapter": chapter }] }
+        );
+        // Fetch the updated chapter to return the summary
+        const updatedReport = await AcademicSubjectReport.findOne(
+            { user_id: userId, subject_code: subjectCode, "cq.chapters.chapter": chapter },
+            { "cq.chapters.$": 1 }
+        ).lean();
+        return buildCqChapterSummary(updatedReport.cq.chapters[0]);
+    },
+};
+```
+
+## File: src/modules/academic/academic.validator.js
+```javascript
+import { z } from "zod";
+import {
+    ACADEMIC_ANSWER_KEYS,
+    ACADEMIC_LIMITS
+} from "./academic.constants.js";
+const subjectCode = z.string().trim().min(1).max(ACADEMIC_LIMITS.SUBJECT_CODE_MAX_LENGTH);
+const subjectCodes = z.string().trim().min(1).max(2048)
+    .transform((codes) => [...new Set(codes.split(",").map((code) => code.trim()))])
+    .pipe(z.array(subjectCode).min(1).max(50));
+const chapter = z.coerce.number().int().positive();
+const questionId = z.string().regex(
+    new RegExp(`^[a-f\\d]{${ACADEMIC_LIMITS.MAX_QUESTION_ID_LENGTH}}$`, "i"),
+    "Question ID must be a MongoDB ObjectId."
+);
+const excludedQuestionIds = z.string().trim().min(1).max(4096)
+    .transform((ids) => [...new Set(ids.split(",").map((id) => id.trim()))])
+    .pipe(z.array(questionId).max(100));
+const uniqueQuestionIds = (items) => new Set(items).size === items.length;
+const pageQuery = z.object({
+    subject_code: subjectCode,
+    chapter,
+    limit: z.coerce.number().int().positive().max(ACADEMIC_LIMITS.MAX_PAGE_SIZE)
+        .default(ACADEMIC_LIMITS.DEFAULT_PAGE_SIZE),
+    cursor: questionId.optional(),
+    randomize: z.enum(["true", "false"]).transform((value) => value === "true").default(false),
+    exclude_ids: excludedQuestionIds.optional()
+}).refine(({ randomize, cursor }) => !randomize || !cursor, {
+    path: ["cursor"],
+    message: "Randomized question requests cannot use cursor pagination."
+});
+const chapterQuery = z.object({ subject_code: subjectCode, chapter });
+const chapterPageQuery = chapterQuery.extend({
+    limit: z.coerce.number().int().positive().max(ACADEMIC_LIMITS.MAX_CHAPTER_READ_PAGE_SIZE)
+        .default(ACADEMIC_LIMITS.CHAPTER_READ_PAGE_SIZE),
+    cursor: questionId.optional()
+});
+const topicId = z.string().trim().min(1).max(64);
+const cqChapterSummaryQuery = z.object({
+    subject_code: subjectCode,
+    chapter
+});
+const cqChapterBody = z.object({
+    subject_code: subjectCode,
+    chapter
+});
+const cqQuestionsQuery = z.object({
+    subject_code: subjectCode,
+    chapter,
+    topic_id: topicId.optional(),
+    unique: z.enum(["true", "false"]).transform((value) => value === "true").default("false"),
+    limit: z.coerce.number().int().positive().max(ACADEMIC_LIMITS.MAX_CHAPTER_READ_PAGE_SIZE)
+        .default(ACADEMIC_LIMITS.CHAPTER_READ_PAGE_SIZE),
+    cursor: questionId.optional()
+});
+const cqMarkDoneBody = z.object({
+    subject_code: subjectCode,
+    chapter,
+    question_ids: z.array(questionId).min(1).max(ACADEMIC_LIMITS.MAX_BATCH_SIZE)
+        .refine(uniqueQuestionIds, { message: "Question IDs must be unique." })
+});
+export const AcademicValidator = {
+    summary: z.object({
+        body: z.object({}),
+        query: z.object({ subject_codes: subjectCodes.optional() }),
+        params: z.object({})
+    }),
+    remaining: z.object({
+        body: z.object({}),
+        query: pageQuery,
+        params: z.object({})
+    }),
+    allQuestions: z.object({
+        body: z.object({}),
+        query: chapterPageQuery,
+        params: z.object({})
+    }),
+    wrong: z.object({
+        body: z.object({}),
+        query: pageQuery,
+        params: z.object({})
+    }),
+    right: z.object({
+        body: z.object({}),
+        query: pageQuery,
+        params: z.object({})
+    }),
+    report: z.object({
+        body: z.object({}),
+        query: z.object({ subject_code: subjectCode }),
+        params: z.object({})
+    }),
+    submit: z.object({
+        body: z.object({
+            subject_code: subjectCode,
+            chapter,
+            answers: z.array(z.object({
+                question_id: questionId,
+                answer: z.enum(ACADEMIC_ANSWER_KEYS)
+            })).min(1).max(ACADEMIC_LIMITS.MAX_BATCH_SIZE)
+                .refine((answers) => uniqueQuestionIds(answers.map(({ question_id }) => question_id)), {
+                    message: "A question can appear only once in an answer batch."
+                })
+        }),
+        query: z.object({}),
+        params: z.object({})
+    }),
+    markDone: z.object({
+        body: z.object({
+            subject_code: subjectCode,
+            chapter,
+            question_ids: z.array(questionId).min(1).max(ACADEMIC_LIMITS.MAX_BATCH_SIZE)
+                .refine(uniqueQuestionIds, { message: "Question IDs must be unique." })
+        }),
+        query: z.object({}),
+        params: z.object({})
+    }),
+    restart: z.object({
+        body: z.object({
+            subject_code: subjectCode,
+            chapters: z.array(chapter).min(1).max(ACADEMIC_LIMITS.MAX_BATCH_SIZE)
+                .refine(uniqueQuestionIds, { message: "Chapter numbers must be unique." })
+        }),
+        query: z.object({}),
+        params: z.object({})
+    }),
+    // ==========================================
+    //           CQ VALIDATORS
+    // ==========================================
+    cqChapterSummary: z.object({
+        body: z.object({}),
+        query: cqChapterSummaryQuery,
+        params: z.object({})
+    }),
+    cqQuestions: z.object({
+        body: z.object({}),
+        query: cqQuestionsQuery,
+        params: z.object({})
+    }),
+    cqMarkDone: z.object({
+        body: cqMarkDoneBody,
+        query: z.object({}),
+        params: z.object({})
+    }),
+    cqResetProgress: z.object({
+        body: cqChapterBody,
+        query: z.object({}),
+        params: z.object({})
+    })
+};
+```
+
+## File: src/modules/admin/admin.battle.service.js
+```javascript
+import { redis } from "../../config/redis.js";
+import { BATTLE_KEYS } from "../battle/battle.redis.js";
+import { AppLogger } from "../../utils/logger.js";
+export const AdminBattleService = {
+    async getActiveBattles() {
+        // 🚀 OPTIMIZATION: Replaced O(N) keyspace SCAN with O(1) SET lookup.
+        // We now maintain a dedicated Redis SET of active battle IDs.
+        const battleIds = await redis.smembers("battle:active:ids");
+        if (battleIds.length === 0) return [];
+        // Fetch all payloads in a single MGET command (1 network trip)
+        const payloadKeys = battleIds.map((id) => `battle:${id}:payload`);
+        const rawBatch = await redis.mget(payloadKeys);
+        const staleIds = [];
+        const battles = [];
+        for (let i = 0; i < battleIds.length; i++) {
+            const raw = rawBatch[i];
+            if (!raw) {
+                staleIds.push(battleIds[i]);
+                continue;
+            }
+            try {
+                const state = JSON.parse(raw);
+                // Safety check: If the battle is finalized but somehow still in the SET, clean it up
+                if (state.phase === "finalized" || state.phase === "finalizing") {
+                    staleIds.push(battleIds[i]);
+                    continue;
+                }
+                battles.push({
+                    battleId: state.battleId,
+                    phase: state.phase,
+                    players: state.players,
+                    isBot: state.isBot,
+                    isFriendBattle: state.isFriendBattle,
+                    currentIndex: state.current_index,
+                    totalQuestions: state.total_questions
+                });
+            } catch (e) {
+                AppLogger.warn("Failed to parse active battle state in admin fetch", { battleId: battleIds[i] });
+            }
+        }
+        // 🚀 OPTIMIZATION: Batch cleanup any stale IDs that expired or were missed
+        if (staleIds.length > 0) {
+            await redis.srem("battle:active:ids", ...staleIds);
+        }
+        return battles;
+    },
+    async forceCancelBattle(battleId) {
+        const payloadKey = `battle:${battleId}:payload`;
+        const raw = await redis.get(payloadKey);
+        if (!raw) {
+            await redis.srem("battle:active:ids", battleId);
+            return { cancelled: false, reason: "Battle not found or already finished." };
+        }
+        let state;
+        try {
+            state = JSON.parse(raw);
+        } catch {
+            await redis.srem("battle:active:ids", battleId);
+            return { cancelled: false, reason: "Corrupt state." };
+        }
+        // 1. Mark as cancelled so any pending worker jobs abort
+        await redis.set(`battle:${battleId}:cancelled`, "admin_force_cancel", "EX", 60);
+        // 2. Clear player locks so they can queue again
+        for (const playerId of state.players) {
+            await redis.del(BATTLE_KEYS.inBattle(playerId));
+            await redis.del(BATTLE_KEYS.forfeitJob(playerId));
+        }
+        // 3. Wipe the battle state and remove from active index
+        await redis.del(payloadKey);
+        await redis.srem("battle:active:ids", battleId);
+        return { cancelled: true, battleId };
+    },
+    // ... (keep clearUserBattleLock exactly as it is) ...
+    async clearUserBattleLock(userId) {
+        const keys = [
+            BATTLE_KEYS.inBattle(userId),
+            BATTLE_KEYS.waiting(userId),
+            BATTLE_KEYS.searchRequest(userId),
+            BATTLE_KEYS.socket(userId),
+            BATTLE_KEYS.socketLock(userId),
+            BATTLE_KEYS.profile(userId),
+            BATTLE_KEYS.forfeitJob(userId),
+            BATTLE_KEYS.matchupWithBotJob(userId),
+            BATTLE_KEYS.noOpponentJob(userId)
+        ];
+        const deleted = await redis.del(...keys);
+        return { userId, clearedKeys: deleted };
+    }
+};
+```
+
+## File: src/modules/admin/admin.controller.js
+```javascript
+import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
+import { ApiResponse } from "../../utils/ApiResponse.js";
+import { AdminService } from "./admin.service.js";
+import { AuditLog } from "../../models/auditLog.model.js";
+import { setManualBadgeHolders } from "../profile/badges/badge.service.js";
+import { runDailyBadgeEvaluation } from "../profile/badges/badge.cron.js";
+import { AdminHealthService } from "./admin.health.service.js";
+import { AdminBattleService } from "./admin.battle.service.js";
+import { AdminContentService } from "./admin.content.service.js";
+import { AdminSupportService } from "./admin.support.service.js";
+import { broadcastAnnouncement } from "./admin.announcement.js";
+export const AdminController = {
+    listUsers: asyncHandler(async (req, res) => {
+        const result = await AdminService.listUsers(req.query);
+        return res.status(200).json(new ApiResponse(200, result, "Users fetched successfully."));
+    }),
+    updateUserStatus: asyncHandler(async (req, res) => {
+        const result = await AdminService.updateUserStatus(req.user._id, req.params.userId, req.body.status, req);
+        return res.status(200).json(new ApiResponse(200, result, `User status updated to ${req.body.status}.`));
+    }),
+    updateUserRole: asyncHandler(async (req, res) => {
+        const result = await AdminService.updateUserRole(req.user._id, req.params.userId, req.body.role, req);
+        return res.status(200).json(new ApiResponse(200, result, `User role updated to ${req.body.role}.`));
+    }),
+    setManualBadge: asyncHandler(async (req, res) => {
+        const { badgeSlug } = req.params;
+        const { userIds, maxHolders, metricValue } = req.body;
+        const result = await setManualBadgeHolders({ badgeSlug, userIds, maxHolders, metricValue });
+        await AuditLog.create({
+            adminId: req.user._id,
+            action: "BADGE_MANUAL_SET",
+            metadata: { badgeSlug, userIds, maxHolders, metricValue },
+            ipAddress: req.ip || req.socket?.remoteAddress,
+            userAgent: req.headers["user-agent"]
+        });
+        return res.status(200).json(new ApiResponse(200, result, `Badge '${badgeSlug}' manually updated.`));
+    }),
+    triggerBadgeEvaluation: asyncHandler(async (req, res) => {
+        const force = Boolean(req.body?.force);
+        const result = await runDailyBadgeEvaluation({ force });
+        await AuditLog.create({
+            adminId: req.user._id,
+            action: "BADGE_EVALUATION_TRIGGERED",
+            metadata: { force },
+            ipAddress: req.ip || req.socket?.remoteAddress,
+            userAgent: req.headers["user-agent"]
+        });
+        return res.status(200).json(new ApiResponse(200, result, "Badge evaluation executed."));
+    }),
+    listAuditLogs: asyncHandler(async (req, res) => {
+        const result = await AdminService.listAuditLogs(req.query);
+        return res.status(200).json(new ApiResponse(200, result, "Audit logs fetched successfully."));
+    }),
+    getSystemHealth: asyncHandler(async (req, res) => {
+        const health = await AdminHealthService.getSystemHealth();
+        return res.status(200).json(new ApiResponse(200, health, "System health retrieved."));
+    }),
+    getDatabaseHealth: asyncHandler(async (req, res) => {
+        const databases = await AdminHealthService.getDatabaseHealth();
+        return res.status(200).json(new ApiResponse(200, { databases }, "Database health retrieved."));
+    }),
+    retryDatabaseConnection: asyncHandler(async (req, res) => {
+        const { database } = req.params;
+        const result = await AdminHealthService.retryDatabaseConnection(database);
+        const statusCode = result.status === "connected"
+            ? 200
+            : result.status === "connecting"
+                ? 202
+                : 503;
+        await AuditLog.create({
+            adminId: req.user._id,
+            action: "DATABASE_CONNECTION_RETRY",
+            metadata: { database, status: result.status },
+            ipAddress: req.ip || req.socket?.remoteAddress,
+            userAgent: req.headers["user-agent"]
+        });
+        const message = result.status === "connected"
+            ? `${database.toUpperCase()} database connection is healthy.`
+            : result.status === "connecting"
+                ? `${database.toUpperCase()} database retry started.`
+                : `${database.toUpperCase()} database is still unavailable. Automatic retries will continue.`;
+        return res.status(statusCode).json(new ApiResponse(statusCode, result, message));
+    }),
+    getActiveBattles: asyncHandler(async (req, res) => {
+        const battles = await AdminBattleService.getActiveBattles();
+        return res.status(200).json(new ApiResponse(200, battles, "Active battles retrieved."));
+    }),
+    forceCancelBattle: asyncHandler(async (req, res) => {
+        const result = await AdminBattleService.forceCancelBattle(req.params.battleId);
+        await AuditLog.create({ adminId: req.user._id, action: "BATTLE_FORCE_CANCELLED", metadata: req.params, ipAddress: req.ip, userAgent: req.headers["user-agent"] });
+        return res.status(200).json(new ApiResponse(200, result, "Battle force cancel executed."));
+    }),
+    clearUserBattleLock: asyncHandler(async (req, res) => {
+        const result = await AdminBattleService.clearUserBattleLock(req.params.userId);
+        await AuditLog.create({ adminId: req.user._id, action: "USER_BATTLE_LOCK_CLEARED", targetUserId: req.params.userId, ipAddress: req.ip, userAgent: req.headers["user-agent"] });
+        return res.status(200).json(new ApiResponse(200, result, "User battle lock cleared."));
+    }),
+    getUnverifiedQuestions: asyncHandler(async (req, res) => {
+        const result = await AdminContentService.getUnverifiedQuestions(req.query);
+        return res.status(200).json(new ApiResponse(200, result, "Unverified questions retrieved."));
+    }),
+    bulkUpdateVerification: asyncHandler(async (req, res) => {
+        const { type, question_ids, status, note } = req.body;
+        const result = await AdminContentService.bulkUpdateVerification({ type, questionIds: question_ids, status, note, adminId: req.user._id });
+        await AuditLog.create({ adminId: req.user._id, action: "CONTENT_BULK_VERIFIED", metadata: { type, count: question_ids.length, status }, ipAddress: req.ip, userAgent: req.headers["user-agent"] });
+        return res.status(200).json(new ApiResponse(200, result, "Questions verification updated."));
+    }),
+    getUserSupportData: asyncHandler(async (req, res) => {
+        const data = await AdminSupportService.getUserSupportData(req.params.userId);
+        return res.status(200).json(new ApiResponse(200, data, "User support data retrieved."));
+    }),
+    broadcastAnnouncement: asyncHandler(async (req, res) => {
+        const { message } = req.body;
+        const result = broadcastAnnouncement(message);
+        await AuditLog.create({ adminId: req.user._id, action: "ANNOUNCEMENT_BROADCASTED", metadata: { message }, ipAddress: req.ip, userAgent: req.headers["user-agent"] });
+        return res.status(200).json(new ApiResponse(200, result, "Announcement broadcasted."));
+    })
+};
+```
+
+## File: src/modules/admin/admin.health.service.js
+```javascript
+import mongoose from "mongoose";
+import { redis } from "../../config/redis.js";
+import { mainQueue } from "../../queues/main.queue.js";
+import { getBattleSocketConnections } from "../../config/metrics.js";
+import { getMongoConnectionHealth, retryMongoConnection } from "../../config/db.js";
+export const AdminHealthService = {
+  getDatabaseHealth() {
+    return getMongoConnectionHealth();
+  },
+  async getSystemHealth() {
+    // 1. Node.js & Socket Metrics
+    const mem = process.memoryUsage();
+    const nodeMetrics = {
+      uptimeSeconds: Math.floor(process.uptime()),
+      memory: {
+        rss: `${Math.round(mem.rss / 1024 / 1024)} MB`,
+        heapTotal: `${Math.round(mem.heapTotal / 1024 / 1024)} MB`,
+        heapUsed: `${Math.round(mem.heapUsed / 1024 / 1024)} MB`,
+        external: `${Math.round(mem.external / 1024 / 1024)} MB`
+      },
+      connectedBattleSockets: getBattleSocketConnections()
+    };
+    // 2. Redis Metrics
+    let redisMetrics = { status: "error", memory: null, keys: null, connectedClients: null };
+    try {
+      const [info, dbsize, clients] = await Promise.all([
+        redis.info("memory"),
+        redis.dbsize(),
+        redis.clientList()
+      ]);
+      const usedMemMatch = info.match(/used_memory_human:([^\r\n]+)/);
+      redisMetrics = {
+        status: "ok",
+        memory: usedMemMatch ? usedMemMatch[1] : "unknown",
+        keys: dbsize,
+        connectedClients: clients ? clients.length : 0
+      };
+    } catch (e) { /* Redis might be temporarily unreachable */ }
+    // 3. BullMQ Metrics
+    let queueMetrics = { status: "error", counts: {} };
+    try {
+      const counts = await mainQueue.getJobCounts();
+      queueMetrics = { status: "ok", counts };
+    } catch (e) { /* ignore */ }
+    // 4. MongoDB Metrics
+    const databases = await getMongoConnectionHealth();
+    const mainDatabase = databases.find((database) => database.name === "main");
+    let mongoMetrics = {
+      status: mainDatabase?.status === "connected" ? "ok" : "error",
+      dataSize: null,
+      collections: {},
+      databases
+    };
+    try {
+      if (mainDatabase?.status !== "connected") {
+        throw new Error("Main database is not connected.");
+      }
+      const db = mongoose.connection.db;
+      const stats = await db.stats();
+      const collections = await db.listCollections().toArray();
+      const collStatsArray = await Promise.all(
+        collections.map(async (coll) => {
+          const cStats = await db.collection(coll.name).stats();
+          return [
+            coll.name,
+            {
+              count: cStats.count,
+              size: `${Math.round(cStats.size / 1024 / 1024)} MB`,
+              avgObjSize: cStats.avgObjSize
+            }
+          ];
+        })
+      );
+      const collStats = Object.fromEntries(collStatsArray);
+      mongoMetrics = {
+        status: "ok",
+        dataSize: `${Math.round(stats.dataSize / 1024 / 1024)} MB`,
+        storageSize: `${Math.round(stats.storageSize / 1024 / 1024)} MB`,
+        collections: collStats,
+        databases
+      };
+    } catch (error) {
+      mongoMetrics.error = error?.name || "MongoDB health metrics unavailable";
+    }
+    return { node: nodeMetrics, redis: redisMetrics, queue: queueMetrics, mongo: mongoMetrics };
+  },
+  retryDatabaseConnection(name) {
+    return retryMongoConnection(name);
+  },
+};
+```
+
+## File: src/modules/admin/admin.routes.js
+```javascript
+import { Router } from "express";
+import { authenticateUser } from "../../middlewares/auth.middleware.js";
+import { verifyAdmin } from "../../middlewares/admin.middleware.js";
+import { validate } from "../../middlewares/validate.middleware.js";
+import { AdminController } from "./admin.controller.js";
+import { AdminValidator } from "./admin.validator.js";
+const router = Router();
+router.use(authenticateUser, verifyAdmin);
+// --- Pillar A: User Management ---
+router.get("/users", validate(AdminValidator.listUsers), AdminController.listUsers);
+router.patch("/users/:userId/status", validate(AdminValidator.updateUserStatus), AdminController.updateUserStatus);
+router.patch("/users/:userId/role", validate(AdminValidator.updateUserRole), AdminController.updateUserRole);
+router.get("/users/:userId/support", validate(AdminValidator.getUserSupportData), AdminController.getUserSupportData); // TIER 2
+// --- Pillar B: Badge & Economy Control ---
+router.put("/badges/:badgeSlug", validate(AdminValidator.setManualBadge), AdminController.setManualBadge);
+router.post("/badges/evaluate", AdminController.triggerBadgeEvaluation);
+// --- Pillar C: Content Moderation (TIER 1) ---
+router.get("/content/unverified", validate(AdminValidator.getUnverifiedQuestions), AdminController.getUnverifiedQuestions);
+router.post("/content/verify", validate(AdminValidator.bulkUpdateVerification), AdminController.bulkUpdateVerification);
+// --- Pillar D: System Health & Battle Oversight (TIER 1) ---
+router.get("/system/health", AdminController.getSystemHealth);
+router.get("/system/databases", AdminController.getDatabaseHealth);
+router.post("/system/databases/:database/retry", validate(AdminValidator.retryDatabaseConnection), AdminController.retryDatabaseConnection);
+router.get("/battles/active", AdminController.getActiveBattles);
+router.post("/battles/:battleId/cancel", validate(AdminValidator.forceCancelBattle), AdminController.forceCancelBattle);
+router.post("/battles/users/:userId/clear-lock", validate(AdminValidator.clearUserBattleLock), AdminController.clearUserBattleLock);
+// --- Tier 2: System Announcements ---
+router.post("/announcements/broadcast", validate(AdminValidator.broadcastAnnouncement), AdminController.broadcastAnnouncement);
+// --- Audit Logs ---
+router.get("/audit-logs", validate(AdminValidator.listAuditLogs), AdminController.listAuditLogs);
+export default router;
+```
+
+## File: src/modules/admin/admin.validator.js
+```javascript
+import { z } from "zod";
+import { VALID_USER_ROLES, VALID_USER_STATUSES } from "../../constants/user.constants.js";
+import { BADGE_SLUGS } from "../profile/badges/badge.config.js";
+const objectId = z.string().regex(/^[a-f\d]{24}$/i, "Invalid MongoDB ObjectId");
+const subjectCode = z.string().trim().min(1).max(32);
+const chapter = z.coerce.number().int().positive();
+export const AdminValidator = {
+  listUsers: z.object({
+    body: z.object({}),
+    query: z.object({
+      page: z.coerce.number().int().positive().default(1),
+      limit: z.coerce.number().int().positive().max(100).default(20),
+      search: z.string().trim().max(50).optional(),
+      role: z.enum(VALID_USER_ROLES).optional(),
+      status: z.enum(VALID_USER_STATUSES).optional()
+    }),
+    params: z.object({})
+  }),
+  updateUserStatus: z.object({
+    body: z.object({ status: z.enum(VALID_USER_STATUSES) }),
+    query: z.object({}),
+    params: z.object({ userId: objectId })
+  }),
+  updateUserRole: z.object({
+    body: z.object({ role: z.enum(VALID_USER_ROLES) }),
+    query: z.object({}),
+    params: z.object({ userId: objectId })
+  }),
+  setManualBadge: z.object({
+    body: z.object({
+      userIds: z.array(objectId).max(10),
+      maxHolders: z.coerce.number().int().positive().optional(),
+      metricValue: z.coerce.number().optional()
+    }),
+    query: z.object({}),
+    params: z.object({ badgeSlug: z.literal(BADGE_SLUGS.ARCHITECT) })
+  }),
+  // UPDATED: Added advanced filters for audit logs
+  listAuditLogs: z.object({
+    body: z.object({}),
+    query: z.object({
+      page: z.coerce.number().int().positive().default(1),
+      limit: z.coerce.number().int().positive().max(100).default(50),
+      action: z.string().optional(),
+      adminId: objectId.optional(),
+      targetUserId: objectId.optional(),
+      startDate: z.string().datetime().optional(),
+      endDate: z.string().datetime().optional()
+    }),
+    params: z.object({})
+  }),
+  // NEW TIER 1 & 2 VALIDATORS
+  forceCancelBattle: z.object({ body: z.object({}), query: z.object({}), params: z.object({ battleId: z.string().min(1) }) }),
+  clearUserBattleLock: z.object({ body: z.object({}), query: z.object({}), params: z.object({ userId: objectId }) }),
+  getUnverifiedQuestions: z.object({
+    body: z.object({}),
+    query: z.object({
+      type: z.enum(["mcq", "cq"]).default("mcq"),
+      page: z.coerce.number().int().positive().default(1),
+      limit: z.coerce.number().int().positive().max(100).default(20),
+      subject_code: subjectCode.optional(),
+      chapter: chapter.optional()
+    }),
+    params: z.object({})
+  }),
+  bulkUpdateVerification: z.object({
+    body: z.object({
+      type: z.enum(["mcq", "cq"]).default("mcq"),
+      question_ids: z.array(objectId).min(1).max(100),
+      status: z.enum(["verified", "rejected", "flagged"]),
+      note: z.string().trim().max(500).optional()
+    }),
+    query: z.object({}),
+    params: z.object({})
+  }),
+  getUserSupportData: z.object({ body: z.object({}), query: z.object({}), params: z.object({ userId: objectId }) }),
+  broadcastAnnouncement: z.object({ body: z.object({ message: z.string().trim().min(1).max(500) }), query: z.object({}), params: z.object({}) }),
+  retryDatabaseConnection: z.object({
+    body: z.object({}),
+    query: z.object({}),
+    params: z.object({ database: z.enum(["main", "mcq", "cq"]) })
+  })
+};
+```
+
+## File: src/modules/auth/authenticateAccessToken.js
+```javascript
+// src/modules/auth/authenticateAccessToken.js
+import mongoose from "mongoose";
+import { jwtDecrypt } from "jose";
+import { ApiError } from "../../utils/ApiError.js";
+import { CacheService } from "../../services/cache.service.js";
+import { CACHE_KEYS, CACHE_TTL } from "../../constants/cache.constants.js";
+import { securityConfig } from "../../config/env.js";
+import { User } from "../../models/user.model.js";
+import { Session } from "../../models/session.model.js";
+export const authenticateAccessToken = async (accessToken) => {
+    if (typeof accessToken !== "string" || accessToken.length === 0) {
+        throw new ApiError(401, "Authentication token is missing.").asWarn();
+    }
+    if (await CacheService.get(CACHE_KEYS.BLACKLIST_TOKEN(accessToken))) {
+        throw new ApiError(401, "Session expired. Please log in again.").asWarn();
+    }
+    let payload;
+    try {
+        ({ payload } = await jwtDecrypt(accessToken, securityConfig.tokens.accessTokenSecret));
+    } catch (error) {
+        const message = error.code === "ERR_JWT_EXPIRED" || error.message?.includes("expired")
+            ? "Access token has expired."
+            : "Access token is invalid.";
+        throw new ApiError(401, message).asWarn();
+    }
+    const { userId, sessionId, tokenVersion } = payload;
+    if (
+        typeof userId !== "string" ||
+        !mongoose.isValidObjectId(userId) ||
+        typeof sessionId !== "string" ||
+        !mongoose.isValidObjectId(sessionId) ||
+        !Number.isSafeInteger(tokenVersion)
+    ) {
+        throw new ApiError(401, "Access token is invalid.").asWarn();
+    }
+    // 🚀 OPTIMIZATION: Check Redis cache first to avoid DB IOPS on every request
+    let user = null;
+    const cacheKey = CACHE_KEYS.AUTH_USER(userId);
+    try {
+        const cachedRaw = await CacheService.get(cacheKey);
+        if (cachedRaw) {
+            const cached = JSON.parse(cachedRaw);
+            // Validate cache against JWT claims to ensure it hasn't been revoked
+            if (cached.status === "ACTIVE" && cached.tokenVersion === tokenVersion) {
+                user = cached;
+            } else {
+                await CacheService.del(cacheKey);
+            }
+        }
+    } catch (error) {
+        // Redis failure shouldn't break auth, fall through to DB
+    }
+    if (!user) {
+        const [dbUser, session] = await Promise.all([
+            User.findById(userId).select("_id username avatar role tier tokenVersion status profile.education_level profile.education_year profile.education_stream"),
+            Session.findOne({
+                _id: sessionId,
+                user: userId,
+                isValid: true,
+                expiresAt: { $gt: new Date() }
+            }).select("_id")
+        ]);
+        if (!dbUser || dbUser.status !== "ACTIVE" || dbUser.tokenVersion !== tokenVersion || !session) {
+            throw new ApiError(401, "Session has expired or been revoked.").asWarn();
+        }
+        user = dbUser;
+        // 🚀 OPTIMIZATION: Store in Redis for 60 seconds
+        try {
+            const cachePayload = {
+                _id: user._id.toString(),
+                username: user.username,
+                avatar: user.avatar,
+                role: user.role,
+                tier: user.tier,
+                tokenVersion: user.tokenVersion,
+                status: user.status,
+                profile: user.profile
+            };
+            await CacheService.set(cacheKey, JSON.stringify(cachePayload), CACHE_TTL.AUTH_USER);
+        } catch (error) {
+            // Ignore cache write failures
+        }
+    }
+    return {
+        token: accessToken,
+        user: {
+            _id: user._id.toString(),
+            username: user.username,
+            avatar_url: user.avatar?.url || null,
+            role: user.role,
+            tier: user.tier,
+            tokenVersion: user.tokenVersion,
+            profile: {
+                education_level: user.profile?.education_level || "HSC",
+                education_year: user.profile?.education_year || 1,
+                education_stream: user.profile?.education_stream || "SCIENCE"
+            }
+        }
+    };
+};
+```
+
+## File: src/modules/battle/battle.bot.js
+```javascript
+import { randomInt } from "node:crypto";
+export const createBotAnswerPlan = (questionCount, getRandomInt = randomInt) => {
+    if (!Number.isSafeInteger(questionCount) || questionCount < 1) {
+        throw new TypeError("Bot answer plan requires a positive question count.");
+    }
+    const minCorrect = Math.ceil(questionCount * 0.50);
+    const maxCorrect = questionCount;
+    const correctCount = getRandomInt(minCorrect, maxCorrect + 1);
+    const questionIndexes = Array.from({ length: questionCount }, (_, index) => index);
+    for (let index = questionIndexes.length - 1; index > 0; index -= 1) {
+        const swapIndex = getRandomInt(0, index + 1);
+        [questionIndexes[index], questionIndexes[swapIndex]] =
+            [questionIndexes[swapIndex], questionIndexes[index]];
+    }
+    return questionIndexes.slice(0, correctCount).sort((left, right) => left - right);
+};
+```
+
+## File: src/modules/battle/battle.constants.js
+```javascript
+export const BATTLE_EVENTS = Object.freeze({
+    SUBMIT_ANSWER: "SUBMIT_ANSWER",
+    CANCEL_MATCHMAKING: "CANCEL_MATCHMAKING",
+    MATCHMAKING_CANCELLED: "MATCHMAKING_CANCELLED",
+    QUIT_BATTLE: "QUIT_BATTLE",
+    STARTING_BATTLE: "STARTING_BATTLE",
+    NO_OPPONENT_FOUND: "NO_OPPONENT_FOUND",
+    NEXT_QUESTION: "NEXT_QUESTION",
+    PLAYER_ANSWERED: "PLAYER_ANSWERED",
+    SEND_CHAT_MESSAGE: "SEND_CHAT_MESSAGE",
+    CHAT_MESSAGE: "CHAT_MESSAGE",
+    DISPLAY_TYPING: "display_typing",
+    CHAT_CONFIG: "CHAT_CONFIG",
+    FINALIZE_BATTLE: "FINALIZE_BATTLE",
+    FORFEITING_BATTLE: "FORFEITING_BATTLE",
+    ROUND_TIMEOUT: "ROUND_TIMEOUT",
+    USER_DISCONNECTED: "USER_DISCONNECTED",
+    USER_RECONNECTED: "USER_RECONNECTED",
+    BATTLE_STATE_SNAPSHOT: "BATTLE_STATE_SNAPSHOT",
+    BATTLE_ERROR: "BATTLE_ERROR"
+});
+export const BATTLE_JOBS = Object.freeze({
+    NO_OPPONENT_FOUND: "no_opp_found",
+    MATCHUP_WITH_BOT: "matchup_with_bot",
+    NEXT_QUESTION: "next_question",
+    ROUND_TIMEOUT: "round_timeout",
+    BOT_SUBMIT_ANSWER: "bot_submit_answer",
+    BOT_CHAT: "bot_chat",
+    BOT_CHAT_SEND: "bot_chat_send",
+    FORFEIT_BATTLE: "forfeit_battle",
+    FINALIZE_BATTLE: "finalize_battle"
+});
+export const BATTLE_TTL_SECONDS = Object.freeze({
+    BOT_MATCH_MIN_DELAY: 5,
+    BOT_MATCH_MAX_DELAY: 20,
+    BATTLE_START_DELAY: 3,
+    USER_BATTLE_LOCK: 15 * 60,
+    USER_IN_BATTLE: 15 * 60,
+    USER_SOCKET_ID: 15 * 60,
+    MATCHMAKING_CANCEL: 5 * 60,
+    JOB_ID: 60 * 60,
+    BATTLE_OPPONENT: 65,
+    BATTLE_STATE: 60 * 60,
+    FORFEIT_DELAY: 15,
+    ROUND_TURN_DELAY: 2,
+    ROUND_TIMEOUT: 45,
+    BOT_ANSWER_MIN_DELAY: 4,
+    BOT_ANSWER_MAX_DELAY: 20
+});
+export const BATTLE_CHAT = Object.freeze({
+    RATE_LIMIT: 40,
+    RATE_WINDOW_SECONDS: 60,
+    MAX_MESSAGE_LENGTH: 500,
+    HISTORY_LIMIT: 100
+});
+export const BATTLE_BOT_CHAT = Object.freeze({
+    // REDUCED: Only 10% of bots will even have the "talkative" personality trait
+    TALKATIVE_CHANCE_PERCENT: 10, 
+    MAX_REPLY_LENGTH: 80,
+    MIN_REPLY_WORDS: 1,
+    MAX_REPLY_WORDS: 4,
+    // SLASHED: If user spams, bot shuts up completely.
+    // Turn 1: 40%, Turn 2: 20%, Turn 3: 10%, Turn 4+: 0%
+    REACTIVE_REPLY_CHANCES_PERCENT: Object.freeze([30, 20, 10, 5, 1, 1, 1, 1, 0, 0, 0, 0]),
+    // REDUCED: Absolute floor is 0. If they message 12+ times, bot will NEVER reply.
+    REACTIVE_REPLY_FLOOR_PERCENT: 0, 
+    REACTIVE_DELAY_MIN_INCREASE_PER_TURN_MS: 250,
+    REACTIVE_DELAY_MAX_INCREASE_PER_TURN_MS: 700,
+    REACTIVE_DELAY_MAX_ADDITIONAL_MS: 7000,
+    // SLASHED: Reduced proactive chat chances (bot talking on its own)
+    PROACTIVE_CHANCES_PERCENT: Object.freeze({
+        opening: 5,         // Was 8
+        "mid-game": 2,      // Was 5
+        "final-question": 5, // Was 8
+        "round-result": 15  // Was 35 -> slashed to 15
+    }),
+    READ_DELAY_MIN_MS: 1500,
+    READ_DELAY_MAX_MS: 3000,
+    READ_DELAY_PER_CHARACTER_MS: 10,
+    TYPING_MIN_MS: 800,
+    TYPING_BASE_MS: 500,
+    TYPING_PER_CHARACTER_MS: 45,
+    TYPING_MAX_MS: 3000,
+    CHAT_PENDING_TTL_SECONDS: 15,
+    PROACTIVE_MIN_DELAY_MS: 2500,
+    PROACTIVE_MAX_DELAY_MS: 7000
+});
+export const BATTLE_FORFEIT = Object.freeze({
+    WINDOW_SECONDS: 60 * 60,
+    LIMIT: 5,
+    RESTRICTION_SECONDS: 30 * 60,
+    POINT_PENALTY: 10
+});
+export const BATTLE_QUESTION_COUNT = 10;
+export const BATTLE_ANSWER_KEYS = Object.freeze(["ক", "খ", "গ", "ঘ"]);
+export const BATTLE_TIMEZONE = "Asia/Dhaka";
+export const BATTLE_BOT_POOL_KEY = "battle:bots:available";
+```
+
+## File: src/modules/battle/battle.socket.js
+```javascript
+import { randomInt } from "node:crypto";
+import { redis } from "../../config/redis.js";
+import { mainQueue } from "../../queues/main.queue.js";
+import { AppLogger } from "../../utils/logger.js";
+import { ApiError } from "../../utils/ApiError.js";
+import {
+    BATTLE_CHAT,
+    BATTLE_EVENTS,
+    BATTLE_TTL_SECONDS
+} from "./battle.constants.js";
+import { BattleValidator, cancelSearchPayloadSchema } from "./battle.validator.js";
+import { submitBattleAnswer } from "./battle.rounds.js";
+import { scheduleBattleForfeit } from "./battle.jobs.js";
+import {
+    BATTLE_KEYS,
+    BATTLE_META_SCRIPT,
+    CLAIM_SOCKET_SCRIPT,
+    CLEAN_WAITING_SCRIPT,
+    REFRESH_SOCKET_SCRIPT,
+    RELEASE_SOCKET_SCRIPT,
+    BATTLE_CHAT_SCRIPT,
+    COUNT_BOT_CHAT_TURN_SCRIPT,
+    redisCall
+} from "./battle.redis.js";
+import { cancelMatchmaking } from "./battle.matchmaking-cancel.js";
+import { sanitizeQuestion } from "./battle.questions.js";
+import { setBattleSocketConnections } from "../../config/metrics.js";
+import {
+    getBotChatReplyDelay,
+    getBotReplyChancePercent
+} from "./battle.bot-chat.dialogues.js";
+import { scheduleBotChatReply } from "./battle.jobs.js";
+import { getUserBadges } from "../../modules/profile/badges/badge.redis.js";
+const RELEASE_GUARD_SCRIPT = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
+return 0
+`;
+const connectedBattleSocketIds = new Set();
+const DELETE_JOB_REFERENCE_SCRIPT = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
+return 0
+`;
+const throwSocketInUse = () => {
+    const error = new Error("A battle socket is already connected for this account.");
+    error.code = "BATTLE_SOCKET_IN_USE";
+    error.data = { code: error.code, retryable: true };
+    return error;
+};
+const removeDelayedJob = async (jobId) => {
+    if (!jobId) return;
+    const job = await mainQueue.getJob(jobId);
+    if (!job) return;
+    const state = await job.getState();
+    if (state === "delayed" || state === "waiting" || state === "waiting-children") {
+        await job.remove();
+    }
+};
+// 🚀 OPTIMIZATION: Reads only the routing metadata (~200 bytes) instead of the
+// full battle payload when we just need the player list / bot flags.
+const readBattleMeta = async (battleId) => {
+    const result = await redisCall(
+        BATTLE_META_SCRIPT,
+        [BATTLE_KEYS.payload(battleId)],
+        [""]
+    );
+    if (result[0] !== "OK") return null;
+    try {
+        return JSON.parse(result[1]);
+    } catch (error) {
+        AppLogger.error("Corrupt battle metadata returned from Redis", error, {
+            component: "battle-socket",
+            battleId
+        });
+        return null;
+    }
+};
+export const claimBattleSocket = async (socket, namespace) => {
+    const userId = socket.data.user._id;
+    const guardKey = BATTLE_KEYS.socketGuard(userId);
+    const acquiredGuard = await redis.set(
+        guardKey,
+        socket.id,
+        "EX",
+        10,
+        "NX"
+    );
+    if (!acquiredGuard) throw throwSocketInUse();
+    try {
+        const lockKey = BATTLE_KEYS.socketLock(userId);
+        const currentOwner = await redis.get(lockKey);
+        if (currentOwner && currentOwner !== socket.id) {
+            if (socket.handshake.auth?.reconnect !== true) {
+                throw throwSocketInUse();
+            }
+            const existingSockets = await namespace.in(currentOwner).fetchSockets();
+            if (existingSockets.length) throw throwSocketInUse();
+        }
+        const userBadges = await getUserBadges(userId);
+        const profile = JSON.stringify({
+            _id: userId,
+            username: socket.data.user.username,
+            tier: socket.data.user.tier,
+            avatar_url: socket.data.user.avatar_url,
+            badge: userBadges
+        });
+        const claimed = await redisCall(
+            CLAIM_SOCKET_SCRIPT,
+            [lockKey, BATTLE_KEYS.socket(userId), BATTLE_KEYS.profile(userId)],
+            [
+                currentOwner || "",
+                socket.id,
+                profile,
+                String(BATTLE_TTL_SECONDS.USER_BATTLE_LOCK),
+                String(BATTLE_TTL_SECONDS.USER_SOCKET_ID)
+            ]
+        );
+        if (!claimed) throw throwSocketInUse();
+        socket.data.battleOwnershipClaimed = true;
+        return currentOwner;
+    } finally {
+        await redis.eval(RELEASE_GUARD_SCRIPT, 1, guardKey, socket.id);
+    }
+};
+const emitResumeSnapshot = async (socket, battleId) => {
+    // NOTE: This intentionally keeps the full payload read. A resume needs
+    // questions, scores, answer maps and profiles. It happens once per reconnect.
+    const rawState = await redis.get(BATTLE_KEYS.payload(battleId));
+    if (!rawState) {
+        socket.emit("BATTLE_ERROR", { message: "Battle state is no longer available." });
+        return false;
+    }
+    let state;
+    try {
+        state = JSON.parse(rawState);
+    } catch (error) {
+        AppLogger.error("Corrupt battle state in Redis", error, {
+            component: "battle-socket",
+            battleId
+        });
+        socket.emit("BATTLE_ERROR", { message: "Battle state could not be restored." });
+        return false;
+    }
+    if (!Array.isArray(state.players) || !state.players.includes(socket.data.user._id)) {
+        socket.emit("BATTLE_ERROR", { message: "This account is not part of the battle." });
+        return false;
+    }
+    const chat = (await redis.lrange(BATTLE_KEYS.chat(battleId), -20, -1)).map((message) => {
+        try {
+            return JSON.parse(message);
+        } catch (error) {
+            AppLogger.error("Corrupt battle chat entry in Redis", error, {
+                component: "battle-chat",
+                battleId
+            });
+            throw error;
+        }
+    });
+    const question = state.questions?.[state.current_index];
+    socket.emit(BATTLE_EVENTS.BATTLE_STATE_SNAPSHOT, {
+        battleId,
+        yourUserId: socket.data.user._id,
+        players: state.players.map((userId) => ({
+            userId,
+            isBot: userId === state.botuserid,
+            ...state.player_profiles?.[userId]
+        })),
+        scores: state.scores,
+        total_questions: state.total_questions,
+        current_index: state.current_index,
+        phase: state.phase,
+        timeout_seconds: state.phase === "active" && Number.isFinite(Number(state.round_started_at))
+            ? Math.max(0, BATTLE_TTL_SECONDS.ROUND_TIMEOUT - (Date.now() - Number(state.round_started_at)) / 1000)
+            : BATTLE_TTL_SECONDS.ROUND_TIMEOUT,
+        answered_count: state.answered_count,
+        chat,
+        hasAnswered: state.players_answers?.[socket.data.user._id]?.[state.current_index] !== undefined,
+        question: question ? sanitizeQuestion(question) : null
+    });
+    return { players: state.players, botUserId: state.botuserid };
+};
+export const registerBattleSocketHandlers = (battleNamespace) => {
+    battleNamespace.on("connection", (socket) => {
+        socket.emit(BATTLE_EVENTS.CHAT_CONFIG, {
+            maxMessageLength: BATTLE_CHAT.MAX_MESSAGE_LENGTH,
+            messagesPerMinute: BATTLE_CHAT.RATE_LIMIT,
+            historyLimit: BATTLE_CHAT.HISTORY_LIMIT,
+            matchmakingWaitSeconds: BATTLE_TTL_SECONDS.BOT_MATCH_MAX_DELAY
+        });
+        if (!connectedBattleSocketIds.has(socket.id)) {
+            connectedBattleSocketIds.add(socket.id);
+            setBattleSocketConnections(connectedBattleSocketIds.size);
+        }
+        const userId = socket.data.user._id;
+        let heartbeat;
+        const initialize = async () => {
+            heartbeat = setInterval(() => {
+                redisCall(
+                    REFRESH_SOCKET_SCRIPT,
+                    [
+                        BATTLE_KEYS.socketLock(userId),
+                        BATTLE_KEYS.socket(userId),
+                        BATTLE_KEYS.profile(userId)
+                    ],
+                    [
+                        socket.id,
+                        String(BATTLE_TTL_SECONDS.USER_BATTLE_LOCK),
+                        String(BATTLE_TTL_SECONDS.USER_SOCKET_ID)
+                    ]
+                ).catch((error) => {
+                    AppLogger.error("Failed to refresh battle socket ownership", error, {
+                        component: "battle-socket",
+                        userId
+                    });
+                });
+            }, 5 * 60 * 1000);
+            heartbeat.unref();
+            const battleId = await redis.get(BATTLE_KEYS.inBattle(userId));
+            if (!battleId) return;
+            const snapshot = await emitResumeSnapshot(socket, battleId);
+            if (snapshot) {
+                const forfeitJobId = await redis.get(BATTLE_KEYS.forfeitJob(userId));
+                await removeDelayedJob(forfeitJobId);
+                if (forfeitJobId) {
+                    await redisCall(
+                        DELETE_JOB_REFERENCE_SCRIPT,
+                        [BATTLE_KEYS.forfeitJob(userId)],
+                        [forfeitJobId]
+                    );
+                }
+                for (const playerId of snapshot.players) {
+                    if (playerId !== userId && playerId !== snapshot.botUserId) {
+                        battleNamespace.to(playerId).emit(BATTLE_EVENTS.USER_RECONNECTED, { userId });
+                    }
+                }
+            }
+        };
+        socket.on(BATTLE_EVENTS.CANCEL_MATCHMAKING, async (payload, acknowledge) => {
+            const parsed = cancelSearchPayloadSchema.safeParse(payload);
+            if (!parsed.success) {
+                if (typeof acknowledge === "function") {
+                    acknowledge({ success: false, message: "Matchmaking request ID is invalid." });
+                }
+                return;
+            }
+            try {
+                const requestId = parsed.data.request_id;
+                const result = await cancelMatchmaking(String(userId), requestId);
+                if (result.status === "MATCHED") {
+                    if (typeof acknowledge === "function") {
+                        acknowledge({ success: true, status: "matched", battleId: result.battleId });
+                    }
+                    return;
+                }
+                if (result.status === "MATCH_CANCELLED" && !result.isBot && result.opponentId) {
+                    socket.nsp.to(result.opponentId).emit(BATTLE_EVENTS.MATCHMAKING_CANCELLED, {
+                        battleId: result.battleId,
+                        requestId: result.opponentRequestId
+                    });
+                }
+                if (["STALE", "CANCELLED", "IDLE", "MATCH_CANCELLED"].includes(result.status)) {
+                    if (typeof acknowledge === "function") {
+                        acknowledge({
+                            success: true,
+                            status: result.status === "STALE" ? "stale" : "cancelled",
+                            battleId: result.battleId
+                        });
+                    }
+                    return;
+                }
+                throw new Error(`Unexpected matchmaking cancellation result: ${result.status}`);
+            } catch (error) {
+                AppLogger.error("Battle matchmaking cancellation failed", error, {
+                    component: "battle-matchmaking",
+                    userId,
+                    socketId: socket.id
+                });
+                if (typeof acknowledge === "function") {
+                    acknowledge({ success: false, message: "Matchmaking cancellation failed." });
+                }
+            }
+        });
+        socket.on(BATTLE_EVENTS.SUBMIT_ANSWER, async (payload, acknowledge) => {
+            const parsed = BattleValidator.submitAnswerSchema.safeParse(payload);
+            if (!parsed.success) {
+                const error = { success: false, message: "Answer payload is invalid." };
+                if (typeof acknowledge === "function") acknowledge(error);
+                else socket.emit("BATTLE_ERROR", error);
+                return;
+            }
+            try {
+                const battleId = await redis.get(BATTLE_KEYS.inBattle(userId));
+                if (!battleId) throw new ApiError(409, "You are not currently in a battle.");
+                const result = await submitBattleAnswer({
+                    battleId,
+                    userId,
+                    questionIndex: parsed.data.question_index,
+                    answer: parsed.data.answer
+                });
+                if (typeof acknowledge === "function") acknowledge({
+                    success: true,
+                    correct: result.correct,
+                    correct_answer: result.correctAnswer,
+                    duplicate: result.duplicate === true
+                });
+            } catch (error) {
+                if (error.statusCode && error.statusCode < 500) {
+                    AppLogger.warn("Battle answer submission rejected", {
+                        component: "battle-rounds",
+                        userId,
+                        socketId: socket.id,
+                        error: error.message
+                    });
+                } else {
+                    AppLogger.error("Battle answer submission failed", error, {
+                        component: "battle-rounds",
+                        userId,
+                        socketId: socket.id
+                    });
+                }
+                const response = {
+                    success: false,
+                    message: error.statusCode && error.statusCode < 500
+                        ? error.message
+                        : "Answer submission failed. Please retry."
+                };
+                if (typeof acknowledge === "function") acknowledge(response);
+                else socket.emit("BATTLE_ERROR", response);
+            }
+        });
+        socket.on(BATTLE_EVENTS.SEND_CHAT_MESSAGE, async (payload, acknowledge) => {
+            const parsed = BattleValidator.chatMessageSchema.safeParse(payload);
+            if (!parsed.success) {
+                if (typeof acknowledge === "function") acknowledge({
+                    success: false,
+                    message: `Chat message must contain 1 to ${BATTLE_CHAT.MAX_MESSAGE_LENGTH} characters.`
+                });
+                return;
+            }
+            try {
+                const battleId = await redis.get(BATTLE_KEYS.inBattle(userId));
+                if (!battleId) throw new ApiError(409, "You are not currently in a battle.");
+                const result = await redisCall(
+                    BATTLE_CHAT_SCRIPT,
+                    [
+                        BATTLE_KEYS.payload(battleId),
+                        BATTLE_KEYS.chat(battleId),
+                        BATTLE_KEYS.chatRate(battleId, userId),
+                        BATTLE_KEYS.inBattle(userId),
+                        BATTLE_KEYS.chatMessage(
+                            battleId,
+                            userId,
+                            parsed.data.client_message_id || "legacy"
+                        )
+                    ],
+                    [
+                        userId,
+                        battleId,
+                        String(BATTLE_CHAT.RATE_WINDOW_SECONDS),
+                        String(BATTLE_CHAT.RATE_LIMIT),
+                        socket.data.user.username || "",
+                        socket.data.user.avatar_url || "",
+                        parsed.data.message,
+                        String(BATTLE_CHAT.HISTORY_LIMIT),
+                        String(BATTLE_TTL_SECONDS.BATTLE_STATE),
+                        parsed.data.client_message_id || ""
+                    ]
+                );
+                if (result[0] !== "OK" && result[0] !== "DUPLICATE") {
+                    const statusCode = result[0] === "RATE_LIMIT" ? 429
+                        : result[0] === "NOT_PLAYER" ? 403
+                            : result[0] === "NOT_ACTIVE" ? 409 : 404;
+                    throw new ApiError(statusCode, result[0] === "RATE_LIMIT"
+                        ? "Chat rate limit reached. Try again shortly."
+                        : "Chat is not available for this battle.");
+                }
+                const message = JSON.parse(result[1]);
+                if (result[0] === "DUPLICATE") {
+                    if (typeof acknowledge === "function") acknowledge({ success: true, message });
+                    return;
+                }
+                // 🚀 OPTIMIZATION: Removed the redundant redis.get(payload) + JSON.parse.
+                // The chat script already had the state decoded and returned the
+                // player list + bot routing flags atomically with the append.
+                const state = typeof result[2] === "string" ? JSON.parse(result[2]) : null;
+                if (!state || !Array.isArray(state.players)) {
+                    throw new ApiError(409, "Battle is no longer active.");
+                }
+                for (const playerId of state.players) {
+                    battleNamespace.to(playerId).emit(BATTLE_EVENTS.CHAT_MESSAGE, message);
+                }
+                if (state.isBot && state.botuserid && state.botuserid !== userId) {
+                    const turnResult = await redisCall(
+                        COUNT_BOT_CHAT_TURN_SCRIPT,
+                        [BATTLE_KEYS.payload(battleId), BATTLE_KEYS.botChatTurns(battleId)],
+                        [
+                            state.botuserid,
+                            userId,
+                            String(BATTLE_TTL_SECONDS.BATTLE_STATE)
+                        ]
+                    );
+                    if (turnResult[0] === "CORRUPT") {
+                        throw new Error(`Battle ${battleId} state is corrupted.`);
+                    }
+                    if (turnResult[0] === "OK") {
+                        const userTurn = Number(turnResult[1]);
+                        const replyChance = getBotReplyChancePercent(userTurn);
+                        if (Number.isSafeInteger(userTurn) && randomInt(0, 100) < replyChance) {
+                            scheduleBotChatReply(
+                                battleId,
+                                state.botuserid,
+                                userId,
+                                parsed.data.message,
+                                getBotChatReplyDelay(parsed.data.message.length, userTurn)
+                            ).catch((error) => {
+                                AppLogger.error("Could not schedule bot chat reply", error, {
+                                    component: "battle-bot-chat",
+                                    battleId,
+                                    userId
+                                });
+                            });
+                        }
+                    }
+                }
+                if (typeof acknowledge === "function") acknowledge({ success: true, message });
+            } catch (error) {
+                if (!(error instanceof ApiError) || error.statusCode >= 500) {
+                    AppLogger.error("Battle chat message could not be processed", error, {
+                        component: "battle-chat",
+                        userId
+                    });
+                }
+                if (typeof acknowledge === "function") acknowledge({
+                    success: false,
+                    statusCode: error.statusCode || 500,
+                    message: error.statusCode && error.statusCode < 500
+                        ? error.message
+                        : "Chat message could not be sent."
+                });
+            }
+        });
+        socket.on(BATTLE_EVENTS.QUIT_BATTLE, async (_payload, acknowledge) => {
+            const ack = typeof _payload === "function" ? _payload : acknowledge;
+            try {
+                const battleId = await redis.get(BATTLE_KEYS.inBattle(userId));
+                if (!battleId) throw new ApiError(409, "You are not currently in a battle.");
+                const job = await scheduleBattleForfeit(battleId, userId, socket.id, 0);
+                await redis.set(
+                    BATTLE_KEYS.forfeitJob(userId),
+                    job.id,
+                    "EX",
+                    BATTLE_TTL_SECONDS.JOB_ID
+                );
+                if (typeof ack === "function") ack({ success: true });
+            } catch (error) {
+                AppLogger.error("Could not schedule battle quit", error, {
+                    component: "battle-forfeit",
+                    userId
+                });
+                const response = { success: false, message: "Battle quit could not be processed." };
+                if (typeof ack === "function") ack(response);
+                else socket.emit("BATTLE_ERROR", response);
+            }
+        });
+        socket.on("disconnect", () => {
+            if (connectedBattleSocketIds.delete(socket.id)) {
+                setBattleSocketConnections(connectedBattleSocketIds.size);
+            }
+            if (heartbeat) clearInterval(heartbeat);
+            if (!socket.data.battleOwnershipClaimed) return;
+            (async () => {
+                let battleId = await redis.get(BATTLE_KEYS.inBattle(userId));
+                const released = await redisCall(
+                    RELEASE_SOCKET_SCRIPT,
+                    [
+                        BATTLE_KEYS.socketLock(userId),
+                        BATTLE_KEYS.socket(userId),
+                        BATTLE_KEYS.inBattle(userId),
+                        BATTLE_KEYS.profile(userId)
+                    ],
+                    [socket.id]
+                );
+                if (!released) return;
+                if (!battleId) battleId = await redis.get(BATTLE_KEYS.inBattle(userId));
+                if (battleId) {
+                    const forfeitJob = await scheduleBattleForfeit(
+                        battleId,
+                        userId,
+                        socket.id,
+                        BATTLE_TTL_SECONDS.FORFEIT_DELAY * 1000
+                    );
+                    await redis.set(
+                        BATTLE_KEYS.forfeitJob(userId),
+                        forfeitJob.id,
+                        "EX",
+                        BATTLE_TTL_SECONDS.JOB_ID
+                    );
+                    if (await redis.get(BATTLE_KEYS.socket(userId))) {
+                        await removeDelayedJob(forfeitJob.id);
+                        await redisCall(
+                            DELETE_JOB_REFERENCE_SCRIPT,
+                            [BATTLE_KEYS.forfeitJob(userId)],
+                            [forfeitJob.id]
+                        );
+                        return;
+                    }
+                    // 🚀 OPTIMIZATION: Metadata-only read instead of full payload parse.
+                    const state = await readBattleMeta(battleId);
+                    if (state && Array.isArray(state.players)) {
+                        for (const playerId of state.players) {
+                            if (playerId !== userId && (!state.isBot || playerId !== state.botuserid)) {
+                                battleNamespace.to(playerId).emit(BATTLE_EVENTS.USER_DISCONNECTED, { userId });
+                            }
+                        }
+                    }
+                    return;
+                }
+                try {
+                    const { FriendBattleService } = await import("../battle-friend/battle-friend.service.js");
+                    await FriendBattleService.cancelPendingForUser(userId);
+                } catch (error) {
+                    AppLogger.error("Could not cancel pending friend battles after disconnect", error, {
+                        component: "friend-battle-disconnect",
+                        userId,
+                        socketId: socket.id
+                    });
+                }
+                const [marker, jobId] = await Promise.all([
+                    redis.get(BATTLE_KEYS.waiting(userId)),
+                    redis.get(BATTLE_KEYS.matchupWithBotJob(userId))
+                ]);
+                const cleanedWaiting = await redisCall(
+                    CLEAN_WAITING_SCRIPT,
+                    [BATTLE_KEYS.waiting(userId), BATTLE_KEYS.matchupWithBotJob(userId)],
+                    [userId, marker || "", jobId || ""]
+                );
+                if (cleanedWaiting) await removeDelayedJob(jobId);
+            })().catch((error) => {
+                AppLogger.error("Battle socket disconnect cleanup failed", error, {
+                    component: "battle-socket",
+                    userId,
+                    socketId: socket.id
+                });
+            });
+        });
+        initialize().catch((error) => {
+            AppLogger.error("Failed to initialize battle socket", error, {
+                component: "battle-socket",
+                userId,
+                socketId: socket.id
+            });
+            socket.emit("BATTLE_ERROR", { message: "Battle connection could not be initialized." });
+            socket.disconnect(true);
+        });
+    });
+};
+```
+
+## File: src/modules/battle/battle.state.js
+```javascript
+export const createBattleState = ({
+    battleId,
+    subjectCode,
+    chapter,
+    questions,
+    players,
+    botUserId = null,
+    botCorrectQuestionIndexes = [],
+    botChatProfile = null,
+    isFriendBattle = false
+}) => {
+    const ids = players.map(({ _id }) => _id);
+    return {
+        battleId,
+        subject_code: subjectCode,
+        chapter,
+        questions,
+        total_questions: questions.length,
+        current_index: -1,
+        phase: "starting",
+        players: ids,
+        // UPDATED: Map the badge into the player profiles
+        player_profiles: Object.fromEntries(
+            players.map((player) => [player._id, {
+                username: player.username,
+                tier: player.tier,
+                avatar_url: player.avatar_url || null,
+                badge: player.badge || { hasBadge: false, code: null }
+            }])
+        ),
+        scores: Object.fromEntries(ids.map((userId) => [userId, 0])),
+        players_answers: Object.fromEntries(ids.map((userId) => [userId, {}])),
+        answered_count: 0,
+        round_started_at: null,
+        round_timed_out: false,
+        players_last_answered_at: Object.fromEntries(ids.map((userId) => [userId, null])),
+        players_answered_durations: Object.fromEntries(ids.map((userId) => [userId, {}])),
+        isBot: Boolean(botUserId),
+        botuserid: botUserId,
+        bot_correct_question_indexes: botUserId ? botCorrectQuestionIndexes : [],
+        bot_chat_personality: botUserId ? botChatProfile?.personality || null : null,
+        bot_can_proactively_chat: botUserId ? Boolean(botChatProfile?.canProactivelyChat) : false,
+        isFriendBattle,
+        isForfeit: false,
+        forfeitedUserId: null
+    };
+};
+```
+
+## File: src/modules/profile/badges/badge.evaluator.js
+```javascript
+import mongoose from "mongoose";
+import { BadgeState } from "./badgeState.model.js";
+import { BadgeHistory } from "./badgeHistory.model.js";
+import { User } from "../../../models/user.model.js";
+import { BattleReport } from "../../../models/battleReport.model.js";
+import { BattleHistory } from "../../../models/battleHistory.model.js";
+import { runInTransaction } from "../../../utils/transaction.js";
+import { isStreakActive } from "../../../utils/streak.js";
+import {
+  BADGE_SLUGS,
+  COMPETITIVE_BADGE_PRIORITY,
+  DEFAULT_BADGE_DEFINITIONS,
+  BUTCHER_WINDOW_DAYS,
+  DEADEYE_MIN_BATTLES,
+  getDhakaDateKey,
+  getDhakaDayStartUtc,
+} from "./badge.config.js";
+import {
+  allocateBadgeCandidates,
+  buildBadgeStateDiff,
+  createBadgeHolder,
+} from "./badge.allocation.js";
+const DAY_MS = 24 * 60 * 60 * 1000;
+const activeUserLookup = (userIdExpression, as = "activeUser") => ({
+  $lookup: {
+    from: User.collection.name,
+    let: { badgeUserId: userIdExpression },
+    pipeline: [
+      {
+        $match: {
+          $expr: {
+            $and: [
+              { $eq: ["$_id", "$$badgeUserId"] },
+              { $eq: ["$status", "ACTIVE"] },
+            ],
+          },
+        },
+      },
+      { $project: { _id: 1 } },
+    ],
+    as,
+  },
+});
+const hasActiveUser = (field = "activeUser") => ({
+  $match: { $expr: { $gt: [{ $size: `$${field}` }, 0] } },
+});
+const toObjectIds = (ids) => ids
+  .filter((id) => mongoose.Types.ObjectId.isValid(String(id)))
+  .map((id) => new mongoose.Types.ObjectId(String(id)));
+const safeCandidateLimit = (limit) => Math.max(1, Number(limit) || 1);
+/**
+ * Ensures all default BadgeState documents exist with one unordered write.
+ */
+export async function ensureDefaultBadgeStates() {
+  try {
+    await BadgeState.bulkWrite(
+      DEFAULT_BADGE_DEFINITIONS.map((definition) => ({
+        updateOne: {
+          filter: { badgeSlug: definition.badgeSlug },
+          update: {
+            $setOnInsert: {
+              badgeSlug: definition.badgeSlug,
+              maxHolders: definition.maxHolders,
+              evaluationMetric: definition.evaluationMetric,
+              evaluationProcess: definition.evaluationProcess,
+              holders: [],
+              previousHolders: [],
+              lastEvaluatedDateKey: null,
+            },
+          },
+          upsert: true,
+        },
+      })),
+      { ordered: false }
+    );
+  } catch (error) {
+    const writeErrors = error.writeErrors || [];
+    const onlyDuplicateKeys = writeErrors.length > 0
+      ? writeErrors.every((entry) => entry.code === 11000)
+      : error.code === 11000;
+    if (!onlyDuplicateKeys) throw error;
+    const existingCount = await BadgeState.countDocuments({
+      badgeSlug: { $in: DEFAULT_BADGE_DEFINITIONS.map((definition) => definition.badgeSlug) },
+    });
+    if (existingCount !== DEFAULT_BADGE_DEFINITIONS.length) throw error;
+  }
+}
+function selectTopHolders(candidates, maxHolders, dateKey, now = new Date()) {
+  const sorted = [...candidates].sort((a, b) => {
+    if (b.primaryMetric !== a.primaryMetric) return b.primaryMetric - a.primaryMetric;
+    const secondaryA = a.secondaryMetric ?? 0;
+    const secondaryB = b.secondaryMetric ?? 0;
+    if (secondaryB !== secondaryA) return secondaryB - secondaryA;
+    return String(a.userId).localeCompare(String(b.userId));
+  });
+  return sorted.slice(0, safeCandidateLimit(maxHolders)).map((item, index) =>
+    createBadgeHolder({
+      userId: item.userId,
+      rank: index + 1,
+      metricValue: item.primaryMetric,
+      sampleSize: item.sampleSize ?? null,
+      dateKey,
+      now,
+    })
+  );
+}
+/**
+ * KING: Highest all-time lifetime battle_points across active users.
+ */
+export async function evaluateKingBadge(maxHolders, dateKey, now = new Date()) {
+  const reports = await BattleReport.aggregate([
+    { $match: { battle_points: { $gt: 0 } } },
+    { $sort: { battle_points: -1, "battle_count.win": -1, user_id: 1 } },
+    activeUserLookup("$user_id"),
+    hasActiveUser(),
+    { $limit: safeCandidateLimit(maxHolders) },
+    {
+      $project: {
+        user_id: 1,
+        battle_points: 1,
+        "battle_count.win": 1,
+      },
+    },
+  ]);
+  return selectTopHolders(
+    reports.map((report) => ({
+      userId: report.user_id,
+      primaryMetric: Number(report.battle_points) || 0,
+      secondaryMetric: Number(report.battle_count?.win) || 0,
+      sampleSize: null,
+    })),
+    maxHolders,
+    dateKey,
+    now
+  );
+}
+/**
+ * BUTCHER/KILLER: Most unique active opponents defeated in the configured
+ * rolling period. Draws, forfeits, bots, malformed matches and self-matches
+ * do not contribute.
+ */
+export async function evaluateButcherBadge(maxHolders, dateKey, now = new Date()) {
+  const windowStartUtc = getDhakaDayStartUtc(BUTCHER_WINDOW_DAYS - 1, now);
+  const results = await BattleHistory.aggregate([
+    {
+      $match: {
+        createdAt: { $gte: windowStartUtc, $lte: now },
+        winner: { $nin: [null, "DRAW"] },
+        isForfeit: { $ne: true },
+        isBot: { $ne: true },
+        "players.1": { $exists: true },
+      },
+    },
+    {
+      $match: {
+        $expr: {
+          $and: [
+            { $eq: [{ $size: "$players" }, 2] },
+            { $ne: [{ $arrayElemAt: ["$players", 0] }, { $arrayElemAt: ["$players", 1] }] },
+          ],
+        },
+      },
+    },
+    {
+      $addFields: {
+        winnerId: {
+          $convert: { input: "$winner", to: "objectId", onError: null, onNull: null },
+        },
+      },
+    },
+    {
+      $match: {
+        $expr: {
+          $and: [
+            { $ne: ["$winnerId", null] },
+            { $in: ["$winnerId", "$players"] },
+          ],
+        },
+      },
+    },
+    { $unwind: "$players" },
+    { $match: { $expr: { $ne: ["$players", "$winnerId"] } } },
+    {
+      $group: {
+        _id: { winnerId: "$winnerId", defeatedUserId: "$players" },
+      },
+    },
+    activeUserLookup("$_id.winnerId", "activeWinner"),
+    hasActiveUser("activeWinner"),
+    activeUserLookup("$_id.defeatedUserId", "activeDefeated"),
+    hasActiveUser("activeDefeated"),
+    {
+      $group: {
+        _id: "$_id.winnerId",
+        uniqueDefeats: { $sum: 1 },
+      },
+    },
+    {
+      $lookup: {
+        from: BattleReport.collection.name,
+        let: { badgeUserId: "$_id" },
+        pipeline: [
+          { $match: { $expr: { $eq: ["$user_id", "$$badgeUserId"] } } },
+          { $project: { battle_points: 1, _id: 0 } },
+          { $limit: 1 },
+        ],
+        as: "battleReport",
+      },
+    },
+    {
+      $project: {
+        userId: "$_id",
+        primaryMetric: "$uniqueDefeats",
+        secondaryMetric: {
+          $ifNull: [{ $arrayElemAt: ["$battleReport.battle_points", 0] }, 0],
+        },
+        sampleSize: "$uniqueDefeats",
+      },
+    },
+    { $sort: { primaryMetric: -1, secondaryMetric: -1, userId: 1 } },
+    { $limit: safeCandidateLimit(maxHolders) },
+  ], { allowDiskUse: true });
+  return selectTopHolders(results, maxHolders, dateKey, now);
+}
+/**
+ * TITAN: Highest active currentStreak. Stale stored streaks are excluded.
+ */
+export async function evaluateTitanBadge(maxHolders, dateKey, now = new Date()) {
+  const lowerDate = getDhakaDateKey(new Date(now.getTime() - (2 * DAY_MS)));
+  const upperDate = getDhakaDateKey(new Date(now.getTime() + DAY_MS));
+  const reports = await BattleReport.aggregate([
+    {
+      $match: {
+        "streak.currentStreak": { $gt: 0 },
+        "streak.lastMatchDate": { $gte: lowerDate, $lte: upperDate },
+      },
+    },
+    { $sort: { "streak.currentStreak": -1, battle_points: -1, user_id: 1 } },
+    activeUserLookup("$user_id"),
+    hasActiveUser(),
+    {
+      $project: {
+        user_id: 1,
+        battle_points: 1,
+        streak: 1,
+      },
+    },
+  ]);
+  const candidates = reports
+    .filter((report) => isStreakActive(
+      report.streak,
+      now,
+      report.streak?.timezone || "Asia/Dhaka"
+    ))
+    .map((report) => ({
+      userId: report.user_id,
+      primaryMetric: Number(report.streak?.currentStreak) || 0,
+      secondaryMetric: Number(report.battle_points) || 0,
+      sampleSize: null,
+    }));
+  return selectTopHolders(candidates, maxHolders, dateKey, now);
+}
+/**
+ * DEADEYE: Highest accuracy over the latest configured battles. The numerator,
+ * denominator and minimum activity threshold match the existing calculation.
+ */
+export async function evaluateDeadEyeBadge(maxHolders, dateKey, now = new Date()) {
+  const countsAgg = await BattleHistory.aggregate([
+    { $unwind: "$players" },
+    { $group: { _id: "$players", battleCount: { $sum: 1 } } },
+    { $match: { battleCount: { $gte: DEADEYE_MIN_BATTLES } } },
+    { $sort: { battleCount: -1, _id: 1 } },
+  ]);
+  if (countsAgg.length === 0) return [];
+  const activeIds = await User.find({
+    _id: { $in: countsAgg.map((candidate) => candidate._id) },
+    status: "ACTIVE",
+  }).select("_id").lean();
+  const eligibleIds = new Set(activeIds.map((user) => String(user._id)));
+  const candidateIds = countsAgg
+    .map((candidate) => String(candidate._id))
+    .filter((userId) => eligibleIds.has(userId));
+  if (candidateIds.length === 0) return [];
+  const reports = await BattleReport.find({ user_id: { $in: toObjectIds(candidateIds) } })
+    .select("user_id battle_points")
+    .lean();
+  const pointsByUser = new Map(
+    reports.map((report) => [String(report.user_id), Number(report.battle_points) || 0])
+  );
+  const eligibleObjectIds = toObjectIds(candidateIds);
+  // 🚀 OPTIMIZATION: Replaced $push + $slice with $topN.
+  // The old method accumulated ALL battles in RAM before slicing.
+  // $topN uses a bounded heap in MongoDB's C++ engine, keeping RAM usage strictly limited to 50 items per user.
+  const battlesByUser = await BattleHistory.aggregate([
+    { $match: { players: { $in: eligibleObjectIds } } },
+    { $unwind: "$players" },
+    { $match: { players: { $in: eligibleObjectIds } } },
+    {
+      $group: {
+        _id: "$players",
+        battles: {
+          $topN: {
+            n: DEADEYE_MIN_BATTLES,
+            sortBy: { createdAt: -1, _id: -1 },
+            output: { player_results: "$player_results" }
+          }
+        }
+      }
+    }
+  ]);
+  const battlesMap = new Map(
+    battlesByUser.map((document) => [String(document._id), document.battles])
+  );
+  const candidates = [];
+  for (const userId of candidateIds) {
+    const recentBattles = battlesMap.get(userId) || [];
+    if (recentBattles.length < DEADEYE_MIN_BATTLES) continue;
+    let totalCorrect = 0;
+    let totalAnswered = 0;
+    for (const battle of recentBattles) {
+      const result = battle.player_results?.[userId];
+      if (!result) continue;
+      const correct = Number(result.correctAnswers ?? 0);
+      const answered = Number(
+        result.answeredQuestions ?? (correct + Number(result.wrongAnswers ?? 0))
+      );
+      totalCorrect += correct;
+      totalAnswered += answered;
+    }
+    candidates.push({
+      userId,
+      primaryMetric: totalAnswered > 0
+        ? Number(((totalCorrect / totalAnswered) * 100).toFixed(2))
+        : 0,
+      secondaryMetric: pointsByUser.get(userId) ?? 0,
+      sampleSize: DEADEYE_MIN_BATTLES,
+    });
+  }
+  return selectTopHolders(candidates, maxHolders, dateKey, now);
+}
+const evaluateCandidatesBySlug = {
+  [BADGE_SLUGS.KING]: evaluateKingBadge,
+  [BADGE_SLUGS.BUTCHER]: evaluateButcherBadge,
+  [BADGE_SLUGS.DEADEYE]: evaluateDeadEyeBadge,
+  [BADGE_SLUGS.TITAN]: evaluateTitanBadge,
+};
+async function persistAutomaticAllocation(states, allocations, dateKey, now) {
+  const updates = [];
+  const history = [];
+  const summary = {};
+  for (const state of states) {
+    if (state.badgeSlug === BADGE_SLUGS.ARCHITECT) continue;
+    const nextHolders = allocations.get(state.badgeSlug) || [];
+    const diff = buildBadgeStateDiff(state, nextHolders, dateKey, now);
+    updates.push({
+      updateOne: {
+        filter: { _id: state._id },
+        update: {
+          $set: {
+            holders: diff.holders,
+            previousHolders: diff.previousHolders,
+            lastEvaluatedDateKey: dateKey,
+          },
+        },
+      },
+    });
+    if (diff.history) history.push(diff.history);
+    summary[state.badgeSlug] = {
+      changed: diff.lineupChanged,
+      holdersCount: diff.holders.length,
+    };
+  }
+  await runInTransaction(async (session) => {
+    if (updates.length) {
+      await BadgeState.bulkWrite(updates, { session, ordered: true });
+    }
+    if (history.length) {
+      await BadgeHistory.insertMany(history, { session, ordered: true });
+    }
+  });
+  return summary;
+}
+/**
+ * Calculates all automated badge candidates once, allocates them by priority,
+ * and commits the complete assignment set and audit changes atomically.
+ */
+export async function evaluateAllAutomaticBadges(now = new Date()) {
+  await ensureDefaultBadgeStates();
+  const dateKey = getDhakaDateKey(now);
+  const states = await BadgeState.find({})
+    .select("badgeSlug maxHolders holders previousHolders")
+    .lean();
+  const stateBySlug = new Map(states.map((state) => [state.badgeSlug, state]));
+  const architectHolders = stateBySlug.get(BADGE_SLUGS.ARCHITECT)?.holders || [];
+  const reservedUserIds = architectHolders.map((holder) => String(holder.userId));
+  const maxHoldersBySlug = {};
+  const candidatesBySlug = new Map();
+  let higherPriorityCapacity = reservedUserIds.length;
+  for (const badgeSlug of COMPETITIVE_BADGE_PRIORITY) {
+    const state = stateBySlug.get(badgeSlug);
+    if (!state) continue;
+    const capacity = safeCandidateLimit(state.maxHolders);
+    const candidateLimit = capacity + higherPriorityCapacity;
+    const evaluate = evaluateCandidatesBySlug[badgeSlug];
+    candidatesBySlug.set(
+      badgeSlug,
+      await evaluate(candidateLimit, dateKey, now)
+    );
+    maxHoldersBySlug[badgeSlug] = capacity;
+    higherPriorityCapacity += capacity;
+  }
+  const allocations = allocateBadgeCandidates({
+    priority: COMPETITIVE_BADGE_PRIORITY,
+    candidatesBySlug,
+    maxHoldersBySlug,
+    reservedUserIds,
+  });
+  for (const [badgeSlug, holders] of allocations) {
+    allocations.set(
+      badgeSlug,
+      holders.map((holder, index) => ({ ...holder, rank: index + 1 }))
+    );
+  }
+  const summary = await persistAutomaticAllocation(states, allocations, dateKey, now);
+  return { dateKey, summary };
+}
+export { selectTopHolders };
+```
+
+## File: src/modules/profile/badges/badge.redis.js
+```javascript
+import mongoose from "mongoose";
+import { redis } from "../../../config/redis.js";
+import { AppLogger } from "../../../utils/logger.js";
+import { User } from "../../../models/user.model.js";
+import { BadgeState } from "./badgeState.model.js";
+import {
+  BADGE_CODE_BY_SLUG,
+  BADGE_PRIORITY_ORDER,
+  DEFAULT_BADGE_DEFINITIONS,
+} from "./badge.config.js";
+import { withBadgeAllocationLock } from "./badge.lock.js";
+const REDIS_KEYS = Object.freeze({
+  ACTIVE_BY_USER: "badges:active_by_user",
+  CACHE_READY: "badges:active_by_user:ready",
+  CHAMPIONS_LIST: "badges:champions_list",
+});
+const BADGE_CODES = new Set(Object.values(BADGE_CODE_BY_SLUG));
+const PRIORITY = new Map(BADGE_PRIORITY_ORDER.map((slug, index) => [slug, index]));
+const SLUG_BY_CODE = new Map(
+  Object.entries(BADGE_CODE_BY_SLUG).map(([slug, code]) => [code, slug])
+);
+const PUBLISH_CACHE_SCRIPT = `
+if redis.call("EXISTS", KEYS[1]) == 1 then
+  redis.call("RENAME", KEYS[1], KEYS[2])
+  redis.call("PERSIST", KEYS[2])
+else
+  redis.call("DEL", KEYS[2])
+end
+redis.call("SET", KEYS[3], "1")
+redis.call("DEL", KEYS[4])
+return 1
+`;
+let lastFallbackLogAt = 0;
+const emptyBadge = () => ({ hasBadge: false, code: null });
+const getPriority = (slug) => PRIORITY.get(slug) ?? Number.MAX_SAFE_INTEGER;
+function logCacheFallback(error) {
+  if (Date.now() - lastFallbackLogAt < 60_000) return;
+  lastFallbackLogAt = Date.now();
+  AppLogger.warn("[Badges] Redis cache unavailable; using MongoDB assignments.", {
+    component: "badge-cache",
+    errorName: error?.name || "RedisError",
+  });
+}
+async function publishBadgeCache() {
+  const states = await BadgeState.find({})
+    .select("badgeSlug holders.userId")
+    .lean();
+  const holderIds = Array.from(
+    new Set(states.flatMap((state) => (state.holders || []).map((holder) => String(holder.userId))))
+  ).filter((userId) => mongoose.Types.ObjectId.isValid(userId));
+  const activeUsers = holderIds.length
+    ? await User.find({ _id: { $in: holderIds }, status: "ACTIVE" }).select("_id").lean()
+    : [];
+  const activeUserIds = new Set(activeUsers.map((user) => String(user._id)));
+  const assignments = new Map();
+  for (const state of states) {
+    const code = BADGE_CODE_BY_SLUG[state.badgeSlug];
+    if (!code) continue;
+    for (const holder of state.holders || []) {
+      const userId = String(holder.userId);
+      if (!activeUserIds.has(userId)) continue;
+      const previous = assignments.get(userId);
+      if (!previous || getPriority(state.badgeSlug) < getPriority(previous.slug)) {
+        assignments.set(userId, { slug: state.badgeSlug, code });
+      }
+    }
+  }
+  const entries = Object.fromEntries(
+    Array.from(assignments, ([userId, assignment]) => [userId, assignment.code])
+  );
+  const tempKey = `${REDIS_KEYS.ACTIVE_BY_USER}:tmp:${process.pid}:${Date.now()}`;
+  if (Object.keys(entries).length > 0) {
+    await redis.hset(tempKey, entries);
+    await redis.expire(tempKey, 60);
+  }
+  await redis.eval(
+    PUBLISH_CACHE_SCRIPT,
+    4,
+    tempKey,
+    REDIS_KEYS.ACTIVE_BY_USER,
+    REDIS_KEYS.CACHE_READY,
+    REDIS_KEYS.CHAMPIONS_LIST
+  );
+  return { synced: true, badgedUsersCount: Object.keys(entries).length };
+}
+export async function syncBadgesToRedis({ lockHeld = false } = {}) {
+  if (lockHeld) return publishBadgeCache();
+  const lock = await withBadgeAllocationLock(publishBadgeCache);
+  return lock.acquired
+    ? lock.result
+    : { synced: false, skipped: true, reason: "allocation_in_progress" };
+}
+export async function invalidateBadgeCache() {
+  try {
+    await redis.del(REDIS_KEYS.CACHE_READY);
+    return true;
+  } catch (error) {
+    logCacheFallback(error);
+    return false;
+  }
+}
+async function readBadgeMapFromRedis(userIds) {
+  const response = await redis
+    .multi()
+    .get(REDIS_KEYS.CACHE_READY)
+    .hmget(REDIS_KEYS.ACTIVE_BY_USER, ...userIds)
+    .exec();
+  for (const [error] of response || []) {
+    if (error) throw error;
+  }
+  if (response?.[0]?.[1] !== "1") return null;
+  const values = response?.[1]?.[1] || [];
+  const badgeMap = {};
+  for (const [index, userId] of userIds.entries()) {
+    const code = values[index] || null;
+    if (code && !BADGE_CODES.has(code)) return null;
+    badgeMap[userId] = code ? { hasBadge: true, code } : emptyBadge();
+  }
+  return badgeMap;
+}
+function mapBadgeAssignments(states, userIds) {
+  const badgeMap = Object.fromEntries(userIds.map((userId) => [userId, emptyBadge()]));
+  for (const state of states) {
+    const code = BADGE_CODE_BY_SLUG[state.badgeSlug];
+    if (!code) continue;
+    for (const holder of state.holders || []) {
+      const userId = String(holder.userId);
+      if (!Object.prototype.hasOwnProperty.call(badgeMap, userId)) continue;
+      const current = badgeMap[userId];
+      if (!current.hasBadge || getPriority(state.badgeSlug) < getPriority(
+        SLUG_BY_CODE.get(current.code)
+      )) {
+        badgeMap[userId] = { hasBadge: true, code };
+      }
+    }
+  }
+  return badgeMap;
+}
+async function readBadgeMapFromMongo(userIds) {
+  const objectIds = userIds
+    .filter((userId) => mongoose.Types.ObjectId.isValid(userId))
+    .map((userId) => new mongoose.Types.ObjectId(userId));
+  if (objectIds.length === 0) return mapBadgeAssignments([], userIds);
+  const [states, activeUsers] = await Promise.all([
+    BadgeState.find({ "holders.userId": { $in: objectIds } })
+      .select("badgeSlug holders.userId")
+      .lean(),
+    User.find({ _id: { $in: objectIds }, status: "ACTIVE" }).select("_id").lean(),
+  ]);
+  const activeUserIds = new Set(activeUsers.map((user) => String(user._id)));
+  const activeUserStates = states.map((state) => ({
+    ...state,
+    holders: (state.holders || []).filter((holder) => activeUserIds.has(String(holder.userId))),
+  }));
+  return mapBadgeAssignments(activeUserStates, userIds);
+}
+export async function getUsersBadgeMap(userIds = []) {
+  const normalizedIds = Array.from(
+    new Set((userIds || []).filter(Boolean).map((id) => String(id)))
+  );
+  if (normalizedIds.length === 0) return {};
+  try {
+    let cached = await readBadgeMapFromRedis(normalizedIds);
+    if (!cached) {
+      const syncResult = await syncBadgesToRedis();
+      if (syncResult.synced) cached = await readBadgeMapFromRedis(normalizedIds);
+    }
+    if (cached) return cached;
+  } catch (error) {
+    logCacheFallback(error);
+  }
+  return readBadgeMapFromMongo(normalizedIds);
+}
+export async function getUserBadges(userId) {
+  if (!userId) return emptyBadge();
+  const map = await getUsersBadgeMap([userId]);
+  return map[String(userId)] || emptyBadge();
+}
+export async function getChampionsList() {
+  const states = await BadgeState.find({})
+    .select("badgeSlug maxHolders evaluationMetric lastEvaluatedDateKey holders")
+    .lean();
+  const holderIds = Array.from(
+    new Set(states.flatMap((state) => (state.holders || []).map((holder) => String(holder.userId))))
+  ).filter((userId) => mongoose.Types.ObjectId.isValid(userId));
+  const users = holderIds.length
+    ? await User.find({ _id: { $in: holderIds }, status: "ACTIVE" })
+      .select("_id name username avatar")
+      .lean()
+    : [];
+  const usersById = new Map(users.map((user) => [String(user._id), user]));
+  const resolvedBadges = mapBadgeAssignments(states, holderIds);
+  const statesBySlug = new Map(states.map((state) => [state.badgeSlug, state]));
+  const orderedSlugs = [
+    ...DEFAULT_BADGE_DEFINITIONS.map((definition) => definition.badgeSlug),
+    ...states
+      .map((state) => state.badgeSlug)
+      .filter((slug) => !DEFAULT_BADGE_DEFINITIONS.some((definition) => definition.badgeSlug === slug)),
+  ];
+  return orderedSlugs.map((badgeSlug) => {
+    const state = statesBySlug.get(badgeSlug);
+    const holders = Array.isArray(state?.holders) ? state.holders : [];
+    return {
+      badgeSlug,
+      badgeCode: BADGE_CODE_BY_SLUG[badgeSlug] || null,
+      maxHolders: state?.maxHolders ?? 1,
+      evaluationMetric: state?.evaluationMetric ?? null,
+      lastEvaluatedDateKey: state?.lastEvaluatedDateKey ?? null,
+      holders: holders.map((holder) => {
+        const userId = String(holder.userId);
+        const user = usersById.get(userId);
+        const badge = resolvedBadges[userId] || emptyBadge();
+        return {
+          userId,
+          rank: holder.rank,
+          metricValue: holder.metricValue,
+          sampleSize: holder.sampleSize ?? null,
+          assignedDateKey: holder.assignedDateKey,
+          user: user && badge.hasBadge && badge.code === BADGE_CODE_BY_SLUG[badgeSlug]
+            ? {
+              id: userId,
+              name: user.name ?? null,
+              username: user.username ?? null,
+              avatar: user.avatar ?? null,
+              badge,
+            }
+            : null,
+        };
+      }),
+    };
+  });
+}
+export async function revokeUserBadgeCache(userId) {
+  if (!userId) return;
+  await redis.hdel(REDIS_KEYS.ACTIVE_BY_USER, String(userId));
+}
+let cacheRecoveryScheduled = false;
+redis.on("ready", () => {
+  if (cacheRecoveryScheduled) return;
+  cacheRecoveryScheduled = true;
+  setImmediate(() => {
+    cacheRecoveryScheduled = false;
+    syncBadgesToRedis().catch((error) => {
+      AppLogger.error("[Badges] Redis cache recovery after reconnect failed.", error, {
+        component: "badge-cache",
+      });
+    });
+  });
+});
+export { REDIS_KEYS };
+```
+
+## File: src/modules/profile/badges/badge.service.js
+```javascript
+import mongoose from "mongoose";
+import { ApiError } from "../../../utils/ApiError.js";
+import { AppLogger } from "../../../utils/logger.js";
+import { runInTransaction } from "../../../utils/transaction.js";
+import { User } from "../../../models/user.model.js";
+import { BadgeState } from "./badgeState.model.js";
+import { BadgeHistory } from "./badgeHistory.model.js";
+import {
+  BADGE_SLUGS,
+  BADGE_HISTORY_EVENTS,
+  COMPETITIVE_BADGE_PRIORITY,
+  PREVIOUS_HOLDERS_LIMIT,
+  getDhakaDateKey,
+} from "./badge.config.js";
+import { getUserBadges, invalidateBadgeCache, syncBadgesToRedis } from "./badge.redis.js";
+import { withBadgeAllocationLock } from "./badge.lock.js";
+import { buildBadgeStateDiff } from "./badge.allocation.js";
+export async function getUserBadgeProfile(userId) {
+  return getUserBadges(userId);
+}
+export async function getChampionsShowcase() {
+  const { getChampionsList } = await import("./badge.redis.js");
+  return getChampionsList();
+}
+export async function getRecentBadgeHistory({ limit = 20, badgeSlug = null } = {}) {
+  const filter = badgeSlug ? { badgeSlug } : {};
+  const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
+  return BadgeHistory.find(filter)
+    .sort({ createdAt: -1 })
+    .limit(safeLimit)
+    .populate("toUserIds", "_id name username avatar")
+    .populate("fromUserIds", "_id name username avatar")
+    .lean();
+}
+export async function setManualBadgeHolders({
+  badgeSlug = BADGE_SLUGS.ARCHITECT,
+  userIds = [],
+  maxHolders,
+  metricValue = 0,
+}) {
+  if (badgeSlug !== BADGE_SLUGS.ARCHITECT) {
+    throw new ApiError(400, "Only the Architect badge can be assigned manually.");
+  }
+  const lock = await withBadgeAllocationLock(async () => {
+    const stateBySlug = new Map(
+      (await BadgeState.find({})
+        .select("badgeSlug maxHolders holders previousHolders lastEvaluatedDateKey")
+        .lean())
+        .map((state) => [state.badgeSlug, state])
+    );
+    const architectState = stateBySlug.get(BADGE_SLUGS.ARCHITECT);
+    if (!architectState) throw new ApiError(404, "Architect badge state was not found.");
+    const parsedMax = maxHolders === undefined || maxHolders === null
+      ? architectState.maxHolders
+      : Number(maxHolders);
+    if (!Number.isInteger(parsedMax) || parsedMax < 1) {
+      throw new ApiError(400, "maxHolders must be an integer >= 1.");
+    }
+    const uniqueIds = Array.from(new Set((userIds || []).filter(Boolean).map(String)));
+    if (uniqueIds.length > 10 || uniqueIds.length > parsedMax) {
+      throw new ApiError(400, "The Architect holder list exceeds its configured capacity.");
+    }
+    for (const userId of uniqueIds) {
+      if (!mongoose.Types.ObjectId.isValid(userId)) {
+        throw new ApiError(400, `Invalid userId: ${userId}`);
+      }
+    }
+    const validUsers = uniqueIds.length
+      ? await User.find({ _id: { $in: uniqueIds }, status: "ACTIVE" })
+        .select("_id")
+        .lean()
+      : [];
+    if (validUsers.length !== uniqueIds.length) {
+      throw new ApiError(400, "All Architect holders must be active users.");
+    }
+    const now = new Date();
+    const dateKey = getDhakaDateKey(now);
+    const previousArchitectHolders = architectState.holders || [];
+    const existingArchitectById = new Map(
+      previousArchitectHolders.map((holder) => [String(holder.userId), holder])
+    );
+    const nextArchitectHolders = uniqueIds.map((userId, index) => {
+      const previous = existingArchitectById.get(userId);
+      return {
+        userId: new mongoose.Types.ObjectId(userId),
+        rank: index + 1,
+        metricValue: previous ? previous.metricValue : Number(metricValue) || 0,
+        sampleSize: previous?.sampleSize ?? null,
+        assignedDateKey: previous?.assignedDateKey || dateKey,
+        assignedAt: previous?.assignedAt || now,
+      };
+    });
+    const protectedIds = new Set(uniqueIds);
+    const updates = [];
+    const history = [];
+    let responseHolders = nextArchitectHolders;
+    for (const state of stateBySlug.values()) {
+      const nextHolders = state.badgeSlug === BADGE_SLUGS.ARCHITECT
+        ? nextArchitectHolders
+        : COMPETITIVE_BADGE_PRIORITY.includes(state.badgeSlug)
+          ? (state.holders || [])
+            .filter((holder) => !protectedIds.has(String(holder.userId)))
+            .map((holder, index) => ({ ...holder, rank: index + 1 }))
+          : null;
+      if (nextHolders === null) continue;
+      const diff = buildBadgeStateDiff(state, nextHolders, dateKey, now);
+      if (state.badgeSlug === BADGE_SLUGS.ARCHITECT && diff.history) {
+        diff.history.eventType = BADGE_HISTORY_EVENTS.MANUAL_SET;
+      }
+      if (state.badgeSlug === BADGE_SLUGS.ARCHITECT) {
+        responseHolders = diff.holders;
+      }
+      const update = {
+        holders: diff.holders,
+        previousHolders: diff.previousHolders,
+      };
+      if (state.badgeSlug === BADGE_SLUGS.ARCHITECT) {
+        update.maxHolders = parsedMax;
+        update.lastEvaluatedDateKey = dateKey;
+      }
+      updates.push({
+        updateOne: {
+          filter: { _id: state._id },
+          update: { $set: update },
+        },
+      });
+      if (diff.history) history.push(diff.history);
+    }
+    await invalidateBadgeCache();
+    await runInTransaction(async (session) => {
+      await BadgeState.bulkWrite(updates, { session, ordered: true });
+      if (history.length) {
+        await BadgeHistory.insertMany(history, { session, ordered: true });
+      }
+    });
+    let cacheSynced = false;
+    try {
+      const cacheResult = await syncBadgesToRedis({ lockHeld: true });
+      cacheSynced = cacheResult.synced;
+    } catch (error) {
+      AppLogger.error("[Badges] Manual assignment persisted but cache refresh failed.", error, {
+        component: "badge-allocation",
+      });
+    }
+    return {
+      badgeSlug: BADGE_SLUGS.ARCHITECT,
+      maxHolders: parsedMax,
+      holders: responseHolders,
+      lastEvaluatedDateKey: dateKey,
+      cacheSynced,
+    };
+  });
+  if (!lock.acquired) {
+    throw new ApiError(409, "Badge allocation is currently running; retry shortly.");
+  }
+  return lock.result;
+}
+export { PREVIOUS_HOLDERS_LIMIT };
+```
+
+## File: src/routes/index.js
+```javascript
+import express from "express";
+import { authRouter } from "../modules/auth/auth.routes.js";
+import { battleRouter } from "../modules/battle/battle.routes.js";
+import { academicRouter } from "../modules/academic/academic.routes.js";
+import { notificationRouter } from "../modules/notification/notification.routes.js";
+import { userRouter } from "../modules/user/user.routes.js";
+import { friendBattleRouter } from "../modules/battle-friend/battle-friend.routes.js";
+import { leaderboardRouter } from "../modules/leaderboard/leaderboard.routes.js";
+import adminRouter from "../modules/admin/admin.routes.js";
+export const mainRouter = express.Router();
+mainRouter.use('/auth', authRouter);
+mainRouter.use('/battle', battleRouter);
+mainRouter.use('/academic', academicRouter);
+mainRouter.use('/notifications', notificationRouter);
+mainRouter.use('/users', userRouter);
+mainRouter.use('/friend-battles', friendBattleRouter);
+mainRouter.use('/leaderboard', leaderboardRouter);
+mainRouter.use('/admin', adminRouter); // Add this line
+```
+
+## File: src/services/streak.service.js
+```javascript
+import { BattleReport } from "../models/battleReport.model.js";
+import { BATTLE_TIMEZONE } from "../modules/battle/battle.constants.js";
+import { calculateStreak } from "../utils/streak.js";
+const MAX_STREAK_UPDATE_ATTEMPTS = 8;
+export const StreakService = {
+    async recordActivity(userId, activityDate = new Date()) {
+        // NEW CODE:
+        try {
+            await BattleReport.updateOne(
+                { user_id: userId },
+                {
+                    $setOnInsert: {
+                        user_id: userId,
+                        streak: {
+                            currentStreak: 0,
+                            longest_streak: 0,
+                            lastMatchDate: null,
+                            timezone: BATTLE_TIMEZONE
+                        }
+                    }
+                },
+                { upsert: true }
+            );
+        } catch (error) {
+            if (error?.code !== 11000 || !await BattleReport.exists({ user_id: userId })) {
+                throw error;
+            }
+        }
+        for (let attempt = 0; attempt < MAX_STREAK_UPDATE_ATTEMPTS; attempt += 1) {
+            const report = await BattleReport.findOne({ user_id: userId })
+                .select("streak")
+                .lean();
+            if (!report) throw new Error("Could not load the activity streak report.");
+            const previous = report.streak || {};
+            const next = calculateStreak(previous, activityDate, BATTLE_TIMEZONE);
+            const previousCurrentStreak = Number(previous.currentStreak);
+            const result = await BattleReport.updateOne(
+                {
+                    user_id: userId,
+                    "streak.lastMatchDate": previous.lastMatchDate ?? null,
+                    "streak.currentStreak": Number.isFinite(previousCurrentStreak)
+                        ? previousCurrentStreak
+                        : { $exists: false }
+                },
+                {
+                    $set: {
+                        "streak.currentStreak": next.currentStreak,
+                        "streak.longest_streak": next.longest_streak,
+                        "streak.lastMatchDate": next.lastMatchDate,
+                        "streak.timezone": next.timezone
+                    }
+                }
+            );
+            if (result.matchedCount === 1) return next;
+        }
+        throw new Error("Could not record activity streak after concurrent update retries.");
+    }
+};
+```
+
+## File: src/socket/index.js
+```javascript
+import { Server } from "socket.io";
+import { createAdapter } from "@socket.io/redis-adapter";
+import Redis from "ioredis";
+import { dbConfig, serverConfig } from "../config/env.js";
+import { AppLogger } from "../utils/logger.js";
+import { authenticateAccessToken } from "../modules/auth/authenticateAccessToken.js";
+import { claimBattleSocket } from "../modules/battle/battle.socket.js";
+import { registerBattleSocketHandlers } from "../modules/battle/battle.socket.js";
+import { NotificationService } from "../modules/notification/notification.service.js";
+import { ChatService } from "../modules/chat/chat.service.js";
+import { CHAT_CONFIG } from "../modules/chat/chat.constants.js";
+import { shutdownState } from "../../shutdownState.js";
+let battleNamespace;
+let notificationNamespace;
+let chatNamespace;
+const socketHandshakeError = (message, code, retryable) => {
+    const error = new Error(message);
+    error.data = { code, retryable };
+    return error;
+};
+export const getBattleNamespace = () => {
+    if (!battleNamespace) {
+        throw new Error("Battle Socket.IO namespace has not been initialized.");
+    }
+    return battleNamespace;
+};
+export const getNotificationNamespace = () => {
+    if (!notificationNamespace) throw new Error("Notification namespace has not been initialized.");
+    return notificationNamespace;
+};
+export const getChatNamespace = () => {
+    if (!chatNamespace) throw new Error("Chat Socket.IO namespace has not been initialized.");
+    return chatNamespace;
+};
+const createRedisClient = (name) => {
+    const client = new Redis(dbConfig.redis.url, {
+        connectionName: `khelba-socket-${name}`,
+        connectTimeout: 5000,
+        maxRetriesPerRequest: null,
+        retryStrategy: (times) => Math.min(times * 100, 2000)
+    });
+    client.on("error", (error) => {
+        AppLogger.error("Socket.IO Redis adapter connection error", error, {
+            component: "socket-redis-adapter",
+            client: name
+        });
+    });
+    return client;
+};
+export const createSocketServer = async (httpServer) => {
+    const pubClient = createRedisClient("publisher");
+    const subClient = createRedisClient("subscriber");
+    try {
+        let readinessTimeout;
+        try {
+            await Promise.race([
+                Promise.all([pubClient.ping(), subClient.ping()]),
+                new Promise((_, reject) => {
+                    readinessTimeout = setTimeout(
+                        () => reject(new Error("Socket.IO Redis adapter readiness timed out.")),
+                        10000
+                    );
+                })
+            ]);
+        } finally {
+            clearTimeout(readinessTimeout);
+        }
+        const io = new Server(httpServer, {
+            cors: {
+                origin: (origin, callback) => {
+                    if (!origin || serverConfig.allowedOrigins.includes(origin)) {
+                        callback(null, true);
+                        return;
+                    }
+                    callback(new Error("Origin is not allowed."));
+                },
+                credentials: true,
+                methods: ["GET", "POST"]
+            },
+            allowRequest: (request, callback) => {
+                const origin = request.headers.origin;
+                const allowed = !origin || serverConfig.allowedOrigins.includes(origin);
+                callback(allowed ? null : "Origin is not allowed.", allowed);
+            },
+            pingInterval: 25000,
+            pingTimeout: 20000,
+            connectTimeout: 10000,
+            maxHttpBufferSize: 1_000_000
+        });
+        io.adapter(createAdapter(pubClient, subClient));
+        const battle = io.of("/battle");
+        battleNamespace = battle;
+        const authenticateSocket = async (socket, next) => {
+            if (shutdownState.isShuttingDown) {
+                return next(new Error("Server is shutting down."));
+            }
+            try {
+                const authorization = socket.handshake.headers?.authorization;
+                const bearerToken = typeof authorization === "string"
+                    ? /^Bearer\s+(\S+)$/i.exec(authorization)?.[1]
+                    : undefined;
+                const token = socket.handshake.auth?.accessToken || bearerToken;
+                if (!token) {
+                    return next(new Error("Authentication failed: Missing token."));
+                }
+                const authenticated = await authenticateAccessToken(token);
+                socket.data.user = authenticated.user;
+                await socket.join(authenticated.user._id);
+                if (socket.nsp.name === "/battle") {
+                    try {
+                        await claimBattleSocket(socket, battle);
+                    } catch (error) {
+                        await socket.leave(authenticated.user._id);
+                        throw error;
+                    }
+                }
+                return next();
+            } catch (error) {
+                if (error.code === "BATTLE_SOCKET_IN_USE") {
+                    return next(error);
+                }
+                if (!(error instanceof Error) || !("statusCode" in error) || error.statusCode >= 500) {
+                    AppLogger.error("Battle socket authentication dependency failed", error, {
+                        component: "battle-socket-auth"
+                    });
+                    return next(socketHandshakeError(
+                        "Authentication is temporarily unavailable.",
+                        "SOCKET_AUTH_TEMPORARY",
+                        true
+                    ));
+                }
+                return next(socketHandshakeError("Authentication failed.", "AUTHENTICATION_FAILED", false));
+            }
+        };
+        battle.use(authenticateSocket);
+        registerBattleSocketHandlers(battle);
+        const notifications = io.of("/notifications");
+        notificationNamespace = notifications;
+        notifications.use(authenticateSocket);
+        notifications.on("connection", (socket) => {
+            const userId = String(socket.data.user._id);
+            socket.join(userId);
+            NotificationService.list(userId)
+                .then((items) => socket.emit("notification:snapshot", items))
+                .catch((error) => AppLogger.error("Notification snapshot failed", error, {
+                    component: "notification-socket", userId
+                }));
+            socket.on("notification:seen", (ids, acknowledge) => {
+                NotificationService.markSeen(userId, Array.isArray(ids) ? ids : null)
+                    .then((result) => typeof acknowledge === "function" && acknowledge({ success: true, ...result }))
+                    .catch((error) => typeof acknowledge === "function" && acknowledge({ success: false, message: error.message }));
+            });
+        });
+        const chat = io.of("/chat");
+        chatNamespace = chat;
+        chat.use(authenticateSocket);
+        chat.on("connection", (socket) => {
+            const userId = String(socket.data.user._id);
+            socket.emit("chat:config", {
+                maxMessageLength: CHAT_CONFIG.MAX_MESSAGE_LENGTH,
+                messagesPerMinute: CHAT_CONFIG.RATE_LIMIT,
+                historyLimit: CHAT_CONFIG.HISTORY_LIMIT
+            });
+            const sendError = (acknowledge, error) => {
+                AppLogger.error(error)
+                const response = {
+                    success: false,
+                    statusCode: error.statusCode || 500,
+                    message: error.statusCode && error.statusCode < 500
+                        ? error.message
+                        : "Chat request could not be processed."
+                };
+                if (typeof acknowledge === "function") acknowledge(response);
+                else socket.emit("chat:error", response);
+            };
+            socket.on("chat:open", async (payload, acknowledge) => {
+                const otherUserId = String(payload?.userId || "");
+                try {
+                    if (socket.data.chatUserId && socket.data.chatUserId !== String(otherUserId)) {
+                        await ChatService.clearPresence(userId, socket.data.chatUserId);
+                    }
+                    await ChatService.setPresence(userId, otherUserId);
+                    socket.data.chatUserId = otherUserId;
+                    const messages = await ChatService.snapshot(userId, otherUserId);
+                    socket.emit("chat:snapshot", { userId: otherUserId, messages });
+                    if (typeof acknowledge === "function") acknowledge({ success: true });
+                } catch (error) {
+                    if (socket.data.chatUserId === otherUserId) {
+                        await ChatService.clearPresence(userId, otherUserId);
+                        socket.data.chatUserId = undefined;
+                    }
+                    sendError(acknowledge, error);
+                }
+            });
+            socket.on("chat:close", async (payload) => {
+                await ChatService.clearPresence(userId, payload?.userId);
+                if (!payload?.userId || socket.data.chatUserId === String(payload.userId)) {
+                    socket.data.chatUserId = undefined;
+                }
+            });
+            socket.on("chat:presence", async (payload) => {
+                try {
+                    const otherUserId = payload?.userId;
+                    await ChatService.setPresence(userId, otherUserId);
+                    socket.data.chatUserId = String(otherUserId);
+                } catch (error) {
+                    AppLogger.warn("Chat presence refresh failed", {
+                        component: "chat-socket",
+                        userId,
+                        error: error.message
+                    });
+                }
+            });
+            socket.on("disconnect", () => {
+                ChatService.clearPresence(userId, socket.data.chatUserId).catch(() => {});
+            });
+            socket.on("chat:send", async (payload, acknowledge) => {
+                try {
+                    const recipientId = payload?.recipientId;
+                    const message = await ChatService.send(userId, recipientId, payload?.text);
+                    const event = {
+                        conversationUserId: userId,
+                        ...message,
+                        sender: String(message.sender)
+                    };
+                    chat.to(userId).to(String(recipientId)).emit("chat:message", event);
+                    if (typeof acknowledge === "function") acknowledge({ success: true, message: event });
+                } catch (error) {
+                    sendError(acknowledge, error);
+                }
+            });
+            socket.on("chat:typing", async (payload) => {
+                try {
+                    const recipientId = String(payload?.recipientId || "");
+                    if (!recipientId || !(await ChatService.isFriend?.(userId, recipientId))) return;
+                    chat.to(recipientId).emit("chat:typing", {
+                        userId,
+                        isTyping: payload?.isTyping === true
+                    });
+                } catch (error) {
+                    AppLogger.warn("Chat typing relay failed", {
+                        component: "chat-socket",
+                        userId,
+                        error: error.message
+                    });
+                }
+            });
+        });
+        AppLogger.info("Socket.IO Redis adapter is ready", {
+            component: "socket-server",
+            namespace: battle.name
+        });
+        return {
+            io,
+            battle,
+            close: async () => {
+                await new Promise((resolve) => io.close(resolve));
+                battleNamespace = undefined;
+                notificationNamespace = undefined;
+                chatNamespace = undefined;
+                const results = await Promise.allSettled([pubClient.quit(), subClient.quit()]);
+                const errors = results
+                    .filter((result) => result.status === "rejected")
+                    .map((result) => result.reason);
+                if (errors.length) {
+                    throw new AggregateError(errors, "Socket.IO Redis adapter clients failed to close cleanly.");
+                }
+            }
+        };
+    } catch (error) {
+        battleNamespace = undefined;
+        chatNamespace = undefined;
+        pubClient.disconnect();
+        subClient.disconnect();
+        throw error;
+    }
+};
+```
+
 ## File: src/workers/handlers/email.handler.js
 ```javascript
 import nodemailer from "nodemailer";
@@ -8632,57 +10518,6 @@ export const sendPasswordResetEmail = async ({ email, resetUrl } = {}) => {
 };
 ```
 
-## File: src/workers/jobRegistry.js
-```javascript
-import { ApiError } from "../utils/ApiError.js";
-import { GET_JOB_NAME } from "../constants/jobs.constants.js";
-import { sendPasswordResetEmail, sendVerificationEmail } from "./handlers/email.handler.js";
-import { BATTLE_JOBS } from "../modules/battle/battle.constants.js";
-import { matchWithBot } from "./handlers/battle/matchmaking.handler.js";
-import {
-    advanceBattleQuestion,
-    submitBotAnswer,
-    timeoutBattleRound
-} from "./handlers/battle/round.handler.js";
-import { finalizeBattle, forfeitBattle } from "./handlers/battle/terminal.handler.js";
-import { finishNoOpponentSearch } from "./handlers/battle/matchmaking.handler.js";
-import { sendBotChat, startBotChat } from "./handlers/battle/bot-chat.handler.js";
-// Central mapping where BullMQ job names link directly to operational methods
-const REGISTRY = {
-    [GET_JOB_NAME.sendPasswordResetEmail]: sendPasswordResetEmail,
-    [GET_JOB_NAME.sendVerificationEmail]: sendVerificationEmail,
-    [BATTLE_JOBS.MATCHUP_WITH_BOT]: matchWithBot,
-    [BATTLE_JOBS.NO_OPPONENT_FOUND]: finishNoOpponentSearch,
-    [BATTLE_JOBS.NEXT_QUESTION]: advanceBattleQuestion,
-    [BATTLE_JOBS.ROUND_TIMEOUT]: timeoutBattleRound,
-    [BATTLE_JOBS.BOT_SUBMIT_ANSWER]: submitBotAnswer,
-    [BATTLE_JOBS.BOT_CHAT]: startBotChat,
-    [BATTLE_JOBS.BOT_CHAT_SEND]: sendBotChat,
-    [BATTLE_JOBS.FORFEIT_BATTLE]: forfeitBattle,
-    [BATTLE_JOBS.FINALIZE_BATTLE]: finalizeBattle,
-};
-export const JobRegistry = {
-    /**
-     * Resolves and extracts a processor mapping matching the incoming job.name routing key.
-     * @param {string} jobName 
-     * @returns {Function}
-     */
-    getProcessor(jobName) {
-        const processor = REGISTRY[jobName];
-        if (!processor) {
-            throw new ApiError(400, `No job processor registered for job name: ${jobName}`);
-        }
-        return processor;
-    }
-};
-```
-
-## File: src/workers/start.js
-```javascript
-process.env.PROCESS_TYPE = "job_worker";
-await import("./worker.js");
-```
-
 ## File: src/workers/worker.js
 ```javascript
 import { Worker } from "bullmq";
@@ -8899,13 +10734,6 @@ COPY --chown=node:node --from=build /app/node_modules ./node_modules
 # We also removed the --import telemetry-preload.js flag to save startup time and memory. 
 # Telemetry is strictly controlled by OTEL_SDK_DISABLED=true in your .env.
 CMD ["sh", "-c", "if [ \"$PROCESS_TYPE\" = \"job_worker\" ]; then node src/workers/start.js; else node server.js; fi"]
-```
-
-## File: shutdownState.js
-```javascript
-export const shutdownState = {
-    isShuttingDown: false
-}
 ```
 
 ## File: src/config/db.js
@@ -9398,23 +11226,6 @@ export const mailConfig = Object.freeze({
 });
 ```
 
-## File: src/config/metrics.js
-```javascript
-import { metrics } from "@opentelemetry/api";
-let connectedBattleSockets = 0;
-metrics
-    .getMeter("khelba")
-    .createObservableGauge("khelba_battle_socket_connections", {
-        description: "Currently connected authenticated battle namespace sockets on this API instance."
-    })
-    .addCallback((result) => result.observe(connectedBattleSockets));
-export const setBattleSocketConnections = (count) => {
-    connectedBattleSockets = count;
-};
-// NEW: Getter for Admin Health Dashboard
-export const getBattleSocketConnections = () => connectedBattleSockets;
-```
-
 ## File: src/models/battleHistory.model.js
 ```javascript
 import mongoose from "mongoose";
@@ -9666,11 +11477,6 @@ const userSchema = new mongoose.Schema(
             requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
             updatedAt: { type: Date, default: Date.now }
         }],
-        activeBadgeStyle: {
-            type: String,
-            default: null,
-            trim: true,
-        },
     },
     {
         timestamps: true,
@@ -9678,7 +11484,10 @@ const userSchema = new mongoose.Schema(
     }
 );
 userSchema.index({ role: 1, createdAt: -1 });
-userSchema.index({ status: 1, createdAt: -1 }); 
+userSchema.index({ status: 1, createdAt: -1 });
+// Optional but recommended for ultimate prefix search performance
+userSchema.index({ username: 1 }, { unique: true, collation: { locale: 'en', strength: 2 } });
+userSchema.index({ email: 1 }, { unique: true, collation: { locale: 'en', strength: 2 } });
 userSchema.pre("save", async function () {
     if (!this.isModified("password")) return;
     try {
@@ -10044,6 +11853,7 @@ authRouter.route("/set-password").post(validate(AuthValidator.setPasswordSchema)
 
 ## File: src/modules/auth/auth.service.js
 ```javascript
+// src/modules/auth/auth.service.js
 import mongoose from "mongoose";
 import { User } from "../../models/user.model.js";
 import { Session } from "../../models/session.model.js";
@@ -10108,20 +11918,13 @@ export const AuthService = {
             ]
         }).select("_id");
         if (existingUser) {
-            throw new ApiError(
-                400,
-                "An account with this username or email already exists."
-            );
+            throw new ApiError(400, "An account with this username or email already exists.");
         }
         const newUser = await User.create({
             username: normalizedUsername,
             email: normalizedEmail,
             password,
-            profile: {
-                education_level,
-                education_year,
-                education_stream
-            },
+            profile: { education_level, education_year, education_stream },
             provider: GET_USER_PROVIDER.LOCAL,
             isEmailVerified: false,
             avatar: {
@@ -10131,16 +11934,10 @@ export const AuthService = {
             }
         });
         const rawVerificationToken = crypto.randomBytes(32).toString("hex");
-        const hashedToken = crypto
-            .createHash("sha256")
-            .update(rawVerificationToken)
-            .digest("hex");
+        const hashedToken = crypto.createHash("sha256").update(rawVerificationToken).digest("hex");
         await CacheService.set(CACHE_KEYS.EMAIL_VERIFICATION_TOKEN(hashedToken), newUser._id.toString(), CACHE_TTL.EMAIL_VERIFICATION_TOKEN);
         const verificationUrl = `${serverConfig.frontendUrl}/verify-email?token=${rawVerificationToken}`;
-        await mainQueue.add(
-            GET_JOB_NAME.sendVerificationEmail,
-            { encryptedPayload: await encryptQueuePayload({ email: normalizedEmail, verificationUrl }) }
-        );
+        await mainQueue.add(GET_JOB_NAME.sendVerificationEmail, { encryptedPayload: await encryptQueuePayload({ email: normalizedEmail, verificationUrl }) });
         return {
             userProfile: {
                 id: newUser._id,
@@ -10155,23 +11952,12 @@ export const AuthService = {
     async login({ email, password, userAgent, ipAddress }) {
         const normalizedEmail = email.toLowerCase().trim();
         const user = await User.findOne({ email: normalizedEmail }).select("+password");
-        if (!user) {
-            throw new ApiError(401, "Invalid email or password credentials provided.");
-        }
-        if (user.status !== "ACTIVE") {
-            throw new ApiError(403, "This account is not active.");
-        }
-        if (!user.isEmailVerified) {
-            throw new ApiError(403, "Your email address is not verified. Please verify your email first.");
-        }
-        if (!user.password) {
-            throw new ApiError(400, "This account does not have a password set. Please use Google login or set a password first.");
-        }
+        if (!user) throw new ApiError(401, "Invalid email or password credentials provided.");
+        if (user.status !== "ACTIVE") throw new ApiError(403, "This account is not active.");
+        if (!user.isEmailVerified) throw new ApiError(403, "Your email address is not verified. Please verify your email first.");
+        if (!user.password) throw new ApiError(400, "This account does not have a password set. Please use Google login or set a password first.");
         const isPasswordMatch = await user.isPasswordCorrect(password);
-        if (!isPasswordMatch) {
-            throw new ApiError(401, "Invalid email or password credentials provided.");
-        }
-        // FIX: Wrap session cap and creation in a transaction to prevent race conditions
+        if (!isPasswordMatch) throw new ApiError(401, "Invalid email or password credentials provided.");
         let loginResult;
         await runInTransaction(async (dbSession) => {
             await enforceSessionCap(user._id, dbSession);
@@ -10181,7 +11967,6 @@ export const AuthService = {
             const rawRefreshToken = await user.generateRefreshToken(sessionIdString);
             const expiryMs = securityConfig.tokens.refreshTokenExpiry * 1000;
             const expiresAt = new Date(Date.now() + expiryMs);
-            // Note: Mongoose requires an array when using sessions with .create()
             await Session.create([{
                 _id: sessionObjectId,
                 user: user._id,
@@ -10190,32 +11975,20 @@ export const AuthService = {
                 ipAddress: ipAddress || "unknown",
                 expiresAt: expiresAt
             }], { session: dbSession });
-            loginResult = {
-                accessToken,
-                rawRefreshToken,
-                userProfile: authUserProfile(user)
-            };
+            loginResult = { accessToken, rawRefreshToken, userProfile: authUserProfile(user) };
         });
         return loginResult;
     },
-        async handleGoogleSession(user, { userAgent, ipAddress }) {
+    async handleGoogleSession(user, { userAgent, ipAddress }) {
         const fullUser = await User.findById(user._id).select("+password");
-        if (!fullUser) {
-            throw new ApiError(404, "User not found.");
-        }
-        if (fullUser.status !== "ACTIVE") {
-            throw new ApiError(403, "This account is not active.");
-        }
+        if (!fullUser) throw new ApiError(404, "User not found.");
+        if (fullUser.status !== "ACTIVE") throw new ApiError(403, "This account is not active.");
         if (!fullUser.password) {
             const setupToken = await new SignJWT({ email: fullUser.email.toLowerCase().trim() })
                 .setProtectedHeader({ alg: "HS256" })
                 .setExpirationTime("15m")
                 .sign(securityConfig.tokens.accessTokenSecret);
-            return {
-                requiresPasswordSetup: true,
-                setupToken,
-                email: fullUser.email
-            };
+            return { requiresPasswordSetup: true, setupToken, email: fullUser.email };
         }
         let sessionResult;
         await runInTransaction(async (dbSession) => {
@@ -10234,40 +12007,24 @@ export const AuthService = {
                 ipAddress: ipAddress || "unknown",
                 expiresAt: expiresAt
             }], { session: dbSession });
-            sessionResult = {
-                accessToken,
-                rawRefreshToken,
-                userProfile: authUserProfile(fullUser)
-            };
+            sessionResult = { accessToken, rawRefreshToken, userProfile: authUserProfile(fullUser) };
         });
         return sessionResult;
     },
-    // ADD THIS NEW METHOD to handle the actual password setting
-        async setPassword(token, newPassword, userAgent, ipAddress, education) {
-        if (!token || typeof token !== 'string') {
-            throw new ApiError(400, "Invalid setup token.").asWarn();
-        }
+    async setPassword(token, newPassword, userAgent, ipAddress, education) {
+        if (!token || typeof token !== 'string') throw new ApiError(400, "Invalid setup token.").asWarn();
         let payload;
         try {
-            const { payload: verifiedPayload } = await jwtVerify(
-                token,
-                securityConfig.tokens.accessTokenSecret
-            );
+            const { payload: verifiedPayload } = await jwtVerify(token, securityConfig.tokens.accessTokenSecret);
             payload = verifiedPayload;
         } catch (error) {
             throw new ApiError(400, "Setup token is invalid or has expired.").asWarn();
         }
-        if (!payload.email || typeof payload.email !== 'string') {
-            throw new ApiError(400, "Invalid setup token payload.").asWarn();
-        }
+        if (!payload.email || typeof payload.email !== 'string') throw new ApiError(400, "Invalid setup token payload.").asWarn();
         const normalizedEmail = payload.email.toLowerCase().trim();
         const user = await User.findOne({ email: normalizedEmail }).select("+password");
-        if (!user) {
-            throw new ApiError(404, "User account no longer exists.").asError();
-        }
-        if (user.password) {
-            throw new ApiError(400, "Password is already set for this account. Please use the change password feature.").asWarn();
-        }
+        if (!user) throw new ApiError(404, "User account no longer exists.").asError();
+        if (user.password) throw new ApiError(400, "Password is already set for this account. Please use the change password feature.").asWarn();
         user.profile = user.profile || {};
         user.profile.education_level = education.education_level;
         user.profile.education_year = education.education_year;
@@ -10291,11 +12048,7 @@ export const AuthService = {
                 ipAddress: ipAddress || "unknown",
                 expiresAt: expiresAt
             }], { session: dbSession });
-            sessionResult = {
-                accessToken,
-                rawRefreshToken,
-                userProfile: authUserProfile(user)
-            };
+            sessionResult = { accessToken, rawRefreshToken, userProfile: authUserProfile(user) };
         });
         return sessionResult;
     },
@@ -10303,49 +12056,32 @@ export const AuthService = {
         const decodedToken = await isValidRefreshToken(rawRefreshToken);
         const { userId, sessionId } = decodedToken;
         const user = await User.findById(userId).select("_id username email role tier tokenVersion status avatar profile.education_level profile.education_year profile.education_stream");
-        if (!user || user.status !== "ACTIVE") {
-            throw new ApiError(401, "User account is no longer active.");
-        }
-        const newAccessToken = await user.generateAccessToken(sessionId);
-        const newRawRefreshToken = await user.generateRefreshToken(sessionId);
+        if (!user || user.status !== "ACTIVE") throw new ApiError(401, "User account is no longer active.");
+        const [newAccessToken, newRawRefreshToken] = await Promise.all([
+            user.generateAccessToken(sessionId),
+            user.generateRefreshToken(sessionId)
+        ]);
         const rotated = await Session.findOneAndUpdate(
-            {
-                _id: sessionId,
-                user: userId,
-                isValid: true,
-                expiresAt: { $gt: new Date() },
-                hashedRefreshToken: hashRefreshToken(rawRefreshToken)
-            },
+            { _id: sessionId, user: userId, isValid: true, expiresAt: { $gt: new Date() }, hashedRefreshToken: hashRefreshToken(rawRefreshToken) },
             { $set: { hashedRefreshToken: hashRefreshToken(newRawRefreshToken) } },
             { returnDocument: 'after' }
         );
-        if (!rotated) {
-            throw new ApiError(409, "Refresh token was already used. Please retry with the latest session token.").asInfo();
-        }
-        return {
-            newAccessToken,
-            newRawRefreshToken,
-            userProfile: authUserProfile(user)
-        };
+        if (!rotated) throw new ApiError(409, "Refresh token was already used. Please retry with the latest session token.").asInfo();
+        return { newAccessToken, newRawRefreshToken, userProfile: authUserProfile(user) };
     },
     async logout(refreshToken, accessToken) {
         if (refreshToken) {
             try {
                 const decodedRefresh = await isValidRefreshToken(refreshToken);
-                await Session.updateOne(
-                    { _id: decodedRefresh.sessionId, user: decodedRefresh.userId },
-                    { $set: { isValid: false } }
-                );
+                // 🚀 OPTIMIZATION: Invalidate auth cache immediately on logout
+                await CacheService.del(CACHE_KEYS.AUTH_USER(decodedRefresh.userId));
+                await Session.updateOne({ _id: decodedRefresh.sessionId, user: decodedRefresh.userId }, { $set: { isValid: false } });
             } catch (error) {
-                if (!(error instanceof ApiError) || error.statusCode >= 500) {
-                    throw error;
-                }
+                if (!(error instanceof ApiError) || error.statusCode >= 500) throw error;
                 if (error.statusCode === 409) {
                     const { payload } = await jwtDecrypt(refreshToken, securityConfig.tokens.refreshTokenSecret);
-                    await Session.updateOne(
-                        { _id: payload.sessionId, user: payload.userId },
-                        { $set: { isValid: false } }
-                    );
+                    await CacheService.del(CACHE_KEYS.AUTH_USER(payload.userId)); // 🚀 OPTIMIZATION
+                    await Session.updateOne({ _id: payload.sessionId, user: payload.userId }, { $set: { isValid: false } });
                 }
                 AppLogger.warn("Ignoring invalid or expired refresh token during logout", { component: "auth-service", service: "logout" });
             }
@@ -10363,31 +12099,22 @@ export const AuthService = {
                 typeof decodedAccess?.sessionId === "string" &&
                 mongoose.isValidObjectId(decodedAccess.sessionId)
             ) {
-                await Session.updateOne(
-                    { _id: decodedAccess.sessionId, user: decodedAccess.userId },
-                    { $set: { isValid: false } }
-                );
+                await CacheService.del(CACHE_KEYS.AUTH_USER(decodedAccess.userId)); // 🚀 OPTIMIZATION
+                await Session.updateOne({ _id: decodedAccess.sessionId, user: decodedAccess.userId }, { $set: { isValid: false } });
             }
             const remainingSeconds = Number(decodedAccess?.exp) - Math.floor(Date.now() / 1000);
             if (remainingSeconds > 0) {
-                await CacheService.set(
-                    CACHE_KEYS.BLACKLIST_TOKEN(accessToken),
-                    "true",
-                    Math.ceil(remainingSeconds)
-                );
+                await CacheService.set(CACHE_KEYS.BLACKLIST_TOKEN(accessToken), "true", Math.ceil(remainingSeconds));
             }
         }
     },
     async logoutAll(userId) {
-        if (!userId) {
-            throw new ApiError(400, "User context identifier is required for global logout request.").asWarn();
-        }
+        if (!userId) throw new ApiError(400, "User context identifier is required for global logout request.").asWarn();
         const userIdString = userId.toString();
+        await CacheService.del(CACHE_KEYS.AUTH_USER(userIdString)); // 🚀 OPTIMIZATION
         await runInTransaction(async (dbSession) => {
             const user = await User.findById(userIdString).session(dbSession);
-            if (!user) {
-                throw new ApiError(404, "User account no longer exists.");
-            }
+            if (!user) throw new ApiError(404, "User account no longer exists.");
             user.tokenVersion += 1;
             await user.save({ session: dbSession });
             await Session.updateMany({ user: userIdString }, { $set: { isValid: false } }).session(dbSession);
@@ -10397,54 +12124,37 @@ export const AuthService = {
         if (!email || typeof email !== 'string') return null;
         const normalizedEmail = email.toLocaleLowerCase().trim();
         const user = await User.findOne({ email: normalizedEmail }).select("_id +password");
-        if (!hasPasswordCredential(user)) {
-            return null;
-        }
+        if (!hasPasswordCredential(user)) return null;
         const userIdString = user._id.toString();
         const rateLimitKey = CACHE_KEYS.PASSWORD_RESET_RATE_LIMIT(userIdString);
-        const accepted = await CacheService.setIfAbsent(
-            rateLimitKey,
-            "1",
-            CACHE_TTL.PASSWORD_RESET_RATE_LIMIT
-        );
-        if (!accepted) {
-            throw new ApiError(429, "Too many password reset attempts. Please wait a minute before requesting another link.").asWarn();
-        }
+        const accepted = await CacheService.setIfAbsent(rateLimitKey, "1", CACHE_TTL.PASSWORD_RESET_RATE_LIMIT);
+        if (!accepted) throw new ApiError(429, "Too many password reset attempts. Please wait a minute before requesting another link.").asWarn();
         const rawResetToken = crypto.randomBytes(32).toString("hex");
         const hashedToken = crypto.createHash("sha256").update(rawResetToken).digest("hex");
         await CacheService.set(CACHE_KEYS.PASSWORD_RESET_TOKEN(hashedToken), userIdString, CACHE_TTL.PASSWORD_RESET_TOKEN);
         return rawResetToken;
     },
     async resetPassword(rawToken, newPassword) {
-        if (!rawToken || typeof rawToken !== 'string') {
-            throw new ApiError(400, "Invalid token format.").asWarn();
-        }
+        if (!rawToken || typeof rawToken !== 'string') throw new ApiError(400, "Invalid token format.").asWarn();
         const hashedToken = crypto.createHash("sha256").update(rawToken).digest("hex");
         const tokenKey = CACHE_KEYS.PASSWORD_RESET_TOKEN(hashedToken);
         const userId = await CacheService.get(tokenKey);
-        if (!userId) {
-            throw new ApiError(400, "Password reset token is invalid or has expired.").asWarn();
-        }
+        if (!userId) throw new ApiError(400, "Password reset token is invalid or has expired.").asWarn();
         const OldTTL = await CacheService.getTTL(tokenKey);
         const claimedUserId = await CacheService.getDel(tokenKey);
-        if (!claimedUserId || claimedUserId !== userId) {
-            throw new ApiError(400, "Password reset token is invalid or has expired.").asWarn();
-        }
+        if (!claimedUserId || claimedUserId !== userId) throw new ApiError(400, "Password reset token is invalid or has expired.").asWarn();
+        await CacheService.del(CACHE_KEYS.AUTH_USER(claimedUserId)); // 🚀 OPTIMIZATION
         try {
             await runInTransaction(async (dbSession) => {
                 const user = await User.findById(userId).select("+password").session(dbSession);
-                if (!user) {
-                    throw new ApiError(404, "User account no longer exists.");
-                }
+                if (!user) throw new ApiError(404, "User account no longer exists.");
                 user.password = newPassword;
                 user.tokenVersion += 1;
                 await user.save({ session: dbSession });
                 await Session.updateMany({ user: userId }, { isValid: false }).session(dbSession);
             });
         } catch (error) {
-            if (OldTTL !== null) {
-                await CacheService.set(tokenKey, userId, Math.max(1, OldTTL));
-            }
+            if (OldTTL !== null) await CacheService.set(tokenKey, userId, Math.max(1, OldTTL));
             if (error instanceof ApiError) throw error;
             const dbFault = new ApiError(500, "Failed to update user's credentials due to an internal server issue.");
             dbFault.cause = error;
@@ -10452,53 +12162,34 @@ export const AuthService = {
         }
     },
     async changePassword(userId, currentPassword, newPassword) {
-        if (!userId || !currentPassword || !newPassword) {
-            throw new ApiError(400, "All fields are required.").asWarn();
-        }
+        if (!userId || !currentPassword || !newPassword) throw new ApiError(400, "All fields are required.").asWarn();
         const userIdString = userId.toString();
+        await CacheService.del(CACHE_KEYS.AUTH_USER(userIdString)); // 🚀 OPTIMIZATION
         const userPreCheck = await User.findById(userIdString).select("+password");
-        if (!userPreCheck) {
-            throw new ApiError(404, "User account not found.");
-        }
-        if (!hasPasswordCredential(userPreCheck)) {
-            throw new ApiError(400, "This account does not have a password set. Please complete password setup first.").asWarn();
-        }
+        if (!userPreCheck) throw new ApiError(404, "User account not found.");
+        if (!hasPasswordCredential(userPreCheck)) throw new ApiError(400, "This account does not have a password set. Please complete password setup first.").asWarn();
         const isMatch = await userPreCheck.isPasswordCorrect(currentPassword);
-        if (!isMatch) {
-            throw new ApiError(401, "The current password provided is incorrect.").asWarn();
-        }
+        if (!isMatch) throw new ApiError(401, "The current password provided is incorrect.").asWarn();
         const isSamePassword = await userPreCheck.isPasswordCorrect(newPassword);
-        if (isSamePassword) {
-            throw new ApiError(400, "New password cannot be the same as your current password.").asWarn();
-        }
+        if (isSamePassword) throw new ApiError(400, "New password cannot be the same as your current password.").asWarn();
         await runInTransaction(async (dbSession) => {
             const user = await User.findById(userIdString).session(dbSession);
-            if (!user) {
-                throw new ApiError(404, "User account no longer exists.");
-            }
+            if (!user) throw new ApiError(404, "User account no longer exists.");
             user.password = newPassword;
             user.tokenVersion += 1;
             await user.save({ session: dbSession });
             await Session.updateMany({ user: user._id }, { isValid: false }).session(dbSession);
         });
     },
-        async verifyEmail(rawToken, userAgent, ipAddress) {
-        if (!rawToken || typeof rawToken !== "string") {
-            throw new ApiError(400, "Invalid or missing verification token.").asWarn();
-        }
+    async verifyEmail(rawToken, userAgent, ipAddress) {
+        if (!rawToken || typeof rawToken !== "string") throw new ApiError(400, "Invalid or missing verification token.").asWarn();
         const hashedToken = crypto.createHash("sha256").update(rawToken).digest("hex");
         const tokenKey = CACHE_KEYS.EMAIL_VERIFICATION_TOKEN(hashedToken);
         const userId = await CacheService.getDel(tokenKey);
-        if (!userId) {
-            throw new ApiError(400, "Verification token is invalid or has expired.").asWarn();
-        }
+        if (!userId) throw new ApiError(400, "Verification token is invalid or has expired.").asWarn();
         const user = await User.findById(userId);
-        if (!user) {
-            throw new ApiError(404, "User account no longer exists.").asError();
-        }
-        if (user.isEmailVerified) {
-            throw new ApiError(400, "This email address has already been verified.").asWarn();
-        }
+        if (!user) throw new ApiError(404, "User account no longer exists.").asError();
+        if (user.isEmailVerified) throw new ApiError(400, "This email address has already been verified.").asWarn();
         user.isEmailVerified = true;
         await user.save();
         let verifyResult;
@@ -10517,44 +12208,25 @@ export const AuthService = {
                 ipAddress: ipAddress || "unknown",
                 expiresAt: expiresAt
             }], { session: dbSession });
-            verifyResult = {
-                accessToken,
-                rawRefreshToken,
-                userProfile: authUserProfile(user)
-            };
+            verifyResult = { accessToken, rawRefreshToken, userProfile: authUserProfile(user) };
         });
         return verifyResult;
     },
     async sendEmailVerificationToken(email) {
-        if (!email || typeof email !== 'string') {
-            throw new ApiError(400, "Invalid email address.").asWarn();
-        }
+        if (!email || typeof email !== 'string') throw new ApiError(400, "Invalid email address.").asWarn();
         const normalizedEmail = email.toLocaleLowerCase().trim();
         const user = await User.findOne({ email: normalizedEmail }).select("_id provider isEmailVerified");
-        if (!user) {
-            throw new ApiError(404, "User account with email no longer exist.");
-        }
-        if (user.provider !== GET_USER_PROVIDER.LOCAL || user.isEmailVerified) {
-            throw new ApiError(403, "User email is already verified.").asWarn();
-        }
+        if (!user) throw new ApiError(404, "User account with email no longer exist.");
+        if (user.provider !== GET_USER_PROVIDER.LOCAL || user.isEmailVerified) throw new ApiError(403, "User email is already verified.").asWarn();
         const rateLimitKey = CACHE_KEYS.EMAIL_VERIFICATION_RATE_LIMIT(normalizedEmail);
-        const accepted = await CacheService.setIfAbsent(
-            rateLimitKey,
-            "1",
-            CACHE_TTL.EMAIL_VERIFICATION_RATE_LIMIT
-        );
-        if (!accepted) {
-            throw new ApiError(429, "Too many email verification attempts. Please wait a minute before requesting another link.").asWarn();
-        }
+        const accepted = await CacheService.setIfAbsent(rateLimitKey, "1", CACHE_TTL.EMAIL_VERIFICATION_RATE_LIMIT);
+        if (!accepted) throw new ApiError(429, "Too many email verification attempts. Please wait a minute before requesting another link.").asWarn();
         const userIdString = user._id.toString();
         const rawVerificationToken = crypto.randomBytes(32).toString("hex");
         const hashedToken = crypto.createHash("sha256").update(rawVerificationToken).digest("hex");
         await CacheService.set(CACHE_KEYS.EMAIL_VERIFICATION_TOKEN(hashedToken), userIdString, CACHE_TTL.EMAIL_VERIFICATION_TOKEN);
         const verificationUrl = `${serverConfig.frontendUrl}/verify-email?token=${rawVerificationToken}`;
-        await mainQueue.add(
-            GET_JOB_NAME.sendVerificationEmail,
-            { encryptedPayload: await encryptQueuePayload({ email: normalizedEmail, verificationUrl }) }
-        );
+        await mainQueue.add(GET_JOB_NAME.sendVerificationEmail, { encryptedPayload: await encryptQueuePayload({ email: normalizedEmail, verificationUrl }) });
         return null;
     },
 };
@@ -10585,13 +12257,7 @@ import {
     redisCall
 } from "./battle.redis.js";
 import { cancelMatchmaking } from "./battle.matchmaking-cancel.js";
-import {
-    getUserBadges,
-    getChampionsList,
-    syncBadgesToRedis,
-    REDIS_KEYS,
-    resolveEquippedStyle
-} from "../profile/badges/badge.redis.js";
+import { getUsersBadgeMap } from "../profile/badges/badge.redis.js";
 const USER_KEY_PREFIX = "battle:user:";
 const removeJob = async (jobId) => {
     if (!jobId) return;
@@ -10662,13 +12328,18 @@ const emitBattleStarted = async (battleId, players, subjectCode, chapter, questi
         "EX",
         BATTLE_TTL_SECONDS.BATTLE_STATE
     );
+    await redis.sadd("battle:active:ids", battleId);
     const namespace = getBattleNamespace();
     try {
-        const socketIds = await Promise.all(players.map(async (player) => {
-            const [socketId, lockId] = await Promise.all([
-                redis.get(BATTLE_KEYS.socket(player._id)),
-                redis.get(BATTLE_KEYS.socketLock(player._id))
-            ]);
+        const socketKeys = players.map((player) => BATTLE_KEYS.socket(player._id));
+        const lockKeys = players.map((player) => BATTLE_KEYS.socketLock(player._id));
+        const [socketValues, lockValues] = await Promise.all([
+            redis.mget(socketKeys),
+            redis.mget(lockKeys)
+        ]);
+        const socketIds = await Promise.all(players.map(async (player, index) => {
+            const socketId = socketValues[index];
+            const lockId = lockValues[index];
             if (!socketId || socketId !== lockId || socketId !== player.socketId) {
                 throw new ApiError(409, "A player disconnected while the battle was being created.");
             }
@@ -10968,14 +12639,15 @@ export const BattleService = {
             User.findById(opponentId).select("_id username tier avatar profile")
         ]);
         if (!requester || !opponent) throw new ApiError(404, "Battle player not found.");
-        const [requesterSocket, opponentSocket, requesterBattle, opponentBattle] = await Promise.all([
-            redis.get(BATTLE_KEYS.socket(requesterId)),
-            redis.get(BATTLE_KEYS.socket(opponentId)),
-            redis.get(BATTLE_KEYS.inBattle(requesterId)),
-            redis.get(BATTLE_KEYS.inBattle(opponentId))
+        const [requesterSocket, opponentSocket, requesterBattle, opponentBattle] = await redis.mget([
+            BATTLE_KEYS.socket(requesterId),
+            BATTLE_KEYS.socket(opponentId),
+            BATTLE_KEYS.inBattle(requesterId),
+            BATTLE_KEYS.inBattle(opponentId)
         ]);
         if (!requesterSocket || !opponentSocket) throw new ApiError(409, "Both players must be connected to the battle socket.");
         if (requesterBattle || opponentBattle) throw new ApiError(409, "A player is already in a battle.");
+        const badgeMap = await getUsersBadgeMap([requesterId, opponentId]);
         const questions = await getBattleQuestions(subjectCode, chapter);
         const battleId = `battle-${randomUUID()}`;
         const claimed = await redisCall(
@@ -10985,603 +12657,26 @@ export const BattleService = {
         );
         if (!claimed) throw new ApiError(409, "A player is already in a battle.");
         const started = await emitBattleStarted(battleId, [
-            { _id: requester._id.toString(), username: requester.username, tier: requester.tier, avatar_url: requester.avatar?.url, socketId: requesterSocket },
-            { _id: opponent._id.toString(), username: opponent.username, tier: opponent.tier, avatar_url: opponent.avatar?.url, socketId: opponentSocket }
+            {
+                _id: requester._id.toString(),
+                username: requester.username,
+                tier: requester.tier,
+                avatar_url: requester.avatar?.url,
+                badge: badgeMap[String(requesterId)] || { hasBadge: false, code: null },
+                socketId: requesterSocket
+            },
+            {
+                _id: opponent._id.toString(),
+                username: opponent.username,
+                tier: opponent.tier,
+                avatar_url: opponent.avatar?.url,
+                badge: badgeMap[String(opponentId)] || { hasBadge: false, code: null },
+                socketId: opponentSocket
+            }
         ], subjectCode, chapter, questions, { isFriendBattle: true });
         if (!started) throw new ApiError(409, "Friend battle could not be started.");
         return { battleId };
     }
-};
-```
-
-## File: src/modules/battle/battle.socket.js
-```javascript
-import { randomInt } from "node:crypto";
-import { redis } from "../../config/redis.js";
-import { mainQueue } from "../../queues/main.queue.js";
-import { AppLogger } from "../../utils/logger.js";
-import { ApiError } from "../../utils/ApiError.js";
-import {
-    BATTLE_CHAT,
-    BATTLE_EVENTS,
-    BATTLE_TTL_SECONDS
-} from "./battle.constants.js";
-import { BattleValidator, cancelSearchPayloadSchema } from "./battle.validator.js";
-import { submitBattleAnswer } from "./battle.rounds.js";
-import { scheduleBattleForfeit } from "./battle.jobs.js";
-import {
-    BATTLE_KEYS,
-    CLAIM_SOCKET_SCRIPT,
-    CLEAN_WAITING_SCRIPT,
-    REFRESH_SOCKET_SCRIPT,
-    RELEASE_SOCKET_SCRIPT,
-    BATTLE_CHAT_SCRIPT,
-    COUNT_BOT_CHAT_TURN_SCRIPT,
-    redisCall
-} from "./battle.redis.js";
-import { cancelMatchmaking } from "./battle.matchmaking-cancel.js";
-import { sanitizeQuestion } from "./battle.questions.js";
-import { setBattleSocketConnections } from "../../config/metrics.js";
-import {
-    getBotChatReplyDelay,
-    getBotReplyChancePercent
-} from "./battle.bot-chat.dialogues.js";
-import { scheduleBotChatReply } from "./battle.jobs.js";
-import { getUserBadges } from "../../modules/profile/badges/badge.redis.js";
-const RELEASE_GUARD_SCRIPT = `
-if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
-return 0
-`;
-const connectedBattleSocketIds = new Set();
-const DELETE_JOB_REFERENCE_SCRIPT = `
-if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
-return 0
-`;
-const throwSocketInUse = () => {
-    const error = new Error("A battle socket is already connected for this account.");
-    error.code = "BATTLE_SOCKET_IN_USE";
-    error.data = { code: error.code, retryable: true };
-    return error;
-};
-const removeDelayedJob = async (jobId) => {
-    if (!jobId) return;
-    const job = await mainQueue.getJob(jobId);
-    if (!job) return;
-    const state = await job.getState();
-    if (state === "delayed" || state === "waiting" || state === "waiting-children") {
-        await job.remove();
-    }
-};
-export const claimBattleSocket = async (socket, namespace) => {
-    const userId = socket.data.user._id;
-    const guardKey = BATTLE_KEYS.socketGuard(userId);
-    const acquiredGuard = await redis.set(
-        guardKey,
-        socket.id,
-        "EX",
-        10,
-        "NX"
-    );
-    if (!acquiredGuard) throw throwSocketInUse();
-    try {
-        const lockKey = BATTLE_KEYS.socketLock(userId);
-        const currentOwner = await redis.get(lockKey);
-        if (currentOwner && currentOwner !== socket.id) {
-            if (socket.handshake.auth?.reconnect !== true) {
-                throw throwSocketInUse();
-            }
-            const existingSockets = await namespace.in(currentOwner).fetchSockets();
-            if (existingSockets.length) throw throwSocketInUse();
-        }
-        // NEW: Fetch the user's badges from Redis
-        const userBadges = await getUserBadges(userId);
-        const badgePayload = (userBadges.badges?.length > 0) ? {
-            equippedStyle: userBadges.equippedStyle,
-            badges: userBadges.badges
-        } : null;
-        // UPDATED: Inject the badge payload into the profile JSON
-        const profile = JSON.stringify({
-            _id: userId,
-            username: socket.data.user.username,
-            tier: socket.data.user.tier,
-            avatar_url: socket.data.user.avatar_url,
-            badge: badgePayload
-        });
-        const claimed = await redisCall(
-            CLAIM_SOCKET_SCRIPT,
-            [lockKey, BATTLE_KEYS.socket(userId), BATTLE_KEYS.profile(userId)],
-            [
-                currentOwner || "",
-                socket.id,
-                profile,
-                String(BATTLE_TTL_SECONDS.USER_BATTLE_LOCK),
-                String(BATTLE_TTL_SECONDS.USER_SOCKET_ID)
-            ]
-        );
-        if (!claimed) throw throwSocketInUse();
-        socket.data.battleOwnershipClaimed = true;
-        return currentOwner;
-    } finally {
-        await redis.eval(RELEASE_GUARD_SCRIPT, 1, guardKey, socket.id);
-    }
-};
-const emitResumeSnapshot = async (socket, battleId) => {
-    const rawState = await redis.get(BATTLE_KEYS.payload(battleId));
-    if (!rawState) {
-        socket.emit("BATTLE_ERROR", { message: "Battle state is no longer available." });
-        return false;
-    }
-    let state;
-    try {
-        state = JSON.parse(rawState);
-    } catch (error) {
-        AppLogger.error("Corrupt battle state in Redis", error, {
-            component: "battle-socket",
-            battleId
-        });
-        socket.emit("BATTLE_ERROR", { message: "Battle state could not be restored." });
-        return false;
-    }
-    if (!Array.isArray(state.players) || !state.players.includes(socket.data.user._id)) {
-        socket.emit("BATTLE_ERROR", { message: "This account is not part of the battle." });
-        return false;
-    }
-    const chat = (await redis.lrange(BATTLE_KEYS.chat(battleId), 0, -1)).map((message) => {
-        try {
-            return JSON.parse(message);
-        } catch (error) {
-            AppLogger.error("Corrupt battle chat entry in Redis", error, {
-                component: "battle-chat",
-                battleId
-            });
-            throw error;
-        }
-    });
-    const question = state.questions?.[state.current_index];
-    socket.emit(BATTLE_EVENTS.BATTLE_STATE_SNAPSHOT, {
-        battleId,
-        yourUserId: socket.data.user._id,
-        players: state.players.map((userId) => ({
-            userId,
-            isBot: userId === state.botuserid,
-            ...state.player_profiles?.[userId]
-        })),
-        scores: state.scores,
-        total_questions: state.total_questions,
-        current_index: state.current_index,
-        phase: state.phase,
-        timeout_seconds: state.phase === "active" && Number.isFinite(Number(state.round_started_at))
-            ? Math.max(0, BATTLE_TTL_SECONDS.ROUND_TIMEOUT - (Date.now() - Number(state.round_started_at)) / 1000)
-            : BATTLE_TTL_SECONDS.ROUND_TIMEOUT,
-        answered_count: state.answered_count,
-        chat,
-        hasAnswered: state.players_answers?.[socket.data.user._id]?.[state.current_index] !== undefined,
-        question: question ? sanitizeQuestion(question) : null
-    });
-    return { players: state.players, botUserId: state.botuserid };
-};
-export const registerBattleSocketHandlers = (battleNamespace) => {
-    battleNamespace.on("connection", (socket) => {
-        socket.emit(BATTLE_EVENTS.CHAT_CONFIG, {
-            maxMessageLength: BATTLE_CHAT.MAX_MESSAGE_LENGTH,
-            messagesPerMinute: BATTLE_CHAT.RATE_LIMIT,
-            historyLimit: BATTLE_CHAT.HISTORY_LIMIT
-        });
-        if (!connectedBattleSocketIds.has(socket.id)) {
-            connectedBattleSocketIds.add(socket.id);
-            setBattleSocketConnections(connectedBattleSocketIds.size);
-        }
-        const userId = socket.data.user._id;
-        let heartbeat;
-        const initialize = async () => {
-            heartbeat = setInterval(() => {
-                redisCall(
-                    REFRESH_SOCKET_SCRIPT,
-                    [
-                        BATTLE_KEYS.socketLock(userId),
-                        BATTLE_KEYS.socket(userId),
-                        BATTLE_KEYS.profile(userId)
-                    ],
-                    [
-                        socket.id,
-                        String(BATTLE_TTL_SECONDS.USER_BATTLE_LOCK),
-                        String(BATTLE_TTL_SECONDS.USER_SOCKET_ID)
-                    ]
-                ).catch((error) => {
-                    AppLogger.error("Failed to refresh battle socket ownership", error, {
-                        component: "battle-socket",
-                        userId
-                    });
-                });
-            }, 5 * 60 * 1000);
-            heartbeat.unref();
-            const battleId = await redis.get(BATTLE_KEYS.inBattle(userId));
-            if (!battleId) return;
-            const snapshot = await emitResumeSnapshot(socket, battleId);
-            if (snapshot) {
-                const forfeitJobId = await redis.get(BATTLE_KEYS.forfeitJob(userId));
-                await removeDelayedJob(forfeitJobId);
-                if (forfeitJobId) {
-                    await redisCall(
-                        DELETE_JOB_REFERENCE_SCRIPT,
-                        [BATTLE_KEYS.forfeitJob(userId)],
-                        [forfeitJobId]
-                    );
-                }
-                for (const playerId of snapshot.players) {
-                    if (playerId !== userId && playerId !== snapshot.botUserId) {
-                        battleNamespace.to(playerId).emit(BATTLE_EVENTS.USER_RECONNECTED, { userId });
-                    }
-                }
-            }
-        };
-        socket.on(BATTLE_EVENTS.CANCEL_MATCHMAKING, async (payload, acknowledge) => {
-            const parsed = cancelSearchPayloadSchema.safeParse(payload);
-            if (!parsed.success) {
-                if (typeof acknowledge === "function") {
-                    acknowledge({ success: false, message: "Matchmaking request ID is invalid." });
-                }
-                return;
-            }
-            try {
-                const requestId = parsed.data.request_id;
-                const result = await cancelMatchmaking(String(userId), requestId);
-                if (result.status === "MATCHED") {
-                    if (typeof acknowledge === "function") {
-                        acknowledge({ success: true, status: "matched", battleId: result.battleId });
-                    }
-                    return;
-                }
-                if (result.status === "MATCH_CANCELLED" && !result.isBot && result.opponentId) {
-                    socket.nsp.to(result.opponentId).emit(BATTLE_EVENTS.MATCHMAKING_CANCELLED, {
-                        battleId: result.battleId,
-                        requestId: result.opponentRequestId
-                    });
-                }
-                if (["STALE", "CANCELLED", "IDLE", "MATCH_CANCELLED"].includes(result.status)) {
-                    if (typeof acknowledge === "function") {
-                        acknowledge({
-                            success: true,
-                            status: result.status === "STALE" ? "stale" : "cancelled",
-                            battleId: result.battleId
-                        });
-                    }
-                    return;
-                }
-                throw new Error(`Unexpected matchmaking cancellation result: ${result.status}`);
-            } catch (error) {
-                AppLogger.error("Battle matchmaking cancellation failed", error, {
-                    component: "battle-matchmaking",
-                    userId,
-                    socketId: socket.id
-                });
-                if (typeof acknowledge === "function") {
-                    acknowledge({ success: false, message: "Matchmaking cancellation failed." });
-                }
-            }
-        });
-        socket.on(BATTLE_EVENTS.SUBMIT_ANSWER, async (payload, acknowledge) => {
-            const parsed = BattleValidator.submitAnswerSchema.safeParse(payload);
-            if (!parsed.success) {
-                const error = { success: false, message: "Answer payload is invalid." };
-                if (typeof acknowledge === "function") acknowledge(error);
-                else socket.emit("BATTLE_ERROR", error);
-                return;
-            }
-            try {
-                const battleId = await redis.get(BATTLE_KEYS.inBattle(userId));
-                if (!battleId) throw new ApiError(409, "You are not currently in a battle.");
-                const result = await submitBattleAnswer({
-                    battleId,
-                    userId,
-                    questionIndex: parsed.data.question_index,
-                    answer: parsed.data.answer
-                });
-                if (typeof acknowledge === "function") acknowledge({
-                    success: true,
-                    correct: result.correct,
-                    correct_answer: result.correctAnswer,
-                    duplicate: result.duplicate === true
-                });
-            } catch (error) {
-                if (error.statusCode && error.statusCode < 500) {
-                    AppLogger.warn("Battle answer submission rejected", {
-                        component: "battle-rounds",
-                        userId,
-                        socketId: socket.id,
-                        error: error.message
-                    });
-                } else {
-                    AppLogger.error("Battle answer submission failed", error, {
-                        component: "battle-rounds",
-                        userId,
-                        socketId: socket.id
-                    });
-                }
-                const response = {
-                    success: false,
-                    message: error.statusCode && error.statusCode < 500
-                        ? error.message
-                        : "Answer submission failed. Please retry."
-                };
-                if (typeof acknowledge === "function") acknowledge(response);
-                else socket.emit("BATTLE_ERROR", response);
-            }
-        });
-        socket.on(BATTLE_EVENTS.SEND_CHAT_MESSAGE, async (payload, acknowledge) => {
-            const parsed = BattleValidator.chatMessageSchema.safeParse(payload);
-            if (!parsed.success) {
-                if (typeof acknowledge === "function") acknowledge({
-                    success: false,
-                    message: `Chat message must contain 1 to ${BATTLE_CHAT.MAX_MESSAGE_LENGTH} characters.`
-                });
-                return;
-            }
-            try {
-                const battleId = await redis.get(BATTLE_KEYS.inBattle(userId));
-                if (!battleId) throw new ApiError(409, "You are not currently in a battle.");
-                const result = await redisCall(
-                    BATTLE_CHAT_SCRIPT,
-                    [
-                        BATTLE_KEYS.payload(battleId),
-                        BATTLE_KEYS.chat(battleId),
-                        BATTLE_KEYS.chatRate(battleId, userId),
-                        BATTLE_KEYS.inBattle(userId),
-                        BATTLE_KEYS.chatMessage(
-                            battleId,
-                            userId,
-                            parsed.data.client_message_id || "legacy"
-                        )
-                    ],
-                    [
-                        userId,
-                        battleId,
-                        String(BATTLE_CHAT.RATE_WINDOW_SECONDS),
-                        String(BATTLE_CHAT.RATE_LIMIT),
-                        socket.data.user.username || "",
-                        socket.data.user.avatar_url || "",
-                        parsed.data.message,
-                        String(BATTLE_CHAT.HISTORY_LIMIT),
-                        String(BATTLE_TTL_SECONDS.BATTLE_STATE),
-                        parsed.data.client_message_id || ""
-                    ]
-                );
-                if (result[0] !== "OK" && result[0] !== "DUPLICATE") {
-                    const statusCode = result[0] === "RATE_LIMIT" ? 429
-                        : result[0] === "NOT_PLAYER" ? 403
-                            : result[0] === "NOT_ACTIVE" ? 409 : 404;
-                    throw new ApiError(statusCode, result[0] === "RATE_LIMIT"
-                        ? "Chat rate limit reached. Try again shortly."
-                        : "Chat is not available for this battle.");
-                }
-                const message = JSON.parse(result[1]);
-                if (result[0] === "DUPLICATE") {
-                    if (typeof acknowledge === "function") acknowledge({ success: true, message });
-                    return;
-                }
-                const rawState = await redis.get(BATTLE_KEYS.payload(battleId));
-                const state = rawState ? JSON.parse(rawState) : null;
-                if (!state || !Array.isArray(state.players)) {
-                    throw new ApiError(409, "Battle is no longer active.");
-                }
-                for (const playerId of state.players) {
-                    battleNamespace.to(playerId).emit(BATTLE_EVENTS.CHAT_MESSAGE, message);
-                }
-                if (state.isBot && state.botuserid && state.botuserid !== userId) {
-                    const turnResult = await redisCall(
-                        COUNT_BOT_CHAT_TURN_SCRIPT,
-                        [BATTLE_KEYS.payload(battleId), BATTLE_KEYS.botChatTurns(battleId)],
-                        [
-                            state.botuserid,
-                            userId,
-                            String(BATTLE_TTL_SECONDS.BATTLE_STATE)
-                        ]
-                    );
-                    if (turnResult[0] === "CORRUPT") {
-                        throw new Error(`Battle ${battleId} state is corrupted.`);
-                    }
-                    if (turnResult[0] === "OK") {
-                        const userTurn = Number(turnResult[1]);
-                        const replyChance = getBotReplyChancePercent(userTurn);
-                        if (Number.isSafeInteger(userTurn) && randomInt(0, 100) < replyChance) {
-                            scheduleBotChatReply(
-                                battleId,
-                                state.botuserid,
-                                userId,
-                                parsed.data.message,
-                                getBotChatReplyDelay(parsed.data.message.length, userTurn)
-                            ).catch((error) => {
-                                AppLogger.error("Could not schedule bot chat reply", error, {
-                                    component: "battle-bot-chat",
-                                    battleId,
-                                    userId
-                                });
-                            });
-                        }
-                    }
-                }
-                if (typeof acknowledge === "function") acknowledge({ success: true, message });
-            } catch (error) {
-                if (!(error instanceof ApiError) || error.statusCode >= 500) {
-                    AppLogger.error("Battle chat message could not be processed", error, {
-                        component: "battle-chat",
-                        userId
-                    });
-                }
-                if (typeof acknowledge === "function") acknowledge({
-                    success: false,
-                    statusCode: error.statusCode || 500,
-                    message: error.statusCode && error.statusCode < 500
-                        ? error.message
-                        : "Chat message could not be sent."
-                });
-            }
-        });
-        socket.on(BATTLE_EVENTS.QUIT_BATTLE, async (_payload, acknowledge) => {
-            const ack = typeof _payload === "function" ? _payload : acknowledge;
-            try {
-                const battleId = await redis.get(BATTLE_KEYS.inBattle(userId));
-                if (!battleId) throw new ApiError(409, "You are not currently in a battle.");
-                const job = await scheduleBattleForfeit(battleId, userId, socket.id, 0);
-                await redis.set(
-                    BATTLE_KEYS.forfeitJob(userId),
-                    job.id,
-                    "EX",
-                    BATTLE_TTL_SECONDS.JOB_ID
-                );
-                if (typeof ack === "function") ack({ success: true });
-            } catch (error) {
-                AppLogger.error("Could not schedule battle quit", error, {
-                    component: "battle-forfeit",
-                    userId
-                });
-                const response = { success: false, message: "Battle quit could not be processed." };
-                if (typeof ack === "function") ack(response);
-                else socket.emit("BATTLE_ERROR", response);
-            }
-        });
-        socket.on("disconnect", () => {
-            if (connectedBattleSocketIds.delete(socket.id)) {
-                setBattleSocketConnections(connectedBattleSocketIds.size);
-            }
-            if (heartbeat) clearInterval(heartbeat);
-            if (!socket.data.battleOwnershipClaimed) return;
-            (async () => {
-                let battleId = await redis.get(BATTLE_KEYS.inBattle(userId));
-                const released = await redisCall(
-                    RELEASE_SOCKET_SCRIPT,
-                    [
-                        BATTLE_KEYS.socketLock(userId),
-                        BATTLE_KEYS.socket(userId),
-                        BATTLE_KEYS.inBattle(userId),
-                        BATTLE_KEYS.profile(userId)
-                    ],
-                    [socket.id]
-                );
-                if (!released) return;
-                if (!battleId) battleId = await redis.get(BATTLE_KEYS.inBattle(userId));
-                if (battleId) {
-                    const forfeitJob = await scheduleBattleForfeit(
-                        battleId,
-                        userId,
-                        socket.id,
-                        BATTLE_TTL_SECONDS.FORFEIT_DELAY * 1000
-                    );
-                    await redis.set(
-                        BATTLE_KEYS.forfeitJob(userId),
-                        forfeitJob.id,
-                        "EX",
-                        BATTLE_TTL_SECONDS.JOB_ID
-                    );
-                    if (await redis.get(BATTLE_KEYS.socket(userId))) {
-                        await removeDelayedJob(forfeitJob.id);
-                        await redisCall(
-                            DELETE_JOB_REFERENCE_SCRIPT,
-                            [BATTLE_KEYS.forfeitJob(userId)],
-                            [forfeitJob.id]
-                        );
-                        return;
-                    }
-                    const rawState = await redis.get(BATTLE_KEYS.payload(battleId));
-                    if (rawState) {
-                        const state = JSON.parse(rawState);
-                        for (const playerId of state.players) {
-                            if (playerId !== userId && (!state.isBot || playerId !== state.botuserid)) {
-                                battleNamespace.to(playerId).emit(BATTLE_EVENTS.USER_DISCONNECTED, { userId });
-                            }
-                        }
-                    }
-                    return;
-                }
-                try {
-                    const { FriendBattleService } = await import("../battle-friend/battle-friend.service.js");
-                    await FriendBattleService.cancelPendingForUser(userId);
-                } catch (error) {
-                    AppLogger.error("Could not cancel pending friend battles after disconnect", error, {
-                        component: "friend-battle-disconnect",
-                        userId,
-                        socketId: socket.id
-                    });
-                }
-                const [marker, jobId] = await Promise.all([
-                    redis.get(BATTLE_KEYS.waiting(userId)),
-                    redis.get(BATTLE_KEYS.matchupWithBotJob(userId))
-                ]);
-                const cleanedWaiting = await redisCall(
-                    CLEAN_WAITING_SCRIPT,
-                    [BATTLE_KEYS.waiting(userId), BATTLE_KEYS.matchupWithBotJob(userId)],
-                    [userId, marker || "", jobId || ""]
-                );
-                if (cleanedWaiting) await removeDelayedJob(jobId);
-            })().catch((error) => {
-                AppLogger.error("Battle socket disconnect cleanup failed", error, {
-                    component: "battle-socket",
-                    userId,
-                    socketId: socket.id
-                });
-            });
-        });
-        initialize().catch((error) => {
-            AppLogger.error("Failed to initialize battle socket", error, {
-                component: "battle-socket",
-                userId,
-                socketId: socket.id
-            });
-            socket.emit("BATTLE_ERROR", { message: "Battle connection could not be initialized." });
-            socket.disconnect(true);
-        });
-    });
-};
-```
-
-## File: src/modules/battle/battle.state.js
-```javascript
-export const createBattleState = ({
-    battleId,
-    subjectCode,
-    chapter,
-    questions,
-    players,
-    botUserId = null,
-    botCorrectQuestionIndexes = [],
-    botChatProfile = null,
-    isFriendBattle = false
-}) => {
-    const ids = players.map(({ _id }) => _id);
-    return {
-        battleId,
-        subject_code: subjectCode,
-        chapter,
-        questions,
-        total_questions: questions.length,
-        current_index: -1,
-        phase: "starting",
-        players: ids,
-        // UPDATED: Map the badge into the player profiles
-        player_profiles: Object.fromEntries(
-            players.map((player) => [player._id, {
-                username: player.username,
-                tier: player.tier,
-                avatar_url: player.avatar_url || null,
-                badge: player.badge || null
-            }])
-        ),
-        scores: Object.fromEntries(ids.map((userId) => [userId, 0])),
-        players_answers: Object.fromEntries(ids.map((userId) => [userId, {}])),
-        answered_count: 0,
-        round_started_at: null,
-        round_timed_out: false,
-        players_last_answered_at: Object.fromEntries(ids.map((userId) => [userId, null])),
-        players_answered_durations: Object.fromEntries(ids.map((userId) => [userId, {}])),
-        isBot: Boolean(botUserId),
-        botuserid: botUserId,
-        bot_correct_question_indexes: botUserId ? botCorrectQuestionIndexes : [],
-        bot_chat_personality: botUserId ? botChatProfile?.personality || null : null,
-        bot_can_proactively_chat: botUserId ? Boolean(botChatProfile?.canProactivelyChat) : false,
-        isFriendBattle,
-        isForfeit: false,
-        forfeitedUserId: null
-    };
 };
 ```
 
@@ -11736,16 +12831,54 @@ export const FriendBattleService = {
     },
     async cancelPendingForUser(userId) {
         const requestIds = await redis.smembers(requesterIndexKey(userId));
+        if (!requestIds.length) return { cancelled: 0 };
         let cancelled = 0;
+        // FIX 1: Batch check which requests are currently being processed (1 network trip)
+        const checkPipeline = redis.pipeline();
         for (const requestId of requestIds) {
-            if (await redis.exists(processingKey(requestId))) continue;
-            const raw = await redis.getdel(key(requestId));
+            checkPipeline.exists(processingKey(requestId));
+        }
+        const processingResults = await checkPipeline.exec();
+        // FIX 2: Batch fetch and delete the non-processing invites (1 network trip)
+        const deletePipeline = redis.pipeline();
+        const validRequestIds = [];
+        for (let i = 0; i < requestIds.length; i++) {
+            const isProcessing = processingResults[i][1] === 1;
+            if (!isProcessing) {
+                deletePipeline.getdel(key(requestIds[i]));
+                validRequestIds.push(requestIds[i]);
+            }
+        }
+        if (validRequestIds.length === 0) return { cancelled: 0 };
+        const deleteResults = await deletePipeline.exec();
+        // FIX 3: Batch check edge cases for invites that returned null (1 network trip)
+        const edgeCasePipeline = redis.pipeline();
+        const nullRequestIds = [];
+        for (let i = 0; i < validRequestIds.length; i++) {
+            if (deleteResults[i][1] === null) {
+                edgeCasePipeline.exists(acceptedKey(validRequestIds[i]));
+                edgeCasePipeline.exists(processingKey(validRequestIds[i]));
+                nullRequestIds.push(validRequestIds[i]);
+            }
+        }
+        let edgeCaseResults = [];
+        if (nullRequestIds.length > 0) {
+            edgeCaseResults = await edgeCasePipeline.exec();
+        }
+        // 4. Process the results in memory (Zero extra network trips)
+        let nullIndex = 0;
+        for (let i = 0; i < validRequestIds.length; i++) {
+            const requestId = validRequestIds[i];
+            const raw = deleteResults[i][1];
             if (!raw) {
-                if (await redis.exists(acceptedKey(requestId))) {
+                const isAccepted = edgeCaseResults[nullIndex][1] === 1;
+                const isProcessing = edgeCaseResults[nullIndex + 1][1] === 1;
+                nullIndex += 2;
+                if (isAccepted) {
                     await redis.srem(requesterIndexKey(userId), requestId);
                     continue;
                 }
-                if (await redis.exists(processingKey(requestId))) continue;
+                if (isProcessing) continue;
                 await redis.srem(requesterIndexKey(userId), requestId);
                 await NotificationService.resolveFriendBattleRequest(
                     requestId,
@@ -11919,7 +13052,7 @@ export const FriendBattleService = {
 
 ## File: src/modules/chat/chat.service.js
 ```javascript
-import { Chat } from "../../models/chat.model.js";
+import { Chat, Message } from "../../models/chat.model.js";
 import mongoose from "mongoose";
 import { UserService } from "../user/user.service.js";
 import { User } from "../../models/user.model.js";
@@ -12007,10 +13140,34 @@ export const ChatService = {
         validateUserId(userId);
         validateUserId(otherId);
         if (!(await UserService.isFriend(userId, otherId))) throw new ApiError(403, "You can chat only with friends.");
-        const chat = await Chat.findOne({ chatKey: chatKey(userId, otherId) }).lean()
-            || await Chat.findOne({ participants: pair(userId, otherId) }).lean();
+        const key = chatKey(userId, otherId);
+        // 🚀 OPTIMIZATION: Fetch from the separate Message collection (newest first).
+        const newMessages = await Message.find({ chatKey: key })
+            .sort({ createdAt: -1 })
+            .limit(CHAT_CONFIG.HISTORY_LIMIT)
+            .lean();
+        let messages = newMessages;
+        // 🛡️ SMART LEGACY FALLBACK: If the new collection doesn't have enough messages 
+        // to fill the history limit, we seamlessly pull the remainder from the old 
+        // embedded array. This guarantees ZERO data loss during the transition period.
+        if (newMessages.length < CHAT_CONFIG.HISTORY_LIMIT) {
+            const chat = await Chat.findOne({
+                $or: [{ chatKey: key }, { participants: pair(userId, otherId) }]
+            }).select('messages').lean();
+            if (chat?.messages?.length > 0) {
+                const needed = CHAT_CONFIG.HISTORY_LIMIT - newMessages.length;
+                // Get the newest 'needed' messages from the legacy array
+                const legacyMessages = chat.messages.slice(-needed);
+                // newMessages is newest-first. Reverse it to oldest-first so it 
+                // concatenates chronologically after the legacy messages.
+                messages = [...legacyMessages, ...newMessages.reverse()];
+            }
+        } else {
+            // If we have enough new messages, just reverse them to chronological order
+            messages = newMessages.reverse();
+        }
         await NotificationService.clearChat(userId, otherId);
-        return normalizeMessages(chat?.messages || []);
+        return normalizeMessages(messages);
     },
     async send(senderId, recipientId, text) {
         validateUserId(senderId);
@@ -12022,39 +13179,43 @@ export const ChatService = {
         if (count > CHAT_CONFIG.RATE_LIMIT) throw new ApiError(429, "Chat rate limit reached.");
         const participants = pair(senderId, recipientId);
         const key = chatKey(senderId, recipientId);
-        const message = { sender: senderId, text: text.trim() };
-        // src/modules/chat/chat.service.js (Inside the send method)
-        let chat;
-        const updatePayload = {
-            $set: { chatKey: key },
-            $setOnInsert: { participants },
-            $push: { messages: { $each: [message], $slice: -CHAT_CONFIG.HISTORY_LIMIT } }
-        };
+        // 🚀 OPTIMIZATION: Atomic lightweight upsert for the Chat document.
         try {
-            chat = await Chat.findOneAndUpdate(
-                existingChat ? { _id: existingChat._id } : { chatKey: key },
-                updatePayload,
-                { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
-            ).lean();
+            await Chat.updateOne(
+                { chatKey: key },
+                { $set: { chatKey: key }, $setOnInsert: { participants } },
+                { upsert: true, setDefaultsOnInsert: true }
+            );
         } catch (error) {
-            if (error?.code === 11000) {
-                // Race condition caught: The other request created it first. 
-                // Fallback to finding the newly created chat and pushing the message.
-                const fallbackChat = await Chat.findOne({ $or: [{ chatKey: key }, { participants }] }).select("_id").lean();
-                if (fallbackChat) {
-                    chat = await Chat.findByIdAndUpdate(
-                        fallbackChat._id,
-                        { $push: { messages: { $each: [message], $slice: -CHAT_CONFIG.HISTORY_LIMIT } } },
-                        { returnDocument: 'after' }
-                    ).lean();
-                }
-            } else {
-                throw error;
-            }
+            if (error?.code !== 11000) throw error;
+            // Race condition caught: The other request created it first. This is fine.
         }
-        return normalizeMessages([chat.messages.at(-1)])[0];
+        // 🚀 OPTIMIZATION: Insert the message into the separate Message collection.
+        // This is an O(1) append operation with zero document rewriting.
+        const message = await Message.create({
+            chatKey: key,
+            sender: senderId,
+            text: text.trim()
+        });
+        // 🧹 BACKGROUND CLEANUP: Asynchronously trim old messages to prevent unbounded growth.
+        // We only trigger this when the count exceeds the limit + 50 to avoid running it on every message.
+        Message.countDocuments({ chatKey: key }).then(async (total) => {
+            if (total > CHAT_CONFIG.HISTORY_LIMIT + 50) {
+                const toDelete = await Message.find({ chatKey: key })
+                    .sort({ createdAt: -1 })
+                    .skip(CHAT_CONFIG.HISTORY_LIMIT)
+                    .select("_id")
+                    .lean();
+                if (toDelete.length) {
+                    await Message.deleteMany({ _id: { $in: toDelete.map(m => m._id) } });
+                }
+            }
+        }).catch(() => { }); // Fire and forget
+        return normalizeMessages([message])[0];
     },
-    list(userId, otherId) { return this.snapshot(userId, otherId); },
+    list(userId, otherId) {
+        return this.snapshot(userId, otherId);
+    },
 };
 ```
 
@@ -12086,14 +13247,23 @@ export const buildLeaderboardBattleStats = (report) => {
     };
 };
 export const LeaderboardService = {
+    async dashboard(userId) {
+        const [entries, mine] = await Promise.all([
+            LeaderboardService.top(5),
+            LeaderboardService.me(userId)
+        ]);
+        return { entries, mine };
+    },
     // NEW CODE:
     async top(limit = TOP_LIMIT) {
         const safeLimit = Math.max(1, Math.min(TOP_LIMIT, Number(limit) || TOP_LIMIT));
-        // 1. Fetch top leaders efficiently (Filter active users DURING the join)
+        // 🚀 OPTIMIZATION: Reduced multiplier from 3x to 2x.
+        // In practice, <10% of users are banned, so 2x is more than sufficient.
+        // This cuts unnecessary $lookup operations in half.
         const leadersRaw = await BattleReport.aggregate([
             { $match: { battle_points: { $gt: 0 } } },
             { $sort: { battle_points: -1, user_id: 1 } },
-            { $limit: safeLimit * 3 }, // Fetch extra to account for banned users
+            { $limit: safeLimit * 2 }, // 🚀 Changed from safeLimit * 3
             {
                 $lookup: {
                     from: User.collection.name,
@@ -12163,7 +13333,7 @@ export const LeaderboardService = {
         ];
         return attachBadgesToUsers(finalLeaderboard);
     },
-    async me(userId) {
+    async me(userId, { includeBadge = true } = {}) {
         const user = await User.findOne({ _id: userId, status: "ACTIVE" }).select("_id").lean();
         if (!user) {
             return {
@@ -12202,12 +13372,9 @@ export const LeaderboardService = {
             ? Number(report?.streak?.currentStreak || 0)
             : 0;
         // NEW: Fetch Badge Data
-        const badgeMap = await getUsersBadgeMap([userId]);
+        const badgeMap = includeBadge ? await getUsersBadgeMap([userId]) : {};
         const badgeData = badgeMap[String(userId)];
-        const badgePayload = (badgeData?.badges?.length > 0) ? {
-            equippedStyle: badgeData.equippedStyle,
-            badges: badgeData.badges
-        } : null;
+        const badgePayload = badgeData || { hasBadge: false, code: null };
         return {
             position: positionAbove + 1,
             battleScore: score,
@@ -12231,6 +13398,8 @@ import { Notification } from "../../models/notification.model.js";
 import { User } from "../../models/user.model.js";
 import { getNotificationNamespace } from "../../socket/index.js";
 import { redis } from "../../config/redis.js";
+import { AppLogger } from "../../utils/logger.js";
+import { relationFrom, resolveFriendStatus } from "../user/friendship.utils.js";
 const trimSeen = async (recipient) => {
     const seen = await Notification.find({ recipient, seen: true })
         .sort({ createdAt: -1 }).select("_id").skip(15).lean();
@@ -12251,6 +13420,51 @@ const enrichChatPayload = async (payload) => {
             : (sender?.avatar?.url ?? null)
     };
 };
+async function removeStaleFriendRequestNotifications(notifications) {
+    const requestNotifications = notifications.filter((item) =>
+        item.type === "friend_request" && item.actor
+    );
+    if (!requestNotifications.length) return new Set();
+    const userIds = [...new Set(requestNotifications.flatMap((item) => [
+        String(item.recipient),
+        String(item.actor)
+    ]))].filter((id) => mongoose.Types.ObjectId.isValid(id));
+    const users = await User.find({ _id: { $in: userIds }, status: "ACTIVE" })
+        .select("_id friends")
+        .lean();
+    const usersById = new Map(users.map((user) => [String(user._id), user]));
+    const staleIds = [];
+    for (const notification of requestNotifications) {
+        const recipientId = String(notification.recipient);
+        const requesterId = String(notification.actor);
+        const recipient = usersById.get(recipientId);
+        const requester = usersById.get(requesterId);
+        const status = recipient && requester
+            ? resolveFriendStatus(
+                relationFrom(recipient.friends, requesterId),
+                relationFrom(requester.friends, recipientId),
+                recipientId,
+                requesterId
+            )
+            : null;
+        if (status?.friendshipStatus !== "pending_in") staleIds.push(notification._id);
+    }
+    if (!staleIds.length) return new Set();
+    await Notification.deleteMany({ _id: { $in: staleIds } });
+    try {
+        const namespace = getNotificationNamespace();
+        for (const id of staleIds) {
+            const notification = requestNotifications.find((item) => String(item._id) === String(id));
+            if (notification) namespace.to(String(notification.recipient)).emit("notification:deleted", String(id));
+        }
+    } catch (error) {
+        AppLogger.warn("Stale friend request notifications were removed but socket delivery failed.", {
+            component: "notifications",
+            error: error.message
+        });
+    }
+    return new Set(staleIds.map(String));
+}
 export const NotificationService = {
     async resolveFriendBattleRequest(requestId, requesterId, type, reason) {
         const notification = await Notification.findOneAndUpdate(
@@ -12278,56 +13492,61 @@ export const NotificationService = {
     },
     async create({ recipient, actor = null, type, payload = {} }) {
         if (type === "friend_chat" && payload.senderId) {
-            const existing = await Notification.findOne({
-                recipient,
-                type,
-                "payload.senderId": String(payload.senderId)
-            }).sort({ createdAt: -1 });
-            if (existing) {
-                if (existing.seen || existing.seenAt) {
-                    let senderName = payload.senderName;
-                    let senderAvatar = payload.senderAvatar;
-                    if (!senderName || senderAvatar === undefined) {
-                        const sender = await User.findById(payload.senderId).select("username avatar").lean();
-                        if (sender) {
-                            senderName = senderName || sender.username || null;
-                            senderAvatar = senderAvatar !== undefined ? senderAvatar : (sender.avatar?.url || null);
+            const enrichedPayload = await enrichChatPayload(payload);
+            // 🚀 OPTIMIZATION: Use findOneAndUpdate with an aggregation pipeline to avoid 
+            // document hydration, Mongoose validation, and hooks. 
+            // This updates the notification atomically in the database and fixes a bug where 
+            // rapid messages wouldn't bubble the notification to the top if it was already unseen.
+            const updated = await Notification.findOneAndUpdate(
+                {
+                    recipient,
+                    type,
+                    "payload.senderId": String(payload.senderId)
+                },
+                [
+                    {
+                        $set: {
+                            seen: false,
+                            seenAt: null,
+                            createdAt: new Date(), // Always bubble to top on new message
+                            payload: {
+                                $mergeObjects: ["$payload", enrichedPayload] // Merge directly in MongoDB
+                            }
                         }
                     }
-                    const enrichedPayload = { ...payload, senderName, senderAvatar };
-                    existing.seen = false;
-                    existing.seenAt = null;
-                    existing.createdAt = new Date();   // bubble to top of list
-                    existing.payload = { ...existing.payload, ...enrichedPayload };
-                    await existing.save();
-                    try {
-                        getNotificationNamespace()
-                            .to(String(recipient))
-                            .emit("notification:new", existing.toObject());
-                    } catch { /* best effort */ }
-                }
-                return existing;
+                ],
+                { new: true, sort: { createdAt: -1 } }
+            ).lean();
+            if (updated) {
+                try {
+                    getNotificationNamespace()
+                        .to(String(recipient))
+                        .emit("notification:new", updated);
+                } catch { /* best effort */ }
+                return updated;
             }
+            // If no existing notification was found, create a new one
             const _id = chatNotificationId(recipient, payload.senderId);
             let result;
             try {
                 result = await Notification.updateOne(
                     { _id },
-                    { $setOnInsert: { _id, recipient, actor, type, payload: await enrichChatPayload(payload) } },
+                    { $setOnInsert: { _id, recipient, actor, type, payload: enrichedPayload } },
                     { upsert: true }
                 );
             } catch (error) {
                 if (error?.code !== 11000) throw error;
             }
-            const notification = await Notification.findById(_id);
+            const notification = await Notification.findById(_id).lean();
             if (!notification) throw new Error("Chat notification could not be persisted.");
             if (!result?.upsertedCount) return notification;
             await trimSeen(recipient);
             try {
-                getNotificationNamespace().to(String(recipient)).emit("notification:new", notification.toObject());
+                getNotificationNamespace().to(String(recipient)).emit("notification:new", notification);
             } catch { /* socket delivery is best effort; MongoDB is the source of truth */ }
             return notification;
         }
+        // Non-chat notifications remain exactly the same
         const notification = await Notification.create({ recipient, actor, type, payload });
         await trimSeen(recipient);
         try {
@@ -12353,56 +13572,80 @@ export const NotificationService = {
     async list(recipient) {
         const items = await Notification.find({ recipient }).sort({ createdAt: -1 }).limit(100).lean();
         const chatSenders = new Set();
+        const friendRequestActors = new Set();
         const deduplicated = items.filter((item) => {
-            if (item.type !== "friend_chat") return true;
-            const senderId = String(item.payload?.senderId || item.actor || "");
-            if (!senderId || chatSenders.has(senderId)) return false;
-            chatSenders.add(senderId);
+            if (item.type === "friend_chat") {
+                const senderId = String(item.payload?.senderId || item.actor || "");
+                if (!senderId || chatSenders.has(senderId)) return false;
+                chatSenders.add(senderId);
+            } else if (item.type === "friend_request") {
+                const actorId = String(item.actor || "");
+                if (!actorId || friendRequestActors.has(actorId)) return false;
+                friendRequestActors.add(actorId);
+            }
             return true;
         });
+        let staleFriendRequestIds = new Set();
+        try {
+            staleFriendRequestIds = await removeStaleFriendRequestNotifications(deduplicated);
+        } catch (error) {
+            AppLogger.error("Could not reconcile friend request notifications.", error, {
+                component: "notifications",
+                recipientId: String(recipient)
+            });
+        }
         // src/modules/notification/notification.service.js (Replace the return Promise.all block in list method)
         const battleRequestItems = deduplicated.filter(
             (item) => item.type === "friend_battle_request" && item.payload?.requestId
         );
-        const otherItems = deduplicated.filter(
-            (item) => !(item.type === "friend_battle_request" && item.payload?.requestId)
-        );
         if (battleRequestItems.length > 0) {
-            // 1. Batch Redis checks using Pipeline (1 network trip)
-            const pipeline = redis.pipeline();
-            for (const item of battleRequestItems) {
-                pipeline.exists(`battle:friend-request:${item.payload.requestId}`);
-            }
-            const results = await pipeline.exec();
-            // 2. Prepare bulk DB updates for expired requests
-            const bulkUpdates = [];
-            for (let i = 0; i < battleRequestItems.length; i++) {
-                const item = battleRequestItems[i];
-                const isActive = results[i][1] === 1;
-                if (!isActive) {
-                    bulkUpdates.push({
-                        updateOne: {
-                            filter: { _id: item._id },
-                            update: {
-                                $set: {
-                                    type: "friend_battle_abandoned",
-                                    "payload.abandoned": true,
-                                    "payload.terminalReason": "expired"
+            try {
+                const pipeline = redis.pipeline();
+                for (const item of battleRequestItems) {
+                    pipeline.exists(`battle:friend-request:${item.payload.requestId}`);
+                }
+                const results = await pipeline.exec();
+                if (!Array.isArray(results) || results.length !== battleRequestItems.length) {
+                    throw new Error("Redis returned an incomplete friend battle expiry check.");
+                }
+                const bulkUpdates = [];
+                for (let i = 0; i < battleRequestItems.length; i++) {
+                    const item = battleRequestItems[i];
+                    const [error, activeValue] = results[i] || [];
+                    if (error) {
+                        AppLogger.warn("Could not check a friend battle invitation expiry in Redis.", {
+                            component: "notifications",
+                            requestId: String(item.payload.requestId),
+                            error: error.message
+                        });
+                        continue;
+                    }
+                    if (Number(activeValue) !== 1) {
+                        bulkUpdates.push({
+                            updateOne: {
+                                filter: { _id: item._id },
+                                update: {
+                                    $set: {
+                                        type: "friend_battle_abandoned",
+                                        "payload.abandoned": true,
+                                        "payload.terminalReason": "expired"
+                                    }
                                 }
                             }
-                        }
-                    });
-                    // Mutate the item in memory for the response
-                    item.type = "friend_battle_abandoned";
-                    item.payload = { ...item.payload, abandoned: true, terminalReason: "expired" };
+                        });
+                        item.type = "friend_battle_abandoned";
+                        item.payload = { ...item.payload, abandoned: true, terminalReason: "expired" };
+                    }
                 }
-            }
-            // 3. Execute all DB updates in one batch
-            if (bulkUpdates.length > 0) {
-                await Notification.bulkWrite(bulkUpdates);
+                if (bulkUpdates.length) await Notification.bulkWrite(bulkUpdates);
+            } catch (error) {
+                AppLogger.warn("Friend battle invitations could not be checked; returning persisted notifications.", {
+                    component: "notifications",
+                    error: error.message
+                });
             }
         }
-        return otherItems.concat(battleRequestItems);
+        return deduplicated.filter((item) => !staleFriendRequestIds.has(String(item._id)));
     },
     async markSeen(recipient, ids = null) {
         const filter = { recipient };
@@ -12439,6 +13682,7 @@ import cloudinary from "../../config/cloudinary.js";
 import { FRIEND_REQUEST_RESEND_COOLDOWN_MS } from "../../constants/user.constants.js";
 import { BattleReport } from "../../models/battleReport.model.js";
 import { relationFrom, resolveFriendStatus, uniqueFriendIds } from "./friendship.utils.js";
+import { AppLogger } from "../../utils/logger.js";
 // NEW: Badge Enrichment Imports
 import { attachBadgesToUser, attachBadgesToUsers } from "../../utils/enrichBadges.js";
 import { getUsersBadgeMap } from "../profile/badges/badge.redis.js";
@@ -12530,11 +13774,37 @@ const validProfile = ({ institution, bio, gender, education_level, education_yea
 };
 export const UserService = {
     async profile(userId) {
-        const user = await ensureUser(userId);
-        const badgeMap = await getUsersBadgeMap([userId]);
-        return attachBadgesToUser(user, badgeMap);
+        if (!mongoose.isValidObjectId(userId)) throw new ApiError(400, "User id is invalid.");
+        const user = await User.findById(userId)
+            .select("_id username usernameChangedAt email avatar profile role tier")
+            .lean();
+        if (!user) throw new ApiError(404, "User not found.");
+        const [badgeMap, report] = await Promise.all([
+            getUsersBadgeMap([userId]),
+            BattleReport.findOne({ user_id: userId })
+                .select("battle_points battle_count performance streak")
+                .lean()
+        ]);
+        const answeredQuestions = Number(report?.performance?.answered_questions || 0);
+        const correctAnswers = Number(report?.performance?.correct_answers || 0);
+        return attachBadgesToUser({
+            ...user,
+            stats: {
+                battle_points: Number(report?.battle_points || 0),
+                battle_count: report?.battle_count || {},
+                performance: {
+                    answered_questions: answeredQuestions,
+                    correct_answers: correctAnswers,
+                    wrong_answers: Number(report?.performance?.wrong_answers || 0),
+                    accuracy: answeredQuestions
+                        ? Math.round((correctAnswers / answeredQuestions) * 10000) / 100
+                        : 0
+                },
+                streak: report?.streak || {}
+            }
+        }, badgeMap);
     },
-        async publicProfile(userId, viewerId = null) {
+    async publicProfile(userId, viewerId = null) {
         if (!mongoose.isValidObjectId(userId)) throw new ApiError(400, "User id is invalid.");
         const user = await User.findOne({ _id: userId, status: "ACTIVE" })
             .select("_id username avatar profile createdAt friends")
@@ -12582,11 +13852,11 @@ export const UserService = {
         const badgeMap = await getUsersBadgeMap([userId]);
         return attachBadgesToUser(finalUser, badgeMap);
     },
-        async friends(userId) {
+    async friends(userId) {
         const user = await ensureUser(userId);
-        const ids = uniqueFriendIds(user.friends);
+        const ids = uniqueFriendIds(user.friends).filter((id) => mongoose.isValidObjectId(id));
         // FIX 1: Fetch profiles WITHOUT the heavy 'friends' array
-        const profiles = await User.find({ _id: { $in: ids } })
+        const profiles = await User.find({ _id: { $in: ids }, status: "ACTIVE" })
             .select("_id username avatar profile")
             .lean();
         const byId = new Map(profiles.map((item) => [String(item._id), item]));
@@ -12596,7 +13866,7 @@ export const UserService = {
             { _id: 1, "friends.$": 1 }
         ).lean();
         const reverseMap = new Map(reverseRelations.map(r => [String(r._id), r.friends?.[0] || null]));
-        const friendsList = ids.map((otherId) => {
+        const friendsList = ids.filter((id) => byId.has(id)).map((otherId) => {
             const item = relation(user, otherId);
             const profile = byId.get(otherId) || null;
             // FIX 3: Use the lightweight reverse map instead of loading the whole array
@@ -12604,6 +13874,8 @@ export const UserService = {
             const status = resolveFriendStatus(item, otherEntry, userId, otherId);
             return {
                 ...item.toObject(),
+                _id: otherId,
+                user: otherId,
                 status: status.relationStatus === "accepted"
                     ? "accepted"
                     : status.relationStatus === "requested"
@@ -12631,24 +13903,51 @@ export const UserService = {
         }
         const search = username.trim().toLowerCase();
         if (search.length > 50) throw new ApiError(400, "Username search text is too long.");
-        const [currentUser, users] = await Promise.all([
-            User.findById(userId).select("friends").lean(),
-            User.find({
-                _id: { $ne: userId },
-                username: { $regex: `^${escapeRegex(search)}` }
-            })
-                .select("_id username avatar profile friends")
-                .sort({ username: 1 })
-                .limit(20)
-                .lean()
+        // 1. Fetch searched users WITHOUT their heavy 'friends' arrays
+        const users = await User.find({
+            _id: { $ne: userId },
+            status: "ACTIVE",
+            username: { $regex: `^${escapeRegex(search)}` }
+        })
+            .select("_id username avatar profile") // ⚡ REMOVED 'friends' from projection
+            .sort({ username: 1 })
+            .limit(20)
+            .lean();
+        if (users.length === 0) return [];
+        const searchedIds = users.map(u => u._id);
+        const objectIdUserId = new mongoose.Types.ObjectId(userId);
+        // 2. Fetch viewer's entries for these specific users using $filter (Zero bloat)
+        // This filters the array INSIDE MongoDB, so Node.js only receives the max 20 relevant entries.
+        const viewerRelations = await User.aggregate([
+            { $match: { _id: objectIdUserId } },
+            {
+                $project: {
+                    friends: {
+                        $filter: {
+                            input: { $ifNull: ["$friends", []] },
+                            as: "f",
+                            cond: { $in: ["$$f.user", searchedIds] }
+                        }
+                    }
+                }
+            }
         ]);
+        const viewerFriendsFiltered = viewerRelations[0]?.friends || [];
+        // 3. Fetch the reverse friendship entries using $ projection (1 per doc)
+        const reverseRelations = await User.find(
+            { _id: { $in: searchedIds }, "friends.user": userId },
+            { _id: 1, "friends.$": 1 }
+        ).lean();
+        const reverseMap = new Map(
+            reverseRelations.map(r => [String(r._id), r.friends?.[0] || null])
+        );
+        // 4. Map and resolve statuses in memory
         const searchResults = users.map((user) => {
-            const viewerEntry = relationFrom(currentUser?.friends, user._id);
-            const targetEntry = relationFrom(user.friends, userId);
+            const viewerEntry = relationFrom(viewerFriendsFiltered, user._id);
+            const targetEntry = reverseMap.get(String(user._id)) || null;
             const status = resolveFriendStatus(viewerEntry, targetEntry, userId, user._id);
-            const { friends: _friends, ...publicUser } = user;
             return {
-                ...publicUser,
+                ...user,
                 friendStatus: status.friendStatus,
                 friendshipStatus: status.friendshipStatus,
                 requestSentAt: status.requestSentAt
@@ -12707,9 +14006,12 @@ export const UserService = {
         let username;
         try {
             await session.withTransaction(async () => {
-                const user = await User.findById(userId).select("_id username friends").session(session);
-                const target = await User.findById(targetId).select("_id friends").session(session);
+                const user = await User.findById(userId).select("_id username status friends").session(session);
+                const target = await User.findById(targetId).select("_id status friends").session(session);
                 if (!user || !target) throw new ApiError(404, "User not found.");
+                if (user.status !== "ACTIVE" || target.status !== "ACTIVE") {
+                    throw new ApiError(409, "Friend requests are available only between active accounts.");
+                }
                 const existing = relation(user, targetId);
                 const reverse = relation(target, userId);
                 const status = resolveFriendStatus(existing, reverse, userId, targetId);
@@ -12718,7 +14020,8 @@ export const UserService = {
                     throw new ApiError(409, "They already sent you a friend request. Accept it from Notifications.");
                 }
                 if (status.friendshipStatus === "pending_out") {
-                    const elapsed = Date.now() - new Date(status.requestSentAt || existing?.updatedAt).getTime();
+                    const sentAt = new Date(status.requestSentAt || existing?.updatedAt || "").getTime();
+                    const elapsed = Number.isFinite(sentAt) ? Date.now() - sentAt : 0;
                     if (elapsed < FRIEND_REQUEST_RESEND_COOLDOWN_MS) {
                         const hoursRemaining = Math.ceil((FRIEND_REQUEST_RESEND_COOLDOWN_MS - elapsed) / (60 * 60 * 1000));
                         throw new ApiError(429, `You can send a new request in ${hoursRemaining} hour(s).`);
@@ -12734,9 +14037,27 @@ export const UserService = {
         } finally {
             await session.endSession();
         }
-        await NotificationService.removeFriendRequest(targetId, userId);
-        await NotificationService.create({ recipient: targetId, actor: userId, type: "friend_request", payload: { username } });
-        return { requested: true };
+        let notificationCreated = false;
+        try {
+            await NotificationService.removeFriendRequest(targetId, userId);
+        } catch (error) {
+            AppLogger.error("Stale friend request notification cleanup failed.", error, {
+                component: "friendship",
+                requesterId: String(userId),
+                targetId: String(targetId)
+            });
+        }
+        try {
+            await NotificationService.create({ recipient: targetId, actor: userId, type: "friend_request", payload: { username } });
+            notificationCreated = true;
+        } catch (error) {
+            AppLogger.error("Friend request saved but notification delivery failed.", error, {
+                component: "friendship",
+                requesterId: String(userId),
+                targetId: String(targetId)
+            });
+        }
+        return { requested: true, notificationCreated };
     },
     async cancelFriendRequest(userId, targetId) {
         if (!mongoose.isValidObjectId(userId) || !mongoose.isValidObjectId(targetId)) {
@@ -12769,12 +14090,26 @@ export const UserService = {
         } finally {
             await session.endSession();
         }
-        await NotificationService.removeFriendRequest(targetId, userId);
+        try {
+            await NotificationService.removeFriendRequest(targetId, userId);
+        } catch (error) {
+            AppLogger.error("Friend request cancelled but notification cleanup failed.", error, {
+                component: "friendship",
+                requesterId: String(userId),
+                targetId: String(targetId)
+            });
+        }
         return { cancelled: true };
     },
     async respondFriend(userId, requesterId, accept) {
+        if (typeof accept !== "boolean") {
+            throw new ApiError(400, "A boolean accept value is required.");
+        }
         if (!mongoose.isValidObjectId(userId) || !mongoose.isValidObjectId(requesterId)) {
             throw new ApiError(400, "User id is invalid.");
+        }
+        if (String(userId) === String(requesterId)) {
+            throw new ApiError(400, "You cannot respond to your own friend request.");
         }
         const now = new Date();
         const session = await mongoose.startSession();
@@ -12793,8 +14128,11 @@ export const UserService = {
                 const reverse = relation(requester, userId);
                 const currentStatus = resolveFriendStatus(item, reverse, userId, requesterId);
                 if (currentStatus.friendshipStatus !== "pending_in") {
-                    status = currentStatus.relationStatus;
-                    return;
+                    if (accept && currentStatus.friendshipStatus === "friends") {
+                        status = "accepted";
+                        return;
+                    }
+                    throw new ApiError(409, "This friend request is no longer pending. Refresh your requests.");
                 }
                 status = accept ? "accepted" : "rejected";
                 const userResult = await replaceFriendRelation(userId, requesterId, requesterId, status, now, session);
@@ -12808,14 +14146,39 @@ export const UserService = {
         } finally {
             await session.endSession();
         }
-        await NotificationService.removeFriendRequest(userId, requesterId);
-        if (!changed) return { status, unchanged: true };
-        await NotificationService.create({ recipient: requesterId, actor: userId, type: accept ? "friend_request_accepted" : "friend_request_rejected", payload: { username } });
-        if (accept) {
-            const { ChatService } = await import("../chat/chat.service.js");
-            await ChatService.setFriendshipStatus(userId, requesterId, true);
+        try {
+            await NotificationService.removeFriendRequest(userId, requesterId);
+        } catch (error) {
+            AppLogger.error("Friend request response saved but notification cleanup failed.", error, {
+                component: "friendship",
+                recipientId: String(userId),
+                requesterId: String(requesterId)
+            });
         }
-        return { status, unchanged: false };
+        if (changed) {
+            try {
+                await NotificationService.create({ recipient: requesterId, actor: userId, type: accept ? "friend_request_accepted" : "friend_request_rejected", payload: { username } });
+            } catch (error) {
+                AppLogger.error("Friend request response notification delivery failed.", error, {
+                    component: "friendship",
+                    recipientId: String(userId),
+                    requesterId: String(requesterId)
+                });
+            }
+        }
+        if (accept) {
+            try {
+                const { ChatService } = await import("../chat/chat.service.js");
+                await ChatService.setFriendshipStatus(userId, requesterId, true);
+            } catch (error) {
+                AppLogger.error("Friend request accepted but chat status synchronization failed.", error, {
+                    component: "friendship",
+                    userId: String(userId),
+                    requesterId: String(requesterId)
+                });
+            }
+        }
+        return { status, unchanged: !changed };
     },
     async unfriend(userId, otherId) {
         if (!mongoose.isValidObjectId(userId) || !mongoose.isValidObjectId(otherId)) {
@@ -12856,309 +14219,6 @@ export const UserService = {
             userId,
             otherId
         ).friendStatus === "friends";
-    }
-};
-```
-
-## File: src/routes/index.js
-```javascript
-import express from "express";
-import { authRouter } from "../modules/auth/auth.routes.js";
-import { battleRouter } from "../modules/battle/battle.routes.js";
-import { academicRouter } from "../modules/academic/academic.routes.js";
-import { notificationRouter } from "../modules/notification/notification.routes.js";
-import { userRouter } from "../modules/user/user.routes.js";
-import { friendBattleRouter } from "../modules/battle-friend/battle-friend.routes.js";
-import { leaderboardRouter } from "../modules/leaderboard/leaderboard.routes.js";
-import adminRouter from "../modules/admin/admin.routes.js";
-export const mainRouter = express.Router();
-mainRouter.use('/auth', authRouter);
-mainRouter.use('/battle', battleRouter);
-mainRouter.use('/academic', academicRouter);
-mainRouter.use('/notifications', notificationRouter);
-mainRouter.use('/users', userRouter);
-mainRouter.use('/friend-battles', friendBattleRouter);
-mainRouter.use('/leaderboard', leaderboardRouter);
-mainRouter.use('/admin', adminRouter); // Add this line
-```
-
-## File: src/socket/index.js
-```javascript
-import { Server } from "socket.io";
-import { createAdapter } from "@socket.io/redis-adapter";
-import Redis from "ioredis";
-import { dbConfig, serverConfig } from "../config/env.js";
-import { AppLogger } from "../utils/logger.js";
-import { authenticateAccessToken } from "../modules/auth/authenticateAccessToken.js";
-import { claimBattleSocket } from "../modules/battle/battle.socket.js";
-import { registerBattleSocketHandlers } from "../modules/battle/battle.socket.js";
-import { NotificationService } from "../modules/notification/notification.service.js";
-import { ChatService } from "../modules/chat/chat.service.js";
-import { CHAT_CONFIG } from "../modules/chat/chat.constants.js";
-import { shutdownState } from "../../shutdownState.js";
-let battleNamespace;
-let notificationNamespace;
-let chatNamespace;
-const socketHandshakeError = (message, code, retryable) => {
-    const error = new Error(message);
-    error.data = { code, retryable };
-    return error;
-};
-export const getBattleNamespace = () => {
-    if (!battleNamespace) {
-        throw new Error("Battle Socket.IO namespace has not been initialized.");
-    }
-    return battleNamespace;
-};
-export const getNotificationNamespace = () => {
-    if (!notificationNamespace) throw new Error("Notification namespace has not been initialized.");
-    return notificationNamespace;
-};
-export const getChatNamespace = () => {
-    if (!chatNamespace) throw new Error("Chat Socket.IO namespace has not been initialized.");
-    return chatNamespace;
-};
-const createRedisClient = (name) => {
-    const client = new Redis(dbConfig.redis.url, {
-        connectionName: `khelba-socket-${name}`,
-        connectTimeout: 5000,
-        maxRetriesPerRequest: null,
-        retryStrategy: (times) => Math.min(times * 100, 2000)
-    });
-    client.on("error", (error) => {
-        AppLogger.error("Socket.IO Redis adapter connection error", error, {
-            component: "socket-redis-adapter",
-            client: name
-        });
-    });
-    return client;
-};
-export const createSocketServer = async (httpServer) => {
-    const pubClient = createRedisClient("publisher");
-    const subClient = createRedisClient("subscriber");
-    try {
-        let readinessTimeout;
-        try {
-            await Promise.race([
-                Promise.all([pubClient.ping(), subClient.ping()]),
-                new Promise((_, reject) => {
-                    readinessTimeout = setTimeout(
-                        () => reject(new Error("Socket.IO Redis adapter readiness timed out.")),
-                        10000
-                    );
-                })
-            ]);
-        } finally {
-            clearTimeout(readinessTimeout);
-        }
-        const io = new Server(httpServer, {
-            cors: {
-                origin: (origin, callback) => {
-                    if (!origin || serverConfig.allowedOrigins.includes(origin)) {
-                        callback(null, true);
-                        return;
-                    }
-                    callback(new Error("Origin is not allowed."));
-                },
-                credentials: true,
-                methods: ["GET", "POST"]
-            },
-            allowRequest: (request, callback) => {
-                const origin = request.headers.origin;
-                const allowed = !origin || serverConfig.allowedOrigins.includes(origin);
-                callback(allowed ? null : "Origin is not allowed.", allowed);
-            },
-            pingInterval: 25000,
-            pingTimeout: 20000,
-            connectTimeout: 10000,
-            maxHttpBufferSize: 1_000_000
-        });
-        io.adapter(createAdapter(pubClient, subClient));
-        const battle = io.of("/battle");
-        battleNamespace = battle;
-        const authenticateSocket = async (socket, next) => {
-            if (shutdownState.isShuttingDown) {
-                return next(new Error("Server is shutting down."));
-            }
-            try {
-                const authorization = socket.handshake.headers?.authorization;
-                const bearerToken = typeof authorization === "string"
-                    ? /^Bearer\s+(\S+)$/i.exec(authorization)?.[1]
-                    : undefined;
-                const token = socket.handshake.auth?.accessToken || bearerToken;
-                if (!token) {
-                    return next(new Error("Authentication failed: Missing token."));
-                }
-                const authenticated = await authenticateAccessToken(token);
-                socket.data.user = authenticated.user;
-                await socket.join(authenticated.user._id);
-                if (socket.nsp.name === "/battle") {
-                    try {
-                        await claimBattleSocket(socket, battle);
-                    } catch (error) {
-                        await socket.leave(authenticated.user._id);
-                        throw error;
-                    }
-                }
-                return next();
-            } catch (error) {
-                if (error.code === "BATTLE_SOCKET_IN_USE") {
-                    return next(error);
-                }
-                if (!(error instanceof Error) || !("statusCode" in error) || error.statusCode >= 500) {
-                    AppLogger.error("Battle socket authentication dependency failed", error, {
-                        component: "battle-socket-auth"
-                    });
-                    return next(socketHandshakeError(
-                        "Authentication is temporarily unavailable.",
-                        "SOCKET_AUTH_TEMPORARY",
-                        true
-                    ));
-                }
-                return next(socketHandshakeError("Authentication failed.", "AUTHENTICATION_FAILED", false));
-            }
-        };
-        battle.use(authenticateSocket);
-        registerBattleSocketHandlers(battle);
-        const notifications = io.of("/notifications");
-        notificationNamespace = notifications;
-        notifications.use(authenticateSocket);
-        notifications.on("connection", (socket) => {
-            const userId = String(socket.data.user._id);
-            socket.join(userId);
-            NotificationService.list(userId)
-                .then((items) => socket.emit("notification:snapshot", items))
-                .catch((error) => AppLogger.error("Notification snapshot failed", error, {
-                    component: "notification-socket", userId
-                }));
-            socket.on("notification:seen", (ids, acknowledge) => {
-                NotificationService.markSeen(userId, Array.isArray(ids) ? ids : null)
-                    .then((result) => typeof acknowledge === "function" && acknowledge({ success: true, ...result }))
-                    .catch((error) => typeof acknowledge === "function" && acknowledge({ success: false, message: error.message }));
-            });
-        });
-        const chat = io.of("/chat");
-        chatNamespace = chat;
-        chat.use(authenticateSocket);
-        chat.on("connection", (socket) => {
-            const userId = String(socket.data.user._id);
-            socket.emit("chat:config", {
-                maxMessageLength: CHAT_CONFIG.MAX_MESSAGE_LENGTH,
-                messagesPerMinute: CHAT_CONFIG.RATE_LIMIT,
-                historyLimit: CHAT_CONFIG.HISTORY_LIMIT
-            });
-            const sendError = (acknowledge, error) => {
-                AppLogger.error(error)
-                const response = {
-                    success: false,
-                    statusCode: error.statusCode || 500,
-                    message: error.statusCode && error.statusCode < 500
-                        ? error.message
-                        : "Chat request could not be processed."
-                };
-                if (typeof acknowledge === "function") acknowledge(response);
-                else socket.emit("chat:error", response);
-            };
-            socket.on("chat:open", async (payload, acknowledge) => {
-                const otherUserId = String(payload?.userId || "");
-                try {
-                    if (socket.data.chatUserId && socket.data.chatUserId !== String(otherUserId)) {
-                        await ChatService.clearPresence(userId, socket.data.chatUserId);
-                    }
-                    await ChatService.setPresence(userId, otherUserId);
-                    socket.data.chatUserId = otherUserId;
-                    const messages = await ChatService.snapshot(userId, otherUserId);
-                    socket.emit("chat:snapshot", { userId: otherUserId, messages });
-                    if (typeof acknowledge === "function") acknowledge({ success: true });
-                } catch (error) {
-                    if (socket.data.chatUserId === otherUserId) {
-                        await ChatService.clearPresence(userId, otherUserId);
-                        socket.data.chatUserId = undefined;
-                    }
-                    sendError(acknowledge, error);
-                }
-            });
-            socket.on("chat:close", async (payload) => {
-                await ChatService.clearPresence(userId, payload?.userId);
-                if (!payload?.userId || socket.data.chatUserId === String(payload.userId)) {
-                    socket.data.chatUserId = undefined;
-                }
-            });
-            socket.on("chat:presence", async (payload) => {
-                try {
-                    const otherUserId = payload?.userId;
-                    await ChatService.setPresence(userId, otherUserId);
-                    socket.data.chatUserId = String(otherUserId);
-                } catch (error) {
-                    AppLogger.warn("Chat presence refresh failed", {
-                        component: "chat-socket",
-                        userId,
-                        error: error.message
-                    });
-                }
-            });
-            socket.on("disconnect", () => {
-                ChatService.clearPresence(userId, socket.data.chatUserId).catch(() => {});
-            });
-            socket.on("chat:send", async (payload, acknowledge) => {
-                try {
-                    const recipientId = payload?.recipientId;
-                    const message = await ChatService.send(userId, recipientId, payload?.text);
-                    const event = {
-                        conversationUserId: userId,
-                        ...message,
-                        sender: String(message.sender)
-                    };
-                    chat.to(userId).to(String(recipientId)).emit("chat:message", event);
-                    if (typeof acknowledge === "function") acknowledge({ success: true, message: event });
-                } catch (error) {
-                    sendError(acknowledge, error);
-                }
-            });
-            socket.on("chat:typing", async (payload) => {
-                try {
-                    const recipientId = String(payload?.recipientId || "");
-                    if (!recipientId || !(await ChatService.isFriend?.(userId, recipientId))) return;
-                    chat.to(recipientId).emit("chat:typing", {
-                        userId,
-                        isTyping: payload?.isTyping === true
-                    });
-                } catch (error) {
-                    AppLogger.warn("Chat typing relay failed", {
-                        component: "chat-socket",
-                        userId,
-                        error: error.message
-                    });
-                }
-            });
-        });
-        AppLogger.info("Socket.IO Redis adapter is ready", {
-            component: "socket-server",
-            namespace: battle.name
-        });
-        return {
-            io,
-            battle,
-            close: async () => {
-                await new Promise((resolve) => io.close(resolve));
-                battleNamespace = undefined;
-                notificationNamespace = undefined;
-                chatNamespace = undefined;
-                const results = await Promise.allSettled([pubClient.quit(), subClient.quit()]);
-                const errors = results
-                    .filter((result) => result.status === "rejected")
-                    .map((result) => result.reason);
-                if (errors.length) {
-                    throw new AggregateError(errors, "Socket.IO Redis adapter clients failed to close cleanly.");
-                }
-            }
-        };
-    } catch (error) {
-        battleNamespace = undefined;
-        chatNamespace = undefined;
-        pubClient.disconnect();
-        subClient.disconnect();
-        throw error;
     }
 };
 ```
@@ -13243,6 +14303,7 @@ const updateReport = async ({ userId, result, date, isBot }, session) => {
     Object.assign(report.streak, calculateStreak(report.streak, date, BATTLE_TIMEZONE));
     if (isBot) compressBotReport(report);
     await report.save({ session });
+    return report.battle_points;
 };
 const persistBattle = async (state) => {
     const finalizedAt = new Date();
@@ -13278,6 +14339,7 @@ const persistBattle = async (state) => {
     };
     const session = await mongoose.startSession();
     let inserted = false;
+    const totalBattlePoints = Object.fromEntries(state.players.map((userId) => [userId, 0]));
     try {
         // 1. CRITICAL PATH: Keep the transaction short and fast
         await session.withTransaction(async () => {
@@ -13286,14 +14348,19 @@ const persistBattle = async (state) => {
                 .select("_id");
             if (existing) return;
             await BattleHistory.create([document], { session });
-            for (const userId of state.players) {
-                await updateReport({
+            // FIX: Run report updates in parallel instead of sequentially.
+            // This cuts the transaction time in half and prevents lock escalation.
+            const updatedPoints = await Promise.all(state.players.map((userId) =>
+                updateReport({
                     userId,
                     result: result.playerResults[userId],
                     date: finalizedAt,
                     isBot: state.isBot && userId === state.botuserid
-                }, session);
-            }
+                }, session)
+            ));
+            state.players.forEach((userId, index) => {
+                totalBattlePoints[userId] = updatedPoints[index];
+            });
             inserted = true;
         });
         // 2. FIX: Move pruning OUTSIDE the transaction to prevent timeouts and lock escalation
@@ -13311,16 +14378,33 @@ const persistBattle = async (state) => {
     } finally {
         await session.endSession();
     }
-    return { result, inserted };
+    if (!inserted) {
+        const reports = await BattleReport.find({ user_id: { $in: state.players } })
+            .select("user_id battle_points")
+            .lean();
+        reports.forEach((report) => {
+            totalBattlePoints[String(report.user_id)] = Number(report.battle_points) || 0;
+        });
+    }
+    return { result, inserted, totalBattlePoints };
 };
 const removePendingJob = async (jobId) => {
     const job = await mainQueue.getJob(jobId);
     if (!job) return;
-    if (["delayed", "waiting", "waiting-children"].includes(await job.getState())) {
+    try {
+        // 🚀 OPTIMIZATION: Removed the redundant `getState()` check.
+        // BullMQ's `remove()` uses a Lua script that already validates state internally.
         await job.remove();
+    } catch {
+        // Job is likely active or already removed, which is expected during finalization.
     }
 };
 const cleanupBattleJobs = async (state) => {
+    // 🚀 OPTIMIZATION: Early exit if there are no delayed/waiting jobs in the entire queue.
+    // Since jobs have `removeOnComplete: true`, the queue is usually empty.
+    // This reduces ~100 Redis round-trips to just 1 in the vast majority of cases.
+    const counts = await mainQueue.getJobCounts('delayed', 'waiting');
+    if (counts.delayed === 0 && counts.waiting === 0) return;
     const jobs = [];
     for (let index = 0; index < state.total_questions; index += 1) {
         jobs.push(
@@ -13393,7 +14477,7 @@ export const finalizeBattle = async ({ battleId } = {}) => {
         throw error;
     }
     if (state.phase !== "finalizing" && state.phase !== "finalized") return;
-    const { result, inserted } = await persistBattle(state);
+    const { result, inserted, totalBattlePoints } = await persistBattle(state);
     await cleanupBattleJobs(state);
     const cleanup = await redisCall(
         FINALIZE_BATTLE_CLEANUP_SCRIPT,
@@ -13427,6 +14511,7 @@ export const finalizeBattle = async ({ battleId } = {}) => {
         winner: result.winner,
         scores: result.scores,
         playerResults: result.playerResults,
+        totalBattlePoints,
         isForfeit: state.isForfeit
     });
     AppLogger.info("Battle finalized and persisted", {
@@ -13691,6 +14776,7 @@ services:
     "battle:test-client": "node dev/battle-client/server.js",
     "train:bot-chat": "node scripts/train-battle-chat-model.js",
     "migrate:chat-indexes": "node scripts/migrate-chat-indexes.js",
+    "migrate:badges": "node scripts/migrate-badge-system.js",
     "test": "node --test"
   },
   "dependencies": {

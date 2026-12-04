@@ -4,6 +4,27 @@ import { BATTLE_ANSWER_KEYS, BATTLE_BOT_POOL_KEY } from "./battle.constants.js";
 const LUA_ANSWER_KEYS = BATTLE_ANSWER_KEYS.map((answer) => `'${answer}'`).join(", ");
 const userKey = (kind, userId) => `battle:user:${userId}:${kind}`;
 
+// 🚀 OPTIMIZATION: Shared Lua helper. The scripts below ALREADY decode the full
+// battle state, so they can hand back the tiny routing metadata directly.
+// This removes a full-state GET + JSON.parse from Node on every answer,
+// every chat message and every disconnect. No new keys, no TTL/eviction risk.
+const LUA_BATTLE_META = `
+local function battleMeta(state)
+    local players = state.players
+    if type(players) ~= 'table' then players = {} end
+    return cjson.encode({
+        players = players,
+        isBot = state.isBot == true,
+        botuserid = state.botuserid or cjson.null,
+        phase = state.phase,
+        current_index = tonumber(state.current_index),
+        total_questions = tonumber(state.total_questions),
+        answered_count = tonumber(state.answered_count or 0),
+        bot_can_proactively_chat = state.bot_can_proactively_chat == true
+    })
+end
+`;
+
 export const BATTLE_KEYS = Object.freeze({
     queue: (subjectCode, chapter) =>
         `battle:queue:${encodeURIComponent(subjectCode)}:${chapter}`,
@@ -50,7 +71,6 @@ local requesterSocket = redis.call('GET', keyPrefix .. userId .. ':socket')
 local requesterLock = redis.call('GET', keyPrefix .. userId .. ':socket-lock')
 local requesterProfile = redis.call('GET', keyPrefix .. userId .. ':profile')
 local requesterProfileOk, requesterProfileData = pcall(cjson.decode, requesterProfile or '')
-
 if not requesterSocket or requesterLock ~= requesterSocket then return {'OFFLINE'} end
 if redis.call('GET', keyPrefix .. userId .. ':room') then return {'IN_BATTLE'} end
 local existingMarker = redis.call('GET', keyPrefix .. userId .. ':waiting')
@@ -62,7 +82,6 @@ if not requesterProfileOk or requesterProfileData._id ~= userId or
     type(requesterProfileData.username) ~= 'string' then
     return {'PROFILE_MISSING'}
 end
-
 while true do
     local candidates = redis.call('ZRANGE', KEYS[1], 0, 0)
     if #candidates == 0 then break end
@@ -106,7 +125,6 @@ while true do
         end
     end
 end
-
 redis.call('SET', keyPrefix .. userId .. ':waiting', marker, 'EX', queueTtl)
 if requestId ~= '' then redis.call('SET', KEYS[3], requestId, 'EX', queueTtl) end
 redis.call('ZADD', KEYS[1], tonumber(ARGV[7]), userId)
@@ -174,7 +192,6 @@ redis.call('EXPIRE', KEYS[3], ARGV[3])
 return 1
 `;
 
-
 export const RELEASE_SOCKET_SCRIPT = `
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
 if redis.call('GET', KEYS[2]) == ARGV[1] then redis.call('DEL', KEYS[2]) end
@@ -198,7 +215,11 @@ redis.call('ZREM', KEYS[3], ARGV[2])
 return 1
 `;
 
+// 🚀 OPTIMIZATION: Returns routing metadata as a 6th element on OK/DUPLICATE.
+// Battle state schema is UNCHANGED, so scoring, finalization and BattleHistory
+// persistence keep reading exactly the same document as before.
 export const SUBMIT_BATTLE_ANSWER_SCRIPT = `
+${LUA_BATTLE_META}
 local raw = redis.call('GET', KEYS[1])
 if not raw then return {'MISSING'} end
 local ok, state = pcall(cjson.decode, raw)
@@ -230,7 +251,7 @@ local answers = state.players_answers[userId]
 if answers[indexKey] ~= nil then
     local previousAnswer = answers[indexKey]
     local previousCorrect = previousAnswer == question.answer
-    return {'DUPLICATE', tostring(state.answered_count or 0), tostring(#state.players), previousCorrect and '1' or '0', question.answer}
+    return {'DUPLICATE', tostring(state.answered_count or 0), tostring(#state.players), previousCorrect and '1' or '0', question.answer, battleMeta(state)}
 end
 local elapsed = math.max(0, (now - tonumber(state.round_started_at)) / 1000)
 if elapsed > timeout then return {'TIME_EXPIRED'} end
@@ -243,7 +264,49 @@ local correct = answer == question.answer
 if correct then state.scores[userId] = tonumber(state.scores[userId] or 0) + 1 end
 state.answered_count = tonumber(state.answered_count or 0) + 1
 redis.call('SET', KEYS[1], cjson.encode(state), 'EX', questionTtl)
-return {'OK', tostring(state.answered_count), tostring(#state.players), correct and '1' or '0', question.answer}
+return {'OK', tostring(state.answered_count), tostring(#state.players), correct and '1' or '0', question.answer, battleMeta(state)}
+`;
+
+// 🚀 OPTIMIZATION: Lightweight metadata reader. Transfers ~200 bytes instead of
+// the whole payload (questions, options, images, answer maps) when the caller
+// only needs the player list / bot routing flags.
+// ARGV[1] = question index as a string, or '' to skip the question projection.
+export const BATTLE_META_SCRIPT = `
+local raw = redis.call('GET', KEYS[1])
+if not raw then return {'MISSING'} end
+local ok, state = pcall(cjson.decode, raw)
+if not ok or type(state) ~= 'table' or type(state.players) ~= 'table' then
+    return {'CORRUPT'}
+end
+local meta = {
+    players = state.players,
+    isBot = state.isBot == true,
+    botuserid = state.botuserid or cjson.null,
+    phase = state.phase,
+    current_index = tonumber(state.current_index),
+    total_questions = tonumber(state.total_questions),
+    answered_count = tonumber(state.answered_count or 0),
+    bot_can_proactively_chat = state.bot_can_proactively_chat == true
+}
+if ARGV[1] ~= '' then
+    local index = tonumber(ARGV[1])
+    local questions = state.questions
+    if type(questions) ~= 'table' then questions = {} end
+    local question = questions[index + 1]
+    if type(question) == 'table' and type(question.options) == 'table' then
+        meta.question = { answer = question.answer, options_count = #question.options }
+    else
+        meta.question = cjson.null
+    end
+    local plan = state.bot_correct_question_indexes
+    if type(plan) ~= 'table' then plan = {} end
+    local correct = false
+    for _, value in ipairs(plan) do
+        if tonumber(value) == index then correct = true end
+    end
+    meta.bot_answer_correctly = correct
+end
+return {'OK', cjson.encode(meta)}
 `;
 
 export const TIMEOUT_BATTLE_ROUND_SCRIPT = `
@@ -351,24 +414,39 @@ export const FINALIZE_BATTLE_CLEANUP_SCRIPT = `
 local raw = redis.call('GET', KEYS[1])
 if not raw then return {'MISSING'} end
 local ok, state = pcall(cjson.decode, raw)
-if not ok or type(state) ~= 'table' then return {'CORRUPT'} end
-local botId = state.botuserid or ''
-for i = 2, 3 do
-    if redis.call('GET', KEYS[i]) == ARGV[1] then redis.call('DEL', KEYS[i]) end
+if not ok or type(state) ~= 'table' or type(state.players) ~= 'table' then
+    return {'CORRUPT'}
 end
-for i = 4, 5 do
-    local reference = redis.call('GET', KEYS[i])
-    if reference and string.sub(reference, 1, string.len(ARGV[3])) == ARGV[3] then
-        redis.call('DEL', KEYS[i])
+if state.phase ~= 'finalizing' and state.phase ~= 'finalized' then
+    return {'NOT_FINALIZING'}
+end
+local playerCount = #state.players
+if playerCount < 1 or #KEYS ~= 6 + (playerCount * 2) then
+    return {'CORRUPT'}
+end
+local botId = state.botuserid or ''
+for i = 1, playerCount do
+    local roomKey = KEYS[i + 1]
+    if redis.call('GET', roomKey) == ARGV[1] then
+        redis.call('DEL', roomKey)
     end
 end
-redis.call('DEL', KEYS[7])
-redis.call('DEL', KEYS[8])
-redis.call('DEL', KEYS[9])
-redis.call('DEL', KEYS[10])
-if state.isBot and botId ~= '' then redis.call('SADD', KEYS[6], botId) end
+local forfeitKeysStart = playerCount + 2
+for i = 1, playerCount do
+    local forfeitKey = KEYS[forfeitKeysStart + i - 1]
+    local reference = redis.call('GET', forfeitKey)
+    if reference and string.sub(reference, 1, string.len(ARGV[3])) == ARGV[3] then
+        redis.call('DEL', forfeitKey)
+    end
+end
+local botPoolKey = KEYS[(playerCount * 2) + 2]
+if state.isBot and botId ~= '' then redis.call('SADD', botPoolKey, botId) end
+for i = 1, 4 do
+    redis.call('DEL', KEYS[(playerCount * 2) + 2 + i])
+end
 state.phase = 'finalized'
 redis.call('SET', KEYS[1], cjson.encode(state), 'EX', ARGV[2])
+redis.call('SREM', 'battle:active:ids', ARGV[1])
 return {'OK', botId}
 `;
 
@@ -452,7 +530,10 @@ redis.call('EXPIRE', KEYS[2], ARGV[4])
 return {'OK', message}
 `;
 
+// 🚀 OPTIMIZATION: Returns routing metadata as a 3rd element on OK, so the chat
+// socket handler no longer needs a second full-state GET + JSON.parse.
 export const BATTLE_CHAT_SCRIPT = `
+${LUA_BATTLE_META}
 local raw = redis.call('GET', KEYS[1])
 if not raw then return {'MISSING'} end
 local ok, state = pcall(cjson.decode, raw)
@@ -488,7 +569,7 @@ redis.call('EXPIRE', KEYS[2], ARGV[9])
 if clientMessageId ~= '' then
     redis.call('SET', KEYS[5], message, 'EX', ARGV[9])
 end
-return {'OK', message}
+return {'OK', message, battleMeta(state)}
 `;
 
 export const MATCH_WITH_BOT_SCRIPT = `
@@ -509,7 +590,6 @@ end
 local profileOk, profileData = pcall(cjson.decode, profile)
 if not profileOk or profileData._id ~= userId then return {'PROFILE_MISSING'} end
 if redis.call('GET', keyPrefix .. userId .. ':room') then return {'IN_BATTLE'} end
-
 local botId
 local availableBots = redis.call('SCARD', KEYS[3])
 for attempt = 1, availableBots do
@@ -602,26 +682,22 @@ export const CANCEL_MATCHMAKING_SCRIPT = `
 local battleId = redis.call('GET', KEYS[2])
 local requestId = ARGV[2]
 local currentRequestId = redis.call('GET', KEYS[6])
-redis.call('SET', KEYS[5], '1', 'EX', ARGV[3])
 if battleId then
     local matchedRequestId = redis.call('GET', KEYS[7])
     if matchedRequestId ~= requestId then return {'MATCHED', battleId} end
-
     local payloadKey = 'battle:' .. battleId .. ':payload'
     local raw = redis.call('GET', payloadKey)
     if raw then
         local ok, state = pcall(cjson.decode, raw)
-        if ok and type(state) == 'table' and
-            (state.phase == 'finalizing' or state.phase == 'finalized') then
-            return {'MATCHED', battleId}
-        end
+        if not ok or type(state) ~= 'table' then return {'CORRUPT', battleId} end
+        if state.phase ~= 'starting' then return {'MATCHED', battleId} end
     end
-
     local opponentId = redis.call('GET', KEYS[8])
-    if not opponentId then return {'MATCHED', battleId} end
+    if not opponentId then return {'CORRUPT', battleId} end
     local opponentRequestId = redis.call('GET', 'battle:user:' .. opponentId .. ':match-request') or ''
     local isBot = redis.call('GET', KEYS[9]) == '1'
     local botId = isBot and opponentId or ''
+    redis.call('SET', KEYS[5], '1', 'EX', ARGV[3])
     redis.call('SET', 'battle:' .. battleId .. ':cancelled', requestId, 'EX', ARGV[3])
     if redis.call('GET', KEYS[2]) == battleId then redis.call('DEL', KEYS[2]) end
     if redis.call('GET', 'battle:user:' .. opponentId .. ':room') == battleId then
@@ -635,24 +711,27 @@ if battleId then
         'battle:user:' .. opponentId .. ':search-request'
     )
     redis.call('DEL', payloadKey)
+    redis.call('SREM', 'battle:active:ids', battleId)
     if isBot then redis.call('SADD', KEYS[10], botId) end
     return {'MATCH_CANCELLED', battleId, opponentId, opponentRequestId, isBot and '1' or '0'}
 end
 if currentRequestId and currentRequestId ~= requestId then
     return {'STALE', currentRequestId}
 end
-
 local marker = redis.call('GET', KEYS[1])
 local botJobId = redis.call('GET', KEYS[4]) or ''
 local noOpponentJobId = redis.call('GET', KEYS[3]) or ''
+local queue
+if marker then
+    local delimiter = string.find(marker, '|', 1, true)
+    if not delimiter or delimiter == 1 then return {'INVALID_MARKER'} end
+    queue = string.sub(marker, 1, delimiter - 1)
+end
+redis.call('SET', KEYS[5], '1', 'EX', ARGV[3])
 if not marker then
     redis.call('DEL', KEYS[3], KEYS[4], KEYS[6])
     return {'IDLE', botJobId, noOpponentJobId}
 end
-
-local delimiter = string.find(marker, '|', 1, true)
-if not delimiter then return {'INVALID_MARKER'} end
-local queue = string.sub(marker, 1, delimiter - 1)
 redis.call('ZREM', queue, ARGV[1])
 redis.call('DEL', KEYS[1], KEYS[3], KEYS[4], KEYS[6])
 return {'CANCELLED', botJobId, noOpponentJobId}

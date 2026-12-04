@@ -3,6 +3,7 @@
 
 import { useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import Image from "next/image";
 import Link from "next/link";
 import {
     ArrowLeft,
@@ -119,11 +120,8 @@ export default function ResetPasswordPage() {
 
                 {/* Branding */}
                 <div className="mb-8 flex items-center gap-2.5">
-                    <span
-                        aria-hidden="true"
-                        className="grid h-11 w-11 place-items-center rounded-2xl bg-gradient-to-br from-brass-200 to-brass-400 font-serif text-2xl font-bold text-ink-950 shadow-lg shadow-brass-400/15"
-                    >
-                        K
+                    <span className="relative grid h-11 w-11 place-items-center overflow-hidden rounded-2xl shadow-lg shadow-lime-300/10">
+                        <Image src="/logo.webp" alt="" aria-hidden="true" width={780} height={756} sizes="80px" className="absolute left-1/2 top-1/2 h-[180%] w-[180%] max-w-none -translate-x-1/2 -translate-y-1/2 object-cover"/>
                     </span>
 
                     <span className="text-lg font-semibold tracking-wide text-white">

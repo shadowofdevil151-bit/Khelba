@@ -60,7 +60,11 @@ export function AuthProvider({ children }) {
         if (next) sessionStorage.setItem("auth:next", next);
         return body.data;
     };
-    const logout = async () => { await api("/auth/logout", { method: "POST" }).catch(() => { }); tokenStore.clear(); setUser(null); };
+    const logout = async ({ server = true } = {}) => {
+        if (server) await api("/auth/logout", { method: "POST" });
+        tokenStore.clear();
+        setUser(null);
+    };
     const googleLogin = () => { window.location.href = `${API_ORIGIN}/api/v1/auth/google`; };
     return <AuthContext.Provider value={{ user, setUser, ready, authUnavailable, retryAuth: restoreSession, login, logout, googleLogin }}>{children}</AuthContext.Provider>;
 }

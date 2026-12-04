@@ -1,6 +1,28 @@
 import mongoose from "mongoose";
 import { dbConfig } from "../src/config/env.js";
 import { Chat } from "../src/models/chat.model.js";
+import { Message } from "../src/models/chat.model.js";
+
+const messageCollection = Message.collection;
+const messageIndexes = await messageCollection.indexes();
+
+const hasChatHistoryIndex = messageIndexes.some(
+    (index) =>
+        index.key &&
+        index.key.chatKey === 1 &&
+        index.key.createdAt === -1
+);
+
+if (!hasChatHistoryIndex) {
+    console.info("Creating compound index on Message collection...");
+    await messageCollection.createIndex(
+        { chatKey: 1, createdAt: -1 },
+        { name: "chatKey_1_createdAt_-1" }
+    );
+    console.info("Message compound index created successfully.");
+} else {
+    console.info("Message compound index already exists.");
+}
 
 const isSingleFieldIndex = (index, field) => {
     const entries = Object.entries(index.key || {});

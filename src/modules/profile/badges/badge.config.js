@@ -6,6 +6,29 @@ export const BADGE_SLUGS = Object.freeze({
   DEADEYE: "DeadEye",
 });
 
+export const BADGE_CODE_BY_SLUG = Object.freeze({
+  [BADGE_SLUGS.ARCHITECT]: "ARCHITECT",
+  [BADGE_SLUGS.KING]: "KING",
+  [BADGE_SLUGS.BUTCHER]: "KILLER",
+  [BADGE_SLUGS.DEADEYE]: "DEADEYE",
+  [BADGE_SLUGS.TITAN]: "TITAN",
+});
+
+export const BADGE_PRIORITY_ORDER = Object.freeze([
+  BADGE_SLUGS.ARCHITECT,
+  BADGE_SLUGS.KING,
+  BADGE_SLUGS.BUTCHER,
+  BADGE_SLUGS.DEADEYE,
+  BADGE_SLUGS.TITAN,
+]);
+
+export const COMPETITIVE_BADGE_PRIORITY = Object.freeze([
+  BADGE_SLUGS.KING,
+  BADGE_SLUGS.BUTCHER,
+  BADGE_SLUGS.DEADEYE,
+  BADGE_SLUGS.TITAN,
+]);
+
 export const EVALUATION_METRICS = Object.freeze({
   SYSTEM: "system",
   SCORE: "score",
@@ -47,7 +70,7 @@ export const DEFAULT_BADGE_DEFINITIONS = Object.freeze([
     maxHolders: 1,
     evaluationMetric: EVALUATION_METRICS.WIN,
     evaluationProcess:
-      "Most match wins within the rolling last 7 days (Asia/Dhaka).",
+      "Most unique opponents defeated within the rolling last 7 days (Asia/Dhaka).",
   },
   {
     badgeSlug: BADGE_SLUGS.TITAN,

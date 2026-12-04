@@ -26,6 +26,16 @@ test("duplicate stored relations resolve to the latest state and one friend entr
     ).friendStatus, "none");
 });
 
+test("friend id collection ignores corrupt missing references", () => {
+    assert.deepEqual(uniqueFriendIds([
+        { user: "valid-id" },
+        { user: "valid-id" },
+        { user: null },
+        {},
+        { user: {} }
+    ]), ["valid-id"]);
+});
+
 test("friendship status treats an accepted relation on either side as friends", () => {
     assert.deepEqual(
         resolveFriendStatus(null, { status: "accepted" }, "viewer", "target"),

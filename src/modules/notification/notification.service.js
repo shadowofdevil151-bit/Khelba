@@ -4,6 +4,8 @@ import { Notification } from "../../models/notification.model.js";
 import { User } from "../../models/user.model.js";
 import { getNotificationNamespace } from "../../socket/index.js";
 import { redis } from "../../config/redis.js";
+import { AppLogger } from "../../utils/logger.js";
+import { relationFrom, resolveFriendStatus } from "../user/friendship.utils.js";
 
 const trimSeen = async (recipient) => {
     const seen = await Notification.find({ recipient, seen: true })
@@ -27,6 +29,55 @@ const enrichChatPayload = async (payload) => {
             : (sender?.avatar?.url ?? null)
     };
 };
+
+async function removeStaleFriendRequestNotifications(notifications) {
+    const requestNotifications = notifications.filter((item) =>
+        item.type === "friend_request" && item.actor
+    );
+    if (!requestNotifications.length) return new Set();
+
+    const userIds = [...new Set(requestNotifications.flatMap((item) => [
+        String(item.recipient),
+        String(item.actor)
+    ]))].filter((id) => mongoose.Types.ObjectId.isValid(id));
+    const users = await User.find({ _id: { $in: userIds }, status: "ACTIVE" })
+        .select("_id friends")
+        .lean();
+    const usersById = new Map(users.map((user) => [String(user._id), user]));
+    const staleIds = [];
+
+    for (const notification of requestNotifications) {
+        const recipientId = String(notification.recipient);
+        const requesterId = String(notification.actor);
+        const recipient = usersById.get(recipientId);
+        const requester = usersById.get(requesterId);
+        const status = recipient && requester
+            ? resolveFriendStatus(
+                relationFrom(recipient.friends, requesterId),
+                relationFrom(requester.friends, recipientId),
+                recipientId,
+                requesterId
+            )
+            : null;
+        if (status?.friendshipStatus !== "pending_in") staleIds.push(notification._id);
+    }
+
+    if (!staleIds.length) return new Set();
+    await Notification.deleteMany({ _id: { $in: staleIds } });
+    try {
+        const namespace = getNotificationNamespace();
+        for (const id of staleIds) {
+            const notification = requestNotifications.find((item) => String(item._id) === String(id));
+            if (notification) namespace.to(String(notification.recipient)).emit("notification:deleted", String(id));
+        }
+    } catch (error) {
+        AppLogger.warn("Stale friend request notifications were removed but socket delivery failed.", {
+            component: "notifications",
+            error: error.message
+        });
+    }
+    return new Set(staleIds.map(String));
+}
 
 export const NotificationService = {
     async resolveFriendBattleRequest(requestId, requesterId, type, reason) {
@@ -55,58 +106,66 @@ export const NotificationService = {
     },
     async create({ recipient, actor = null, type, payload = {} }) {
         if (type === "friend_chat" && payload.senderId) {
-            const existing = await Notification.findOne({
-                recipient,
-                type,
-                "payload.senderId": String(payload.senderId)
-            }).sort({ createdAt: -1 });
+            const enrichedPayload = await enrichChatPayload(payload);
 
-            if (existing) {
-                if (existing.seen || existing.seenAt) {
-                    let senderName = payload.senderName;
-                    let senderAvatar = payload.senderAvatar;
-                    if (!senderName || senderAvatar === undefined) {
-                        const sender = await User.findById(payload.senderId).select("username avatar").lean();
-                        if (sender) {
-                            senderName = senderName || sender.username || null;
-                            senderAvatar = senderAvatar !== undefined ? senderAvatar : (sender.avatar?.url || null);
+            // 🚀 OPTIMIZATION: Use findOneAndUpdate with an aggregation pipeline to avoid 
+            // document hydration, Mongoose validation, and hooks. 
+            // This updates the notification atomically in the database and fixes a bug where 
+            // rapid messages wouldn't bubble the notification to the top if it was already unseen.
+            const updated = await Notification.findOneAndUpdate(
+                {
+                    recipient,
+                    type,
+                    "payload.senderId": String(payload.senderId)
+                },
+                [
+                    {
+                        $set: {
+                            seen: false,
+                            seenAt: null,
+                            createdAt: new Date(), // Always bubble to top on new message
+                            payload: {
+                                $mergeObjects: ["$payload", enrichedPayload] // Merge directly in MongoDB
+                            }
                         }
                     }
-                    const enrichedPayload = { ...payload, senderName, senderAvatar };
-                    existing.seen = false;
-                    existing.seenAt = null;
-                    existing.createdAt = new Date();   // bubble to top of list
-                    existing.payload = { ...existing.payload, ...enrichedPayload };
-                    await existing.save();
-                    try {
-                        getNotificationNamespace()
-                            .to(String(recipient))
-                            .emit("notification:new", existing.toObject());
-                    } catch { /* best effort */ }
-                }
-                return existing;
+                ],
+                { new: true, sort: { createdAt: -1 } }
+            ).lean();
+
+            if (updated) {
+                try {
+                    getNotificationNamespace()
+                        .to(String(recipient))
+                        .emit("notification:new", updated);
+                } catch { /* best effort */ }
+                return updated;
             }
 
+            // If no existing notification was found, create a new one
             const _id = chatNotificationId(recipient, payload.senderId);
             let result;
             try {
                 result = await Notification.updateOne(
                     { _id },
-                    { $setOnInsert: { _id, recipient, actor, type, payload: await enrichChatPayload(payload) } },
+                    { $setOnInsert: { _id, recipient, actor, type, payload: enrichedPayload } },
                     { upsert: true }
                 );
             } catch (error) {
                 if (error?.code !== 11000) throw error;
             }
-            const notification = await Notification.findById(_id);
+            const notification = await Notification.findById(_id).lean();
             if (!notification) throw new Error("Chat notification could not be persisted.");
             if (!result?.upsertedCount) return notification;
+
             await trimSeen(recipient);
             try {
-                getNotificationNamespace().to(String(recipient)).emit("notification:new", notification.toObject());
+                getNotificationNamespace().to(String(recipient)).emit("notification:new", notification);
             } catch { /* socket delivery is best effort; MongoDB is the source of truth */ }
             return notification;
         }
+
+        // Non-chat notifications remain exactly the same
         const notification = await Notification.create({ recipient, actor, type, payload });
         await trimSeen(recipient);
         try {
@@ -132,61 +191,82 @@ export const NotificationService = {
     async list(recipient) {
         const items = await Notification.find({ recipient }).sort({ createdAt: -1 }).limit(100).lean();
         const chatSenders = new Set();
+        const friendRequestActors = new Set();
         const deduplicated = items.filter((item) => {
-            if (item.type !== "friend_chat") return true;
-            const senderId = String(item.payload?.senderId || item.actor || "");
-            if (!senderId || chatSenders.has(senderId)) return false;
-            chatSenders.add(senderId);
+            if (item.type === "friend_chat") {
+                const senderId = String(item.payload?.senderId || item.actor || "");
+                if (!senderId || chatSenders.has(senderId)) return false;
+                chatSenders.add(senderId);
+            } else if (item.type === "friend_request") {
+                const actorId = String(item.actor || "");
+                if (!actorId || friendRequestActors.has(actorId)) return false;
+                friendRequestActors.add(actorId);
+            }
             return true;
         });
+        let staleFriendRequestIds = new Set();
+        try {
+            staleFriendRequestIds = await removeStaleFriendRequestNotifications(deduplicated);
+        } catch (error) {
+            AppLogger.error("Could not reconcile friend request notifications.", error, {
+                component: "notifications",
+                recipientId: String(recipient)
+            });
+        }
         // src/modules/notification/notification.service.js (Replace the return Promise.all block in list method)
         const battleRequestItems = deduplicated.filter(
             (item) => item.type === "friend_battle_request" && item.payload?.requestId
         );
-        const otherItems = deduplicated.filter(
-            (item) => !(item.type === "friend_battle_request" && item.payload?.requestId)
-        );
-
         if (battleRequestItems.length > 0) {
-            // 1. Batch Redis checks using Pipeline (1 network trip)
-            const pipeline = redis.pipeline();
-            for (const item of battleRequestItems) {
-                pipeline.exists(`battle:friend-request:${item.payload.requestId}`);
-            }
-            const results = await pipeline.exec();
+            try {
+                const pipeline = redis.pipeline();
+                for (const item of battleRequestItems) {
+                    pipeline.exists(`battle:friend-request:${item.payload.requestId}`);
+                }
+                const results = await pipeline.exec();
+                if (!Array.isArray(results) || results.length !== battleRequestItems.length) {
+                    throw new Error("Redis returned an incomplete friend battle expiry check.");
+                }
+                const bulkUpdates = [];
+                for (let i = 0; i < battleRequestItems.length; i++) {
+                    const item = battleRequestItems[i];
+                    const [error, activeValue] = results[i] || [];
 
-            // 2. Prepare bulk DB updates for expired requests
-            const bulkUpdates = [];
-            for (let i = 0; i < battleRequestItems.length; i++) {
-                const item = battleRequestItems[i];
-                const isActive = results[i][1] === 1;
-
-                if (!isActive) {
-                    bulkUpdates.push({
-                        updateOne: {
-                            filter: { _id: item._id },
-                            update: {
-                                $set: {
-                                    type: "friend_battle_abandoned",
-                                    "payload.abandoned": true,
-                                    "payload.terminalReason": "expired"
+                    if (error) {
+                        AppLogger.warn("Could not check a friend battle invitation expiry in Redis.", {
+                            component: "notifications",
+                            requestId: String(item.payload.requestId),
+                            error: error.message
+                        });
+                        continue;
+                    }
+                    if (Number(activeValue) !== 1) {
+                        bulkUpdates.push({
+                            updateOne: {
+                                filter: { _id: item._id },
+                                update: {
+                                    $set: {
+                                        type: "friend_battle_abandoned",
+                                        "payload.abandoned": true,
+                                        "payload.terminalReason": "expired"
+                                    }
                                 }
                             }
-                        }
-                    });
-                    // Mutate the item in memory for the response
-                    item.type = "friend_battle_abandoned";
-                    item.payload = { ...item.payload, abandoned: true, terminalReason: "expired" };
+                        });
+                        item.type = "friend_battle_abandoned";
+                        item.payload = { ...item.payload, abandoned: true, terminalReason: "expired" };
+                    }
                 }
-            }
-
-            // 3. Execute all DB updates in one batch
-            if (bulkUpdates.length > 0) {
-                await Notification.bulkWrite(bulkUpdates);
+                if (bulkUpdates.length) await Notification.bulkWrite(bulkUpdates);
+            } catch (error) {
+                AppLogger.warn("Friend battle invitations could not be checked; returning persisted notifications.", {
+                    component: "notifications",
+                    error: error.message
+                });
             }
         }
 
-        return otherItems.concat(battleRequestItems);
+        return deduplicated.filter((item) => !staleFriendRequestIds.has(String(item._id)));
     },
     async markSeen(recipient, ids = null) {
         const filter = { recipient };

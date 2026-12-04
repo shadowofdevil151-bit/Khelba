@@ -179,6 +179,7 @@ function ChatThread({ userId, otherUser, onBack, onSelectUser }) {
 
 function UserProfileCard({ user, onStartChat, onFriendAction, onBack }) {
     const [error, setError] = useState("");
+    const [pending, setPending] = useState(false);
     const name = user?.username || user?.profile?.username || "শিক্ষার্থী";
     const statuses = [user?.friendStatus, user?.friendshipStatus, user?.status];
     const friendStatus = statuses.some((status) => status === "friends" || status === "accepted")
@@ -190,20 +191,25 @@ function UserProfileCard({ user, onStartChat, onFriendAction, onBack }) {
                 : "none";
     const runFriendAction = async (status) => {
         setError("");
-        const successful = await onFriendAction?.(user, status);
-        if (!successful) setError("বন্ধুত্বের অনুরোধটি সম্পন্ন করা যায়নি।");
+        setPending(true);
+        try {
+            const successful = await onFriendAction?.(user, status);
+            if (!successful) setError("বন্ধুত্বের অনুরোধটি সম্পন্ন করা যায়নি।");
+        } finally {
+            setPending(false);
+        }
     };
     return <div className="relative flex flex-1 flex-col items-center justify-start overflow-y-auto p-6 pt-16 text-center md:justify-center md:rounded-2xl md:border md:border-white/10 md:bg-[#191c23] md:p-8 md:pt-8">
         <button type="button" onClick={onBack} className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-paper/85 md:hidden"><ArrowLeft aria-hidden="true" size={14}/> ফিরে যান</button>
-        <UserAvatar user={user?.profile || user} size="xl" className="rounded-3xl"/>
+        <UserAvatar user={user} size="xl" className="rounded-3xl"/>
         <h2 className="mt-5 max-w-[215px] truncate text-lg font-extrabold text-white md:max-w-none md:text-2xl md:font-semibold">@{name}</h2>
         <span className="mt-2 rounded-full bg-white/5 px-3 py-1 text-xs text-zinc-400">{user?.profile?.education_stream || "শিক্ষার্থী"}</span>
         {error && <p className="mt-4 text-sm text-rose-300">{error}</p>}
         <div className="mt-6 flex w-full max-w-xs flex-col gap-2.5 md:max-w-none md:flex-row md:flex-wrap md:gap-2">
             {friendStatus === "friends" && <button type="button" onClick={() => onStartChat(user._id, user)} className="social-btn-primary min-h-11 w-full md:min-h-0 md:w-auto">Message</button>}
-            {friendStatus === "none" && <button type="button" onClick={() => runFriendAction("none")} className="social-btn-primary min-h-11 w-full md:min-h-0 md:w-auto">বন্ধু যোগ করুন</button>}
+            {friendStatus === "none" && <button type="button" disabled={pending} onClick={() => runFriendAction("none")} className="social-btn-primary min-h-11 w-full disabled:cursor-wait disabled:opacity-60 md:min-h-0 md:w-auto">{pending ? "অনুরোধ পাঠানো হচ্ছে…" : "বন্ধু যোগ করুন"}</button>}
             {friendStatus === "pending_sent" && <button type="button" disabled className="social-btn-ghost min-h-11 w-full cursor-not-allowed opacity-60 md:min-h-0 md:w-auto">অনুরোধ পাঠানো হয়েছে</button>}
-            {friendStatus === "pending_received" && <button type="button" className="social-btn-success min-h-11 w-full md:min-h-0 md:w-auto" onClick={() => runFriendAction("pending_received")}>অনুরোধ গ্রহণ করুন</button>}
+            {friendStatus === "pending_received" && <button type="button" disabled={pending} className="social-btn-success min-h-11 w-full disabled:cursor-wait disabled:opacity-60 md:min-h-0 md:w-auto" onClick={() => runFriendAction("pending_received")}>{pending ? "গ্রহণ করা হচ্ছে…" : "অনুরোধ গ্রহণ করুন"}</button>}
             {friendStatus === "friends" && <button type="button" onClick={() => runFriendAction("friends")} className="social-btn-ghost min-h-11 w-full text-emerald-300 md:min-h-0 md:w-auto">বন্ধু ✓</button>}
             <Link href={`/profile/${user._id}`} className="social-btn-ghost min-h-11 w-full md:min-h-0 md:w-auto">View full profile</Link>
         </div>

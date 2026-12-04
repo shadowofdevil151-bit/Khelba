@@ -54,3 +54,76 @@ repomix-frontend.xml
 repomix-backend.xml
 responsive/
 social-backend.xml
+
+
+# ============================================================
+# SECRETS — NEVER COMMIT (these are what kill you on GitHub)
+# ============================================================
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+backend-context.md
+
+# ============================================================
+# DEPENDENCIES & BUILD
+# ============================================================
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# ============================================================
+# GENERATED ML MODEL (regenerated on deploy via train script)
+# NOTE: leading slash = ROOT models/ only. src/models/ (your
+# Mongoose schemas) is NOT ignored and MUST be committed.
+# ============================================================
+/models/
+models/battle-bot-intent.json
+
+# ============================================================
+# FRONTEND (lives in its own repo → Vercel. Keep it OUT of backend)
+# ============================================================
+/frontend/
+
+# ============================================================
+# RUNTIME / PM2 / LOGS
+# ============================================================
+logs/
+*.log
+npm-debug.log*
+pids/
+*.pid
+*.seed
+*.pid.lock
+.pm2/
+.dump.json
+
+# ============================================================
+# DEV-ONLY TOOLING (not needed in production image)
+# ============================================================
+/dev/
+/tmp/
+/temp/
+
+# ============================================================
+# OS / EDITOR JUNK
+# ============================================================
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ============================================================
+# DOCKER LOCAL VOLUMES (if you ever run compose locally)
+# ============================================================
+grafana-data/
+prometheus-data/
+loki-data/
+redis-data/

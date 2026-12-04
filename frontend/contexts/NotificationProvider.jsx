@@ -20,7 +20,8 @@ function uniqueById(items) {
 function mergeNotification(current, item) {
     if (!item) return current;
     const newActor = String(item.actor || item.payload?.senderId || "");
-    const base = item.type === "friend_battle_request" && newActor
+    const deduplicateByActor = ["friend_request", "friend_battle_request"].includes(item.type);
+    const base = deduplicateByActor && newActor
         ? current.filter((existing) => existing.type !== item.type
             || String(existing.actor || existing.payload?.senderId || "") !== newActor)
         : current;
@@ -88,14 +89,21 @@ export function NotificationProvider({ children }) {
         ));
     }, []);
 
+    const clearFriendRequestNotification = useCallback((actorId) => {
+        setItems((current) => current.filter((item) =>
+            !(item.type === "friend_request" && String(item.actor || "") === String(actorId))
+        ));
+    }, []);
+
     const unseenCount = useMemo(() => items.reduce((total, item) => total + (item.seen ? 0 : 1), 0), [items]);
     const value = useMemo(() => ({
         items,
         unseenCount,
         connected,
         markSeen,
-        clearChatNotification
-    }), [items, unseenCount, connected, markSeen, clearChatNotification]);
+        clearChatNotification,
+        clearFriendRequestNotification
+    }), [items, unseenCount, connected, markSeen, clearChatNotification, clearFriendRequestNotification]);
 
     return <NotificationContext.Provider value={value}>{children}</NotificationContext.Provider>;
 }

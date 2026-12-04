@@ -1,0 +1,10 @@
+# Ignore heavy/unnecessary folders for Render build
+test/
+docs/
+monitoring/
+repomix/
+.devcontainer/
+.vscode/
+*.md
+!README.md
+frontend/

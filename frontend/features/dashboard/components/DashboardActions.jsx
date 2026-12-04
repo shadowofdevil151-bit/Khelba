@@ -63,7 +63,7 @@ export default function DashboardActions() {
 
                 </div>
 
-                <div className="flex flex-col gap-5 items-center">
+                <div className="flex flex-col gap-5 items-center sm:items-start">
                     <span className={`relative grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-white/25 bg-white/15 shadow-inner transition-transform duration-300 group-hover:scale-110 sm:bg-black/20 ${index % 2 === 0 ? "group-hover:rotate-[-5deg]" : "group-hover:rotate-[5deg]"}`}>
                         <Icon size={24} />
                         <Marker className="absolute -right-1.5 -top-1.5 rounded-full border border-white/25 bg-black/25 p-0.5 text-white/90" size={15} />

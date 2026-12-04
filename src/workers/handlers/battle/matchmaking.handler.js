@@ -166,6 +166,7 @@ export const matchWithBot = async (
             "EX",
             BATTLE_TTL_SECONDS.BATTLE_STATE
         );
+        await redis.sadd("battle:active:ids", battleId);
         const activated = await redisCall(
             ACTIVATE_MATCH_SCRIPT,
             [

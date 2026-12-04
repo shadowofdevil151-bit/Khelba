@@ -10,7 +10,8 @@ import {
   ensureDefaultBadgeStates,
   evaluateAllAutomaticBadges,
 } from "./badge.evaluator.js";
-import { syncBadgesToRedis } from "./badge.redis.js";
+import { invalidateBadgeCache, syncBadgesToRedis } from "./badge.redis.js";
+import { withBadgeAllocationLock } from "./badge.lock.js";
 
 let scheduledTask = null;
 let isEvaluating = false;
@@ -23,44 +24,66 @@ export async function runDailyBadgeEvaluation({ force = false } = {}) {
 
   isEvaluating = true;
   try {
-    const now = new Date();
-    const todayKey = getDhakaDateKey(now);
+    const lock = await withBadgeAllocationLock(async () => {
+      const now = new Date();
+      const todayKey = getDhakaDateKey(now);
 
-    if (!force) {
-      const autoStates = await BadgeState.find({
-        badgeSlug: { $ne: BADGE_SLUGS.ARCHITECT },
-      })
-        .select("lastEvaluatedDateKey")
-        .lean();
+      if (!force) {
+        const autoStates = await BadgeState.find({
+          badgeSlug: { $ne: BADGE_SLUGS.ARCHITECT },
+        })
+          .select("lastEvaluatedDateKey")
+          .lean();
 
-      const allAlreadyEvaluatedToday =
-        autoStates.length > 0 &&
-        autoStates.every((s) => s.lastEvaluatedDateKey === todayKey);
+        const allAlreadyEvaluatedToday =
+          autoStates.length > 0 &&
+          autoStates.every((state) => state.lastEvaluatedDateKey === todayKey);
 
-      if (allAlreadyEvaluatedToday) {
-        await syncBadgesToRedis();
-        return {
-          skipped: true,
-          reason: "already_evaluated_today",
-          dateKey: todayKey,
-        };
+        if (allAlreadyEvaluatedToday) {
+          let redisSummary = { synced: false };
+          try {
+            redisSummary = await syncBadgesToRedis({ lockHeld: true });
+          } catch (error) {
+            AppLogger.error("[Badges] Cache refresh failed for today's existing allocation.", error, {
+              component: "badge-cache",
+            });
+          }
+          return {
+            skipped: true,
+            reason: "already_evaluated_today",
+            dateKey: todayKey,
+            redisSummary,
+          };
+        }
       }
-    }
 
-    const result = await evaluateAllAutomaticBadges(now);
-    const redisSummary = await syncBadgesToRedis();
+      await invalidateBadgeCache();
+      const result = await evaluateAllAutomaticBadges(now);
+      let redisSummary = { synced: false };
+      try {
+        redisSummary = await syncBadgesToRedis({ lockHeld: true });
+      } catch (error) {
+        AppLogger.error("[Badges] Evaluation persisted but cache refresh failed.", error, {
+          component: "badge-cache",
+        });
+      }
 
-    AppLogger.info("[Badges] Daily evaluation complete", {
-      dateKey: result.dateKey,
-      badgedUsersCount: redisSummary.badgedUsersCount,
-      summary: result.summary,
+      AppLogger.info("[Badges] Daily evaluation complete", {
+        dateKey: result.dateKey,
+        badgedUsersCount: redisSummary.badgedUsersCount,
+        summary: result.summary,
+      });
+
+      return {
+        skipped: false,
+        ...result,
+        redisSummary,
+      };
     });
 
-    return {
-      skipped: false,
-      ...result,
-      redisSummary,
-    };
+    return lock.acquired
+      ? lock.result
+      : { skipped: true, reason: "allocation_in_progress" };
   } finally {
     isEvaluating = false;
   }
@@ -68,7 +91,13 @@ export async function runDailyBadgeEvaluation({ force = false } = {}) {
 
 export async function initBadgeScheduler({ cronExpression = "5 0 * * *" } = {}) {
   await ensureDefaultBadgeStates();
-  await syncBadgesToRedis();
+  try {
+    await syncBadgesToRedis();
+  } catch (error) {
+    AppLogger.error("[Badges] Initial Redis cache sync failed; API reads will use MongoDB.", error, {
+      component: "badge-cache",
+    });
+  }
 
   const autoStates = await BadgeState.find({
     badgeSlug: { $ne: BADGE_SLUGS.ARCHITECT },
@@ -85,7 +114,13 @@ export async function initBadgeScheduler({ cronExpression = "5 0 * * *" } = {}) 
 
   if (!hasAnyThronedPlayer && !hasAnyPriorEvaluation) {
     AppLogger.info("[Badges] No throned holders found on boot. Running initial evaluation...");
-    await runDailyBadgeEvaluation({ force: true });
+    try {
+      await runDailyBadgeEvaluation({ force: true });
+    } catch (error) {
+      AppLogger.error("[Badges] Initial evaluation failed; daily cron remains scheduled.", error, {
+        component: "badge-allocation",
+      });
+    }
   } else {
     AppLogger.info("[Badges] Existing throned holders/state found. Skipping startup evaluation.");
   }

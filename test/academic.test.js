@@ -1,10 +1,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AcademicValidator } from "../src/modules/academic/academic.validator.js";
-import { academicCqSummary, academicSummaryStats, chapterStats } from "../src/modules/academic/academic.service.js";
+import {
+    academicCqSummary,
+    academicSummaryStats,
+    chapterStats,
+    ensureWrongAnswersMap
+} from "../src/modules/academic/academic.service.js";
 import { ACADEMIC_LIMITS } from "../src/modules/academic/academic.constants.js";
 
 const qid = "65a123456789abcdef012345";
+
+test("MCQ wrong answers normalize legacy plain objects to a mutable map", () => {
+    const chapter = { wrong_answers: { [qid]: "খ" } };
+    const wrongAnswers = ensureWrongAnswersMap(chapter);
+
+    assert.equal(wrongAnswers.get(qid), "খ");
+    wrongAnswers.set(qid, "গ");
+    assert.equal(wrongAnswers.get(qid), "গ");
+    wrongAnswers.delete(qid);
+    assert.equal(wrongAnswers.has(qid), false);
+    assert.equal(chapter.wrong_answers, wrongAnswers);
+});
 
 test("academic answer batches require unique valid ObjectIds and enforce configured limits", () => {
     const valid = AcademicValidator.submit.safeParse({

@@ -4,356 +4,451 @@ import { BadgeHistory } from "./badgeHistory.model.js";
 import { User } from "../../../models/user.model.js";
 import { BattleReport } from "../../../models/battleReport.model.js";
 import { BattleHistory } from "../../../models/battleHistory.model.js";
+import { runInTransaction } from "../../../utils/transaction.js";
+import { isStreakActive } from "../../../utils/streak.js";
 import {
   BADGE_SLUGS,
-  BADGE_HISTORY_EVENTS,
+  COMPETITIVE_BADGE_PRIORITY,
   DEFAULT_BADGE_DEFINITIONS,
   BUTCHER_WINDOW_DAYS,
   DEADEYE_MIN_BATTLES,
-  PREVIOUS_HOLDERS_LIMIT,
   getDhakaDateKey,
   getDhakaDayStartUtc,
 } from "./badge.config.js";
+import {
+  allocateBadgeCandidates,
+  buildBadgeStateDiff,
+  createBadgeHolder,
+} from "./badge.allocation.js";
 
-/**
- * Ensures all 5 default BadgeState documents exist in MongoDB.
- */
-export async function ensureDefaultBadgeStates() {
-  for (const def of DEFAULT_BADGE_DEFINITIONS) {
-    await BadgeState.updateOne(
-      { badgeSlug: def.badgeSlug },
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const activeUserLookup = (userIdExpression, as = "activeUser") => ({
+  $lookup: {
+    from: User.collection.name,
+    let: { badgeUserId: userIdExpression },
+    pipeline: [
       {
-        $setOnInsert: {
-          badgeSlug: def.badgeSlug,
-          maxHolders: def.maxHolders,
-          evaluationMetric: def.evaluationMetric,
-          evaluationProcess: def.evaluationProcess,
-          holders: [],
-          previousHolders: [],
-          lastEvaluatedDateKey: null,
+        $match: {
+          $expr: {
+            $and: [
+              { $eq: ["$_id", "$$badgeUserId"] },
+              { $eq: ["$status", "ACTIVE"] },
+            ],
+          },
         },
       },
-      { upsert: true }
+      { $project: { _id: 1 } },
+    ],
+    as,
+  },
+});
+
+const hasActiveUser = (field = "activeUser") => ({
+  $match: { $expr: { $gt: [{ $size: `$${field}` }, 0] } },
+});
+
+const toObjectIds = (ids) => ids
+  .filter((id) => mongoose.Types.ObjectId.isValid(String(id)))
+  .map((id) => new mongoose.Types.ObjectId(String(id)));
+
+const safeCandidateLimit = (limit) => Math.max(1, Number(limit) || 1);
+
+/**
+ * Ensures all default BadgeState documents exist with one unordered write.
+ */
+export async function ensureDefaultBadgeStates() {
+  try {
+    await BadgeState.bulkWrite(
+      DEFAULT_BADGE_DEFINITIONS.map((definition) => ({
+        updateOne: {
+          filter: { badgeSlug: definition.badgeSlug },
+          update: {
+            $setOnInsert: {
+              badgeSlug: definition.badgeSlug,
+              maxHolders: definition.maxHolders,
+              evaluationMetric: definition.evaluationMetric,
+              evaluationProcess: definition.evaluationProcess,
+              holders: [],
+              previousHolders: [],
+              lastEvaluatedDateKey: null,
+            },
+          },
+          upsert: true,
+        },
+      })),
+      { ordered: false }
     );
+  } catch (error) {
+    const writeErrors = error.writeErrors || [];
+    const onlyDuplicateKeys = writeErrors.length > 0
+      ? writeErrors.every((entry) => entry.code === 11000)
+      : error.code === 11000;
+    if (!onlyDuplicateKeys) throw error;
+    const existingCount = await BadgeState.countDocuments({
+      badgeSlug: { $in: DEFAULT_BADGE_DEFINITIONS.map((definition) => definition.badgeSlug) },
+    });
+    if (existingCount !== DEFAULT_BADGE_DEFINITIONS.length) throw error;
   }
 }
 
-/**
- * Returns a Set of valid ACTIVE userId strings so banned/restricted accounts
- * don't hold crowns. (User model uses `status`, not `isDeleted`.)
- */
-async function getActiveUserIdSet(candidateIds) {
-  const uniqueIds = Array.from(
-    new Set(
-      (candidateIds || [])
-        .filter((id) => id && mongoose.Types.ObjectId.isValid(String(id)))
-        .map((id) => String(id))
-    )
-  );
-  if (uniqueIds.length === 0) return new Set();
-
-  const users = await User.find({
-    _id: { $in: uniqueIds },
-    status: "ACTIVE",
-  })
-    .select("_id")
-    .lean();
-
-  return new Set(users.map((u) => String(u._id)));
-}
-
-/**
- * Sorts candidates deterministically and returns top `maxHolders` entries.
- * Tie-break: primaryMetric desc -> secondaryMetric desc -> userId lexicographic asc.
- */
 function selectTopHolders(candidates, maxHolders, dateKey, now = new Date()) {
   const sorted = [...candidates].sort((a, b) => {
     if (b.primaryMetric !== a.primaryMetric) return b.primaryMetric - a.primaryMetric;
-    const secA = a.secondaryMetric ?? 0;
-    const secB = b.secondaryMetric ?? 0;
-    if (secB !== secA) return secB - secA;
+    const secondaryA = a.secondaryMetric ?? 0;
+    const secondaryB = b.secondaryMetric ?? 0;
+    if (secondaryB !== secondaryA) return secondaryB - secondaryA;
     return String(a.userId).localeCompare(String(b.userId));
   });
-
-  return sorted.slice(0, maxHolders).map((item, idx) => ({
-    userId: new mongoose.Types.ObjectId(String(item.userId)),
-    rank: idx + 1,
-    metricValue: item.primaryMetric,
-    sampleSize: item.sampleSize ?? null,
-    assignedDateKey: dateKey,
-    assignedAt: now,
-  }));
+  return sorted.slice(0, safeCandidateLimit(maxHolders)).map((item, index) =>
+    createBadgeHolder({
+      userId: item.userId,
+      rank: index + 1,
+      metricValue: item.primaryMetric,
+      sampleSize: item.sampleSize ?? null,
+      dateKey,
+      now,
+    })
+  );
 }
 
 /**
- * KING: Highest all-time lifetime battle_points from BattleReport.
+ * KING: Highest all-time lifetime battle_points across active users.
  */
 export async function evaluateKingBadge(maxHolders, dateKey, now = new Date()) {
   const reports = await BattleReport.aggregate([
     { $match: { battle_points: { $gt: 0 } } },
-    { $sort: { battle_points: -1, "battle_count.win": -1 } },
-    { $limit: maxHolders * 10 },
+    { $sort: { battle_points: -1, "battle_count.win": -1, user_id: 1 } },
+    activeUserLookup("$user_id"),
+    hasActiveUser(),
+    { $limit: safeCandidateLimit(maxHolders) },
+    {
+      $project: {
+        user_id: 1,
+        battle_points: 1,
+        "battle_count.win": 1,
+      },
+    },
   ]);
-
-  const activeSet = await getActiveUserIdSet(reports.map((r) => r.user_id));
-  const candidates = reports
-    .filter((r) => activeSet.has(String(r.user_id)))
-    .map((r) => ({
-      userId: String(r.user_id),
-      primaryMetric: Number(r.battle_points) || 0,
-      secondaryMetric: Number(r.battle_count?.win) || 0,
+  return selectTopHolders(
+    reports.map((report) => ({
+      userId: report.user_id,
+      primaryMetric: Number(report.battle_points) || 0,
+      secondaryMetric: Number(report.battle_count?.win) || 0,
       sampleSize: null,
-    }));
-
-  return selectTopHolders(candidates, maxHolders, dateKey, now);
+    })),
+    maxHolders,
+    dateKey,
+    now
+  );
 }
 
 /**
- * BUTCHER: Most match wins in the rolling last 7 days (Asia/Dhaka).
- * Draws and forfeits are excluded.
+ * BUTCHER/KILLER: Most unique active opponents defeated in the configured
+ * rolling period. Draws, forfeits, bots, malformed matches and self-matches
+ * do not contribute.
  */
 export async function evaluateButcherBadge(maxHolders, dateKey, now = new Date()) {
   const windowStartUtc = getDhakaDayStartUtc(BUTCHER_WINDOW_DAYS - 1, now);
-
-  const winAgg = await BattleHistory.aggregate([
+  const results = await BattleHistory.aggregate([
     {
       $match: {
         createdAt: { $gte: windowStartUtc, $lte: now },
         winner: { $nin: [null, "DRAW"] },
         isForfeit: { $ne: true },
+        isBot: { $ne: true },
+        "players.1": { $exists: true },
       },
     },
-    { $group: { _id: "$winner", winsCount: { $sum: 1 } } },
-    { $sort: { winsCount: -1 } },
-    { $limit: maxHolders * 10 },
-  ]);
-
-  const activeSet = await getActiveUserIdSet(winAgg.map((w) => w._id));
-  const eligibleIds = winAgg.map((w) => String(w._id)).filter((id) => activeSet.has(id));
-  if (eligibleIds.length === 0) return [];
-
-  const reports = await BattleReport.find({ user_id: { $in: eligibleIds } })
-    .select("user_id battle_points")
-    .lean();
-  const pointsByUser = new Map(
-    reports.map((r) => [String(r.user_id), Number(r.battle_points) || 0])
-  );
-
-  const candidates = winAgg
-    .filter((w) => activeSet.has(String(w._id)))
-    .map((w) => {
-      const uid = String(w._id);
-      return {
-        userId: uid,
-        primaryMetric: Number(w.winsCount) || 0,
-        secondaryMetric: pointsByUser.get(uid) ?? 0,
-        sampleSize: Number(w.winsCount) || 0,
-      };
-    });
-
-  return selectTopHolders(candidates, maxHolders, dateKey, now);
+    {
+      $match: {
+        $expr: {
+          $and: [
+            { $eq: [{ $size: "$players" }, 2] },
+            { $ne: [{ $arrayElemAt: ["$players", 0] }, { $arrayElemAt: ["$players", 1] }] },
+          ],
+        },
+      },
+    },
+    {
+      $addFields: {
+        winnerId: {
+          $convert: { input: "$winner", to: "objectId", onError: null, onNull: null },
+        },
+      },
+    },
+    {
+      $match: {
+        $expr: {
+          $and: [
+            { $ne: ["$winnerId", null] },
+            { $in: ["$winnerId", "$players"] },
+          ],
+        },
+      },
+    },
+    { $unwind: "$players" },
+    { $match: { $expr: { $ne: ["$players", "$winnerId"] } } },
+    {
+      $group: {
+        _id: { winnerId: "$winnerId", defeatedUserId: "$players" },
+      },
+    },
+    activeUserLookup("$_id.winnerId", "activeWinner"),
+    hasActiveUser("activeWinner"),
+    activeUserLookup("$_id.defeatedUserId", "activeDefeated"),
+    hasActiveUser("activeDefeated"),
+    {
+      $group: {
+        _id: "$_id.winnerId",
+        uniqueDefeats: { $sum: 1 },
+      },
+    },
+    {
+      $lookup: {
+        from: BattleReport.collection.name,
+        let: { badgeUserId: "$_id" },
+        pipeline: [
+          { $match: { $expr: { $eq: ["$user_id", "$$badgeUserId"] } } },
+          { $project: { battle_points: 1, _id: 0 } },
+          { $limit: 1 },
+        ],
+        as: "battleReport",
+      },
+    },
+    {
+      $project: {
+        userId: "$_id",
+        primaryMetric: "$uniqueDefeats",
+        secondaryMetric: {
+          $ifNull: [{ $arrayElemAt: ["$battleReport.battle_points", 0] }, 0],
+        },
+        sampleSize: "$uniqueDefeats",
+      },
+    },
+    { $sort: { primaryMetric: -1, secondaryMetric: -1, userId: 1 } },
+    { $limit: safeCandidateLimit(maxHolders) },
+  ], { allowDiskUse: true });
+  return selectTopHolders(results, maxHolders, dateKey, now);
 }
 
 /**
- * TITAN: Highest currentStreak directly from BattleReport.
+ * TITAN: Highest active currentStreak. Stale stored streaks are excluded.
  */
 export async function evaluateTitanBadge(maxHolders, dateKey, now = new Date()) {
+  const lowerDate = getDhakaDateKey(new Date(now.getTime() - (2 * DAY_MS)));
+  const upperDate = getDhakaDateKey(new Date(now.getTime() + DAY_MS));
   const reports = await BattleReport.aggregate([
-    { $match: { "streak.currentStreak": { $gt: 0 } } },
-    { $sort: { "streak.currentStreak": -1, battle_points: -1 } },
-    { $limit: maxHolders * 10 },
+    {
+      $match: {
+        "streak.currentStreak": { $gt: 0 },
+        "streak.lastMatchDate": { $gte: lowerDate, $lte: upperDate },
+      },
+    },
+    { $sort: { "streak.currentStreak": -1, battle_points: -1, user_id: 1 } },
+    activeUserLookup("$user_id"),
+    hasActiveUser(),
+    {
+      $project: {
+        user_id: 1,
+        battle_points: 1,
+        streak: 1,
+      },
+    },
   ]);
-
-  const activeSet = await getActiveUserIdSet(reports.map((r) => r.user_id));
   const candidates = reports
-    .filter((r) => activeSet.has(String(r.user_id)))
-    .map((r) => ({
-      userId: String(r.user_id),
-      primaryMetric: Number(r.streak?.currentStreak) || 0,
-      secondaryMetric: Number(r.battle_points) || 0,
+    .filter((report) => isStreakActive(
+      report.streak,
+      now,
+      report.streak?.timezone || "Asia/Dhaka"
+    ))
+    .map((report) => ({
+      userId: report.user_id,
+      primaryMetric: Number(report.streak?.currentStreak) || 0,
+      secondaryMetric: Number(report.battle_points) || 0,
       sampleSize: null,
     }));
-
   return selectTopHolders(candidates, maxHolders, dateKey, now);
 }
 
 /**
- * DEADEYE: Highest accuracy across the latest 50 battles (>= 50 battles required).
- * Only the top 100 most-active players are evaluated to prevent an N+1 explosion.
- * NOTE: player_results is stored as an OBJECT keyed by userId (not an array).
+ * DEADEYE: Highest accuracy over the latest configured battles. The numerator,
+ * denominator and minimum activity threshold match the existing calculation.
  */
 export async function evaluateDeadEyeBadge(maxHolders, dateKey, now = new Date()) {
   const countsAgg = await BattleHistory.aggregate([
     { $unwind: "$players" },
     { $group: { _id: "$players", battleCount: { $sum: 1 } } },
     { $match: { battleCount: { $gte: DEADEYE_MIN_BATTLES } } },
-    { $sort: { battleCount: -1 } },
-    { $limit: 100 },
+    { $sort: { battleCount: -1, _id: 1 } },
   ]);
-
   if (countsAgg.length === 0) return [];
-  const activeSet = await getActiveUserIdSet(countsAgg.map((c) => c._id));
-  const eligibleIds = countsAgg.map((c) => String(c._id)).filter((id) => activeSet.has(id));
-  if (eligibleIds.length === 0) return [];
 
-  const reports = await BattleReport.find({ user_id: { $in: eligibleIds } })
+  const activeIds = await User.find({
+    _id: { $in: countsAgg.map((candidate) => candidate._id) },
+    status: "ACTIVE",
+  }).select("_id").lean();
+
+  const eligibleIds = new Set(activeIds.map((user) => String(user._id)));
+  const candidateIds = countsAgg
+    .map((candidate) => String(candidate._id))
+    .filter((userId) => eligibleIds.has(userId));
+
+  if (candidateIds.length === 0) return [];
+
+  const reports = await BattleReport.find({ user_id: { $in: toObjectIds(candidateIds) } })
     .select("user_id battle_points")
     .lean();
+
   const pointsByUser = new Map(
-    reports.map((r) => [String(r.user_id), Number(r.battle_points) || 0])
+    reports.map((report) => [String(report.user_id), Number(report.battle_points) || 0])
+  );
+
+  const eligibleObjectIds = toObjectIds(candidateIds);
+
+  // 🚀 OPTIMIZATION: Replaced $push + $slice with $topN.
+  // The old method accumulated ALL battles in RAM before slicing.
+  // $topN uses a bounded heap in MongoDB's C++ engine, keeping RAM usage strictly limited to 50 items per user.
+  const battlesByUser = await BattleHistory.aggregate([
+    { $match: { players: { $in: eligibleObjectIds } } },
+    { $unwind: "$players" },
+    { $match: { players: { $in: eligibleObjectIds } } },
+    {
+      $group: {
+        _id: "$players",
+        battles: {
+          $topN: {
+            n: DEADEYE_MIN_BATTLES,
+            sortBy: { createdAt: -1, _id: -1 },
+            output: { player_results: "$player_results" }
+          }
+        }
+      }
+    }
+  ]);
+
+  const battlesMap = new Map(
+    battlesByUser.map((document) => [String(document._id), document.battles])
   );
 
   const candidates = [];
-  // NEW CODE:
-  // 1. Fetch all users' battles in PARALLEL using Promise.all
-  const battleQueries = eligibleIds.map(async (uidStr) => {
-    const uidObj = new mongoose.Types.ObjectId(uidStr);
-    const recentBattles = await BattleHistory.find({ players: uidObj })
-      .sort({ createdAt: -1, _id: -1 })
-      .limit(DEADEYE_MIN_BATTLES)
-      .select("player_results")
-      .lean();
-    return { uidStr, recentBattles };
-  });
-  const results = await Promise.all(battleQueries);
-
-  // 2. Process the results in memory
-  for (const { uidStr, recentBattles } of results) {
+  for (const userId of candidateIds) {
+    const recentBattles = battlesMap.get(userId) || [];
     if (recentBattles.length < DEADEYE_MIN_BATTLES) continue;
-    // ... (keep the rest of the calculation logic exactly the same)
 
     let totalCorrect = 0;
     let totalAnswered = 0;
 
     for (const battle of recentBattles) {
-      const playerResultsObj = battle.player_results || {};
-      const myResult = playerResultsObj[uidStr];
-      if (!myResult) continue;
-
-      const correct = Number(myResult.correctAnswers ?? 0);
+      const result = battle.player_results?.[userId];
+      if (!result) continue;
+      const correct = Number(result.correctAnswers ?? 0);
       const answered = Number(
-        myResult.answeredQuestions ?? (correct + Number(myResult.wrongAnswers ?? 0))
+        result.answeredQuestions ?? (correct + Number(result.wrongAnswers ?? 0))
       );
-
       totalCorrect += correct;
       totalAnswered += answered;
     }
 
-    const accuracyPct =
-      totalAnswered > 0 ? Number(((totalCorrect / totalAnswered) * 100).toFixed(2)) : 0;
-
     candidates.push({
-      userId: uidStr,
-      primaryMetric: accuracyPct,
-      secondaryMetric: pointsByUser.get(uidStr) ?? 0,
+      userId,
+      primaryMetric: totalAnswered > 0
+        ? Number(((totalCorrect / totalAnswered) * 100).toFixed(2))
+        : 0,
+      secondaryMetric: pointsByUser.get(userId) ?? 0,
       sampleSize: DEADEYE_MIN_BATTLES,
     });
   }
-
   return selectTopHolders(candidates, maxHolders, dateKey, now);
 }
 
-/**
- * Compares existing holders vs newly computed holders, updates BadgeState,
- * and writes BadgeHistory only if the holder lineup changed.
- */
-export async function applyBadgeDiff(badgeStateDoc, nextHolders, dateKey, now = new Date()) {
-  const prevHolders = Array.isArray(badgeStateDoc.holders) ? badgeStateDoc.holders : [];
-  const prevIds = prevHolders.map((h) => String(h.userId));
-  const nextIds = nextHolders.map((h) => String(h.userId));
+const evaluateCandidatesBySlug = {
+  [BADGE_SLUGS.KING]: evaluateKingBadge,
+  [BADGE_SLUGS.BUTCHER]: evaluateButcherBadge,
+  [BADGE_SLUGS.DEADEYE]: evaluateDeadEyeBadge,
+  [BADGE_SLUGS.TITAN]: evaluateTitanBadge,
+};
 
-  const lineupChanged =
-    prevIds.length !== nextIds.length || prevIds.some((id, idx) => id !== nextIds[idx]);
-
-  if (!lineupChanged) {
-    badgeStateDoc.holders = nextHolders;
-    badgeStateDoc.lastEvaluatedDateKey = dateKey;
-    await badgeStateDoc.save();
-    return { changed: false, eventType: null };
+async function persistAutomaticAllocation(states, allocations, dateKey, now) {
+  const updates = [];
+  const history = [];
+  const summary = {};
+  for (const state of states) {
+    if (state.badgeSlug === BADGE_SLUGS.ARCHITECT) continue;
+    const nextHolders = allocations.get(state.badgeSlug) || [];
+    const diff = buildBadgeStateDiff(state, nextHolders, dateKey, now);
+    updates.push({
+      updateOne: {
+        filter: { _id: state._id },
+        update: {
+          $set: {
+            holders: diff.holders,
+            previousHolders: diff.previousHolders,
+            lastEvaluatedDateKey: dateKey,
+          },
+        },
+      },
+    });
+    if (diff.history) history.push(diff.history);
+    summary[state.badgeSlug] = {
+      changed: diff.lineupChanged,
+      holdersCount: diff.holders.length,
+    };
   }
-
-  const nextIdSet = new Set(nextIds);
-  const removedHolders = prevHolders.filter((h) => !nextIdSet.has(String(h.userId)));
-  const primaryNewHolderId = nextHolders.length > 0 ? nextHolders[0].userId : null;
-
-  if (removedHolders.length > 0) {
-    const newPreviousEntries = removedHolders.map((oldH) => ({
-      userId: oldH.userId,
-      dethronedBy: primaryNewHolderId,
-      metricValue: oldH.metricValue,
-      heldFromDateKey: oldH.assignedDateKey || null,
-      lostOnDateKey: dateKey,
-      lostAt: now,
-    }));
-    badgeStateDoc.previousHolders = [
-      ...(badgeStateDoc.previousHolders || []),
-      ...newPreviousEntries,
-    ].slice(-PREVIOUS_HOLDERS_LIMIT);
-  }
-
-  let eventType = BADGE_HISTORY_EVENTS.AWARDED;
-  if (nextHolders.length === 0 && prevHolders.length > 0) {
-    eventType = BADGE_HISTORY_EVENTS.VACATED;
-  } else if (prevHolders.length > 0 && nextHolders.length > 0) {
-    eventType = BADGE_HISTORY_EVENTS.DETHRONED;
-  }
-
-  badgeStateDoc.holders = nextHolders;
-  badgeStateDoc.lastEvaluatedDateKey = dateKey;
-  await badgeStateDoc.save();
-
-  await BadgeHistory.create({
-    badgeSlug: badgeStateDoc.badgeSlug,
-    dateKey,
-    eventType,
-    toUserIds: nextHolders.map((h) => h.userId),
-    fromUserIds: removedHolders.map((h) => h.userId),
-    metricSnapshot:
-      nextHolders.length > 0
-        ? {
-          metricValue: nextHolders[0].metricValue,
-          sampleSize: nextHolders[0].sampleSize ?? null,
-        }
-        : null,
+  await runInTransaction(async (session) => {
+    if (updates.length) {
+      await BadgeState.bulkWrite(updates, { session, ordered: true });
+    }
+    if (history.length) {
+      await BadgeHistory.insertMany(history, { session, ordered: true });
+    }
   });
-
-  return { changed: true, eventType };
+  return summary;
 }
 
 /**
- * Evaluates all automatic badges (King, Butcher, Titan, DeadEye).
- * Skips Architect (manual/system-controlled).
+ * Calculates all automated badge candidates once, allocates them by priority,
+ * and commits the complete assignment set and audit changes atomically.
  */
 export async function evaluateAllAutomaticBadges(now = new Date()) {
   await ensureDefaultBadgeStates();
   const dateKey = getDhakaDateKey(now);
-
-  const states = await BadgeState.find({ badgeSlug: { $ne: BADGE_SLUGS.ARCHITECT } });
-  const summary = {};
-
-  for (const state of states) {
-    let nextHolders = [];
-
-    switch (state.badgeSlug) {
-      case BADGE_SLUGS.KING:
-        nextHolders = await evaluateKingBadge(state.maxHolders, dateKey, now);
-        break;
-      case BADGE_SLUGS.BUTCHER:
-        nextHolders = await evaluateButcherBadge(state.maxHolders, dateKey, now);
-        break;
-      case BADGE_SLUGS.TITAN:
-        nextHolders = await evaluateTitanBadge(state.maxHolders, dateKey, now);
-        break;
-      case BADGE_SLUGS.DEADEYE:
-        nextHolders = await evaluateDeadEyeBadge(state.maxHolders, dateKey, now);
-        break;
-      default:
-        continue;
-    }
-
-    const diffResult = await applyBadgeDiff(state, nextHolders, dateKey, now);
-    summary[state.badgeSlug] = { ...diffResult, holdersCount: nextHolders.length };
+  const states = await BadgeState.find({})
+    .select("badgeSlug maxHolders holders previousHolders")
+    .lean();
+  const stateBySlug = new Map(states.map((state) => [state.badgeSlug, state]));
+  const architectHolders = stateBySlug.get(BADGE_SLUGS.ARCHITECT)?.holders || [];
+  const reservedUserIds = architectHolders.map((holder) => String(holder.userId));
+  const maxHoldersBySlug = {};
+  const candidatesBySlug = new Map();
+  let higherPriorityCapacity = reservedUserIds.length;
+  for (const badgeSlug of COMPETITIVE_BADGE_PRIORITY) {
+    const state = stateBySlug.get(badgeSlug);
+    if (!state) continue;
+    const capacity = safeCandidateLimit(state.maxHolders);
+    const candidateLimit = capacity + higherPriorityCapacity;
+    const evaluate = evaluateCandidatesBySlug[badgeSlug];
+    candidatesBySlug.set(
+      badgeSlug,
+      await evaluate(candidateLimit, dateKey, now)
+    );
+    maxHoldersBySlug[badgeSlug] = capacity;
+    higherPriorityCapacity += capacity;
   }
-
+  const allocations = allocateBadgeCandidates({
+    priority: COMPETITIVE_BADGE_PRIORITY,
+    candidatesBySlug,
+    maxHoldersBySlug,
+    reservedUserIds,
+  });
+  for (const [badgeSlug, holders] of allocations) {
+    allocations.set(
+      badgeSlug,
+      holders.map((holder, index) => ({ ...holder, rank: index + 1 }))
+    );
+  }
+  const summary = await persistAutomaticAllocation(states, allocations, dateKey, now);
   return { dateKey, summary };
 }
+
+export { selectTopHolders };

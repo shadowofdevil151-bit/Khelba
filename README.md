@@ -23,3 +23,6 @@ Frontend:
 
 ## Design docs
 See `/docs` for API endpoints, battle state model, and report schema.
+
+## Badge-system migration
+Run `npm run migrate:badges` to preview legacy style-field removal and duplicate badge-owner cleanup. The migration is read-only by default. After reviewing the output and taking a database backup, run `npm run migrate:badges -- --apply` to apply the changes; this requires MongoDB transaction support.

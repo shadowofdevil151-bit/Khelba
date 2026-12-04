@@ -11,6 +11,7 @@ battleRouter.use((req, res, next) => {
     next();
 });
 
+battleRouter.get("/analytics", authenticateUser, BattleController.analytics);
 battleRouter.post(
     "/start",
     authenticateUser,

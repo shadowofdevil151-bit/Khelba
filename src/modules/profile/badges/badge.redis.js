@@ -1,200 +1,277 @@
+import mongoose from "mongoose";
 import { redis } from "../../../config/redis.js";
-import { BadgeState } from "./badgeState.model.js";
+import { AppLogger } from "../../../utils/logger.js";
 import { User } from "../../../models/user.model.js";
-import { BADGE_SLUGS, DEFAULT_BADGE_DEFINITIONS } from "./badge.config.js";
+import { BadgeState } from "./badgeState.model.js";
+import {
+  BADGE_CODE_BY_SLUG,
+  BADGE_PRIORITY_ORDER,
+  DEFAULT_BADGE_DEFINITIONS,
+} from "./badge.config.js";
+import { withBadgeAllocationLock } from "./badge.lock.js";
 
 const REDIS_KEYS = Object.freeze({
   ACTIVE_BY_USER: "badges:active_by_user",
+  CACHE_READY: "badges:active_by_user:ready",
   CHAMPIONS_LIST: "badges:champions_list",
 });
 
-const BADGE_PRIORITY_ORDER = Object.freeze([
-  BADGE_SLUGS.ARCHITECT,
-  BADGE_SLUGS.KING,
-  BADGE_SLUGS.BUTCHER,
-  BADGE_SLUGS.TITAN,
-  BADGE_SLUGS.DEADEYE,
-]);
+const BADGE_CODES = new Set(Object.values(BADGE_CODE_BY_SLUG));
+const PRIORITY = new Map(BADGE_PRIORITY_ORDER.map((slug, index) => [slug, index]));
+const SLUG_BY_CODE = new Map(
+  Object.entries(BADGE_CODE_BY_SLUG).map(([slug, code]) => [code, slug])
+);
+const PUBLISH_CACHE_SCRIPT = `
+if redis.call("EXISTS", KEYS[1]) == 1 then
+  redis.call("RENAME", KEYS[1], KEYS[2])
+  redis.call("PERSIST", KEYS[2])
+else
+  redis.call("DEL", KEYS[2])
+end
+redis.call("SET", KEYS[3], "1")
+redis.call("DEL", KEYS[4])
+return 1
+`;
+let lastFallbackLogAt = 0;
 
-function sortBadgesByPriority(badges) {
-  return [...badges].sort((a, b) => {
-    const idxA = BADGE_PRIORITY_ORDER.indexOf(a.slug);
-    const idxB = BADGE_PRIORITY_ORDER.indexOf(b.slug);
-    const prioA = idxA === -1 ? Number.MAX_SAFE_INTEGER : idxA;
-    const prioB = idxB === -1 ? Number.MAX_SAFE_INTEGER : idxB;
-    if (prioA !== prioB) return prioA - prioB;
-    return a.rank - b.rank;
+const emptyBadge = () => ({ hasBadge: false, code: null });
+const getPriority = (slug) => PRIORITY.get(slug) ?? Number.MAX_SAFE_INTEGER;
+
+function logCacheFallback(error) {
+  if (Date.now() - lastFallbackLogAt < 60_000) return;
+  lastFallbackLogAt = Date.now();
+  AppLogger.warn("[Badges] Redis cache unavailable; using MongoDB assignments.", {
+    component: "badge-cache",
+    errorName: error?.name || "RedisError",
   });
 }
 
-function resolveEquippedStyle(preferredStyle, badges) {
-  if (!badges || badges.length === 0) return null;
-  if (preferredStyle && badges.some((b) => b.slug === preferredStyle)) {
-    return preferredStyle;
-  }
-  return badges[0].slug;
-}
+async function publishBadgeCache() {
+  const states = await BadgeState.find({})
+    .select("badgeSlug holders.userId")
+    .lean();
+  const holderIds = Array.from(
+    new Set(states.flatMap((state) => (state.holders || []).map((holder) => String(holder.userId))))
+  ).filter((userId) => mongoose.Types.ObjectId.isValid(userId));
+  const activeUsers = holderIds.length
+    ? await User.find({ _id: { $in: holderIds }, status: "ACTIVE" }).select("_id").lean()
+    : [];
+  const activeUserIds = new Set(activeUsers.map((user) => String(user._id)));
+  const assignments = new Map();
 
-export async function syncBadgesToRedis() {
-  const badgeStates = await BadgeState.find({}).lean();
-  const userBadgeEntriesMap = new Map();
-  const allHolderUserIds = new Set();
+  for (const state of states) {
+    const code = BADGE_CODE_BY_SLUG[state.badgeSlug];
+    if (!code) continue;
 
-  for (const state of badgeStates) {
-    const holders = Array.isArray(state.holders) ? state.holders : [];
-    for (const h of holders) {
-      const uid = String(h.userId);
-      allHolderUserIds.add(uid);
-      if (!userBadgeEntriesMap.has(uid)) {
-        userBadgeEntriesMap.set(uid, []);
+    for (const holder of state.holders || []) {
+      const userId = String(holder.userId);
+      if (!activeUserIds.has(userId)) continue;
+      const previous = assignments.get(userId);
+      if (!previous || getPriority(state.badgeSlug) < getPriority(previous.slug)) {
+        assignments.set(userId, { slug: state.badgeSlug, code });
       }
-      userBadgeEntriesMap.get(uid).push({
-        slug: state.badgeSlug,
-        rank: h.rank,
-        metricValue: h.metricValue,
-        sampleSize: h.sampleSize ?? null,
-        assignedDateKey: h.assignedDateKey,
-      });
     }
   }
 
-  const holderIdsArray = Array.from(allHolderUserIds);
-  const users =
-    holderIdsArray.length > 0
-      ? await User.find({ _id: { $in: holderIdsArray } })
-          .select("_id activeBadgeStyle name username avatar")
-          .lean()
-      : [];
-  const userDocMap = new Map(users.map((u) => [String(u._id), u]));
-
-  const hashEntries = {};
-  for (const [uid, rawBadges] of userBadgeEntriesMap.entries()) {
-    const sortedBadges = sortBadgesByPriority(rawBadges);
-    const userDoc = userDocMap.get(uid);
-    const equippedStyle = resolveEquippedStyle(
-      userDoc?.activeBadgeStyle ?? null,
-      sortedBadges
-    );
-    hashEntries[uid] = JSON.stringify({
-      badges: sortedBadges,
-      equippedStyle,
-    });
+  const entries = Object.fromEntries(
+    Array.from(assignments, ([userId, assignment]) => [userId, assignment.code])
+  );
+  const tempKey = `${REDIS_KEYS.ACTIVE_BY_USER}:tmp:${process.pid}:${Date.now()}`;
+  if (Object.keys(entries).length > 0) {
+    await redis.hset(tempKey, entries);
+    await redis.expire(tempKey, 60);
   }
 
-  const stateBySlug = new Map(badgeStates.map((s) => [s.badgeSlug, s]));
-  const orderedSlugs = [
-    ...DEFAULT_BADGE_DEFINITIONS.map((d) => d.badgeSlug),
-    ...badgeStates
-      .map((s) => s.badgeSlug)
-      .filter(
-        (slug) => !DEFAULT_BADGE_DEFINITIONS.some((d) => d.badgeSlug === slug)
-      ),
-  ];
+  await redis.eval(
+    PUBLISH_CACHE_SCRIPT,
+    4,
+    tempKey,
+    REDIS_KEYS.ACTIVE_BY_USER,
+    REDIS_KEYS.CACHE_READY,
+    REDIS_KEYS.CHAMPIONS_LIST
+  );
 
-  const championsList = orderedSlugs.map((slug) => {
-    const state = stateBySlug.get(slug);
-    const holders = Array.isArray(state?.holders) ? state.holders : [];
-    return {
-      badgeSlug: slug,
-      maxHolders: state?.maxHolders ?? 1,
-      evaluationMetric: state?.evaluationMetric ?? null,
-      lastEvaluatedDateKey: state?.lastEvaluatedDateKey ?? null,
-      holders: holders.map((h) => {
-        const u = userDocMap.get(String(h.userId));
-        return {
-          userId: String(h.userId),
-          rank: h.rank,
-          metricValue: h.metricValue,
-          sampleSize: h.sampleSize ?? null,
-          assignedDateKey: h.assignedDateKey,
-          user: u
-            ? {
-                id: String(u._id),
-                name: u.name ?? null,
-                username: u.username ?? null,
-                avatar: u.avatar ?? null,
-              }
-            : null,
-        };
-      }),
-    };
-  });
+  return { synced: true, badgedUsersCount: Object.keys(entries).length };
+}
 
-  // ATOMIC UPDATE FIX: Prevents cache flickering
-  const tempKey = `${REDIS_KEYS.ACTIVE_BY_USER}:temp`;
-  if (Object.keys(hashEntries).length > 0) {
-    await redis.hset(tempKey, hashEntries);
-    await redis.rename(tempKey, REDIS_KEYS.ACTIVE_BY_USER);
-  } else {
-    await redis.del(REDIS_KEYS.ACTIVE_BY_USER);
+export async function syncBadgesToRedis({ lockHeld = false } = {}) {
+  if (lockHeld) return publishBadgeCache();
+  const lock = await withBadgeAllocationLock(publishBadgeCache);
+  return lock.acquired
+    ? lock.result
+    : { synced: false, skipped: true, reason: "allocation_in_progress" };
+}
+
+export async function invalidateBadgeCache() {
+  try {
+    await redis.del(REDIS_KEYS.CACHE_READY);
+    return true;
+  } catch (error) {
+    logCacheFallback(error);
+    return false;
+  }
+}
+
+async function readBadgeMapFromRedis(userIds) {
+  const response = await redis
+    .multi()
+    .get(REDIS_KEYS.CACHE_READY)
+    .hmget(REDIS_KEYS.ACTIVE_BY_USER, ...userIds)
+    .exec();
+  for (const [error] of response || []) {
+    if (error) throw error;
   }
 
-  await redis.set(REDIS_KEYS.CHAMPIONS_LIST, JSON.stringify(championsList));
+  if (response?.[0]?.[1] !== "1") return null;
 
-  return {
-    badgedUsersCount: Object.keys(hashEntries).length,
-    championsCount: championsList.length,
-  };
+  const values = response?.[1]?.[1] || [];
+  const badgeMap = {};
+  for (const [index, userId] of userIds.entries()) {
+    const code = values[index] || null;
+    if (code && !BADGE_CODES.has(code)) return null;
+    badgeMap[userId] = code ? { hasBadge: true, code } : emptyBadge();
+  }
+  return badgeMap;
+}
+
+function mapBadgeAssignments(states, userIds) {
+  const badgeMap = Object.fromEntries(userIds.map((userId) => [userId, emptyBadge()]));
+  for (const state of states) {
+    const code = BADGE_CODE_BY_SLUG[state.badgeSlug];
+    if (!code) continue;
+    for (const holder of state.holders || []) {
+      const userId = String(holder.userId);
+      if (!Object.prototype.hasOwnProperty.call(badgeMap, userId)) continue;
+      const current = badgeMap[userId];
+      if (!current.hasBadge || getPriority(state.badgeSlug) < getPriority(
+        SLUG_BY_CODE.get(current.code)
+      )) {
+        badgeMap[userId] = { hasBadge: true, code };
+      }
+    }
+  }
+  return badgeMap;
+}
+
+async function readBadgeMapFromMongo(userIds) {
+  const objectIds = userIds
+    .filter((userId) => mongoose.Types.ObjectId.isValid(userId))
+    .map((userId) => new mongoose.Types.ObjectId(userId));
+  if (objectIds.length === 0) return mapBadgeAssignments([], userIds);
+
+  const [states, activeUsers] = await Promise.all([
+    BadgeState.find({ "holders.userId": { $in: objectIds } })
+      .select("badgeSlug holders.userId")
+      .lean(),
+    User.find({ _id: { $in: objectIds }, status: "ACTIVE" }).select("_id").lean(),
+  ]);
+  const activeUserIds = new Set(activeUsers.map((user) => String(user._id)));
+  const activeUserStates = states.map((state) => ({
+    ...state,
+    holders: (state.holders || []).filter((holder) => activeUserIds.has(String(holder.userId))),
+  }));
+  return mapBadgeAssignments(activeUserStates, userIds);
 }
 
 export async function getUsersBadgeMap(userIds = []) {
   const normalizedIds = Array.from(
     new Set((userIds || []).filter(Boolean).map((id) => String(id)))
   );
-  const result = {};
-  for (const id of normalizedIds) {
-    result[id] = { badges: [], equippedStyle: null };
-  }
-  if (normalizedIds.length === 0) return result;
+  if (normalizedIds.length === 0) return {};
 
-  const rawValues = await redis.hmget(
-    REDIS_KEYS.ACTIVE_BY_USER,
-    ...normalizedIds
-  );
-  normalizedIds.forEach((id, idx) => {
-    const raw = rawValues?.[idx];
-    if (!raw) return;
-    try {
-      const parsed = JSON.parse(raw);
-      const badges = Array.isArray(parsed.badges) ? parsed.badges : [];
-      result[id] = {
-        badges,
-        equippedStyle: parsed.equippedStyle ?? badges[0]?.slug ?? null,
-      };
-    } catch {
-      result[id] = { badges: [], equippedStyle: null };
+  try {
+    let cached = await readBadgeMapFromRedis(normalizedIds);
+    if (!cached) {
+      const syncResult = await syncBadgesToRedis();
+      if (syncResult.synced) cached = await readBadgeMapFromRedis(normalizedIds);
     }
-  });
-  return result;
+    if (cached) return cached;
+  } catch (error) {
+    logCacheFallback(error);
+  }
+
+  return readBadgeMapFromMongo(normalizedIds);
 }
 
 export async function getUserBadges(userId) {
-  if (!userId) return { badges: [], equippedStyle: null };
+  if (!userId) return emptyBadge();
   const map = await getUsersBadgeMap([userId]);
-  return map[String(userId)] || { badges: [], equippedStyle: null };
+  return map[String(userId)] || emptyBadge();
 }
 
 export async function getChampionsList() {
-  const cached = await redis.get(REDIS_KEYS.CHAMPIONS_LIST);
-  if (cached) {
-    try {
-      return JSON.parse(cached);
-    } catch {
-      // fall through to resync
-    }
-  }
-  await syncBadgesToRedis();
-  const refreshed = await redis.get(REDIS_KEYS.CHAMPIONS_LIST);
-  return refreshed ? JSON.parse(refreshed) : [];
+  const states = await BadgeState.find({})
+    .select("badgeSlug maxHolders evaluationMetric lastEvaluatedDateKey holders")
+    .lean();
+  const holderIds = Array.from(
+    new Set(states.flatMap((state) => (state.holders || []).map((holder) => String(holder.userId))))
+  ).filter((userId) => mongoose.Types.ObjectId.isValid(userId));
+  const users = holderIds.length
+    ? await User.find({ _id: { $in: holderIds }, status: "ACTIVE" })
+      .select("_id name username avatar")
+      .lean()
+    : [];
+  const usersById = new Map(users.map((user) => [String(user._id), user]));
+  const resolvedBadges = mapBadgeAssignments(states, holderIds);
+  const statesBySlug = new Map(states.map((state) => [state.badgeSlug, state]));
+  const orderedSlugs = [
+    ...DEFAULT_BADGE_DEFINITIONS.map((definition) => definition.badgeSlug),
+    ...states
+      .map((state) => state.badgeSlug)
+      .filter((slug) => !DEFAULT_BADGE_DEFINITIONS.some((definition) => definition.badgeSlug === slug)),
+  ];
+
+  return orderedSlugs.map((badgeSlug) => {
+    const state = statesBySlug.get(badgeSlug);
+    const holders = Array.isArray(state?.holders) ? state.holders : [];
+    return {
+      badgeSlug,
+      badgeCode: BADGE_CODE_BY_SLUG[badgeSlug] || null,
+      maxHolders: state?.maxHolders ?? 1,
+      evaluationMetric: state?.evaluationMetric ?? null,
+      lastEvaluatedDateKey: state?.lastEvaluatedDateKey ?? null,
+      holders: holders.map((holder) => {
+        const userId = String(holder.userId);
+        const user = usersById.get(userId);
+        const badge = resolvedBadges[userId] || emptyBadge();
+        return {
+          userId,
+          rank: holder.rank,
+          metricValue: holder.metricValue,
+          sampleSize: holder.sampleSize ?? null,
+          assignedDateKey: holder.assignedDateKey,
+          user: user && badge.hasBadge && badge.code === BADGE_CODE_BY_SLUG[badgeSlug]
+            ? {
+              id: userId,
+              name: user.name ?? null,
+              username: user.username ?? null,
+              avatar: user.avatar ?? null,
+              badge,
+            }
+            : null,
+        };
+      }),
+    };
+  });
 }
 
-/**
- * INSTANTLY removes a user's badge from the Redis cache.
- * Call this immediately if a user is banned, deleted, or restricted.
- */
 export async function revokeUserBadgeCache(userId) {
   if (!userId) return;
   await redis.hdel(REDIS_KEYS.ACTIVE_BY_USER, String(userId));
 }
 
-export { REDIS_KEYS, BADGE_PRIORITY_ORDER, resolveEquippedStyle };
+let cacheRecoveryScheduled = false;
+redis.on("ready", () => {
+  if (cacheRecoveryScheduled) return;
+  cacheRecoveryScheduled = true;
+  setImmediate(() => {
+    cacheRecoveryScheduled = false;
+    syncBadgesToRedis().catch((error) => {
+      AppLogger.error("[Badges] Redis cache recovery after reconnect failed.", error, {
+        component: "badge-cache",
+      });
+    });
+  });
+});
+
+export { REDIS_KEYS };

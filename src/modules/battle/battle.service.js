@@ -21,13 +21,7 @@ import {
     redisCall
 } from "./battle.redis.js";
 import { cancelMatchmaking } from "./battle.matchmaking-cancel.js";
-import {
-    getUserBadges,
-    getChampionsList,
-    syncBadgesToRedis,
-    REDIS_KEYS,
-    resolveEquippedStyle
-} from "../profile/badges/badge.redis.js";
+import { getUsersBadgeMap } from "../profile/badges/badge.redis.js";
 
 const USER_KEY_PREFIX = "battle:user:";
 
@@ -106,14 +100,20 @@ const emitBattleStarted = async (battleId, players, subjectCode, chapter, questi
         "EX",
         BATTLE_TTL_SECONDS.BATTLE_STATE
     );
+    await redis.sadd("battle:active:ids", battleId);
 
     const namespace = getBattleNamespace();
     try {
-        const socketIds = await Promise.all(players.map(async (player) => {
-            const [socketId, lockId] = await Promise.all([
-                redis.get(BATTLE_KEYS.socket(player._id)),
-                redis.get(BATTLE_KEYS.socketLock(player._id))
-            ]);
+        const socketKeys = players.map((player) => BATTLE_KEYS.socket(player._id));
+        const lockKeys = players.map((player) => BATTLE_KEYS.socketLock(player._id));
+        const [socketValues, lockValues] = await Promise.all([
+            redis.mget(socketKeys),
+            redis.mget(lockKeys)
+        ]);
+
+        const socketIds = await Promise.all(players.map(async (player, index) => {
+            const socketId = socketValues[index];
+            const lockId = lockValues[index];
             if (!socketId || socketId !== lockId || socketId !== player.socketId) {
                 throw new ApiError(409, "A player disconnected while the battle was being created.");
             }
@@ -425,14 +425,15 @@ export const BattleService = {
             User.findById(opponentId).select("_id username tier avatar profile")
         ]);
         if (!requester || !opponent) throw new ApiError(404, "Battle player not found.");
-        const [requesterSocket, opponentSocket, requesterBattle, opponentBattle] = await Promise.all([
-            redis.get(BATTLE_KEYS.socket(requesterId)),
-            redis.get(BATTLE_KEYS.socket(opponentId)),
-            redis.get(BATTLE_KEYS.inBattle(requesterId)),
-            redis.get(BATTLE_KEYS.inBattle(opponentId))
+        const [requesterSocket, opponentSocket, requesterBattle, opponentBattle] = await redis.mget([
+            BATTLE_KEYS.socket(requesterId),
+            BATTLE_KEYS.socket(opponentId),
+            BATTLE_KEYS.inBattle(requesterId),
+            BATTLE_KEYS.inBattle(opponentId)
         ]);
         if (!requesterSocket || !opponentSocket) throw new ApiError(409, "Both players must be connected to the battle socket.");
         if (requesterBattle || opponentBattle) throw new ApiError(409, "A player is already in a battle.");
+        const badgeMap = await getUsersBadgeMap([requesterId, opponentId]);
         const questions = await getBattleQuestions(subjectCode, chapter);
         const battleId = `battle-${randomUUID()}`;
         const claimed = await redisCall(
@@ -442,8 +443,22 @@ export const BattleService = {
         );
         if (!claimed) throw new ApiError(409, "A player is already in a battle.");
         const started = await emitBattleStarted(battleId, [
-            { _id: requester._id.toString(), username: requester.username, tier: requester.tier, avatar_url: requester.avatar?.url, socketId: requesterSocket },
-            { _id: opponent._id.toString(), username: opponent.username, tier: opponent.tier, avatar_url: opponent.avatar?.url, socketId: opponentSocket }
+            {
+                _id: requester._id.toString(),
+                username: requester.username,
+                tier: requester.tier,
+                avatar_url: requester.avatar?.url,
+                badge: badgeMap[String(requesterId)] || { hasBadge: false, code: null },
+                socketId: requesterSocket
+            },
+            {
+                _id: opponent._id.toString(),
+                username: opponent.username,
+                tier: opponent.tier,
+                avatar_url: opponent.avatar?.url,
+                badge: badgeMap[String(opponentId)] || { hasBadge: false, code: null },
+                socketId: opponentSocket
+            }
         ], subjectCode, chapter, questions, { isFriendBattle: true });
         if (!started) throw new ApiError(409, "Friend battle could not be started.");
         return { battleId };

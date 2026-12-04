@@ -3,30 +3,32 @@ import { BATTLE_KEYS } from "../battle/battle.redis.js";
 import { AppLogger } from "../../utils/logger.js";
 
 export const AdminBattleService = {
-    // NEW CODE:
     async getActiveBattles() {
+        // 🚀 OPTIMIZATION: Replaced O(N) keyspace SCAN with O(1) SET lookup.
+        // We now maintain a dedicated Redis SET of active battle IDs.
+        const battleIds = await redis.smembers("battle:active:ids");
+        if (battleIds.length === 0) return [];
+
+        // Fetch all payloads in a single MGET command (1 network trip)
+        const payloadKeys = battleIds.map((id) => `battle:${id}:payload`);
+        const rawBatch = await redis.mget(payloadKeys);
+
+        const staleIds = [];
         const battles = [];
-        let cursor = "0";
-        const allKeys = [];
 
-        // 1. Collect all keys first using SCAN (Fast, non-blocking)
-        do {
-            const reply = await redis.scan(cursor, "MATCH", "battle:*:payload", "COUNT", 100);
-            cursor = reply[0];
-            allKeys.push(...reply[1]);
-        } while (cursor !== "0");
-
-        if (allKeys.length === 0) return battles;
-
-        // 2. FIX: Fetch all values in a single MGET command (1 network trip instead of N)
-        const rawBatch = await redis.mget(allKeys);
-
-        // 3. Parse the results in memory
-        for (let i = 0; i < allKeys.length; i++) {
+        for (let i = 0; i < battleIds.length; i++) {
             const raw = rawBatch[i];
-            if (!raw) continue;
+            if (!raw) {
+                staleIds.push(battleIds[i]);
+                continue;
+            }
             try {
                 const state = JSON.parse(raw);
+                // Safety check: If the battle is finalized but somehow still in the SET, clean it up
+                if (state.phase === "finalized" || state.phase === "finalizing") {
+                    staleIds.push(battleIds[i]);
+                    continue;
+                }
                 battles.push({
                     battleId: state.battleId,
                     phase: state.phase,
@@ -37,8 +39,13 @@ export const AdminBattleService = {
                     totalQuestions: state.total_questions
                 });
             } catch (e) {
-                AppLogger.warn("Failed to parse active battle state in admin scan", { key: allKeys[i] });
+                AppLogger.warn("Failed to parse active battle state in admin fetch", { battleId: battleIds[i] });
             }
+        }
+
+        // 🚀 OPTIMIZATION: Batch cleanup any stale IDs that expired or were missed
+        if (staleIds.length > 0) {
+            await redis.srem("battle:active:ids", ...staleIds);
         }
 
         return battles;
@@ -47,10 +54,19 @@ export const AdminBattleService = {
     async forceCancelBattle(battleId) {
         const payloadKey = `battle:${battleId}:payload`;
         const raw = await redis.get(payloadKey);
-        if (!raw) return { cancelled: false, reason: "Battle not found or already finished." };
+
+        if (!raw) {
+            await redis.srem("battle:active:ids", battleId);
+            return { cancelled: false, reason: "Battle not found or already finished." };
+        }
 
         let state;
-        try { state = JSON.parse(raw); } catch { return { cancelled: false, reason: "Corrupt state." }; }
+        try {
+            state = JSON.parse(raw);
+        } catch {
+            await redis.srem("battle:active:ids", battleId);
+            return { cancelled: false, reason: "Corrupt state." };
+        }
 
         // 1. Mark as cancelled so any pending worker jobs abort
         await redis.set(`battle:${battleId}:cancelled`, "admin_force_cancel", "EX", 60);
@@ -61,11 +77,14 @@ export const AdminBattleService = {
             await redis.del(BATTLE_KEYS.forfeitJob(playerId));
         }
 
-        // 3. Wipe the battle state
+        // 3. Wipe the battle state and remove from active index
         await redis.del(payloadKey);
+        await redis.srem("battle:active:ids", battleId);
 
         return { cancelled: true, battleId };
     },
+
+    // ... (keep clearUserBattleLock exactly as it is) ...
 
     async clearUserBattleLock(userId) {
         const keys = [

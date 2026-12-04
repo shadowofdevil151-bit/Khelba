@@ -30,12 +30,12 @@ export const AdminValidator = {
   }),
   setManualBadge: z.object({
     body: z.object({
-      userIds: z.array(objectId).min(1).max(10),
+      userIds: z.array(objectId).max(10),
       maxHolders: z.coerce.number().int().positive().optional(),
       metricValue: z.coerce.number().optional()
     }),
     query: z.object({}),
-    params: z.object({ badgeSlug: z.enum(Object.values(BADGE_SLUGS)) })
+    params: z.object({ badgeSlug: z.literal(BADGE_SLUGS.ARCHITECT) })
   }),
   // UPDATED: Added advanced filters for audit logs
   listAuditLogs: z.object({

@@ -16,7 +16,13 @@ export default function SocialPage() {
     const router = useRouter();
     const searchParams = useSearchParams();
     const { user } = useAuth();
-    const { items: notifications, unseenCount, markSeen, clearChatNotification } = useNotifications();
+    const {
+        items: notifications,
+        unseenCount,
+        markSeen,
+        clearChatNotification,
+        clearFriendRequestNotification
+    } = useNotifications();
     const friendRequestNotificationIds = notifications
         .filter((item) => item.type === "friend_request")
         .map((item) => String(item._id))
@@ -25,6 +31,7 @@ export default function SocialPage() {
     const [tab, setTab] = useState("chat");
     const [searchQuery, setSearchQuery] = useState("");
     const [searchResults, setSearchResults] = useState([]);
+    const [searchError, setSearchError] = useState("");
     const [searchLoading, setSearchLoading] = useState(false);
     const [selectedChatUserId, setSelectedChatUserId] = useState(null);
     const [selectedChatUser, setSelectedChatUser] = useState(null);
@@ -32,26 +39,40 @@ export default function SocialPage() {
     const [mobileView, setMobileView] = useState("list");
     const [friends, setFriends] = useState([]);
     const [friendsLoading, setFriendsLoading] = useState(true);
+    const [friendsLoaded, setFriendsLoaded] = useState(false);
     const [friendsError, setFriendsError] = useState("");
     const [removeFriendTarget, setRemoveFriendTarget] = useState(null);
     const [friendActionPending, setFriendActionPending] = useState(false);
     const [friendActionError, setFriendActionError] = useState("");
     const searchControllerRef = useRef(null);
     const friendsControllerRef = useRef(null);
-    const actionControllerRef = useRef(null);
     const openedChatFromQueryRef = useRef(null);
     const previousFriendRequestNotificationIdsRef = useRef(null);
+    const friendsRequestIdRef = useRef(0);
 
     const loadFriends = async (signal) => {
+        let requestSignal = signal;
+        if (!requestSignal) {
+            friendsControllerRef.current?.abort();
+            const controller = new AbortController();
+            friendsControllerRef.current = controller;
+            requestSignal = controller.signal;
+        }
+        const requestId = ++friendsRequestIdRef.current;
         setFriendsLoading(true);
         setFriendsError("");
         try {
-            const body = await api("/users/friends", { signal });
-            if (!signal?.aborted) setFriends(body.data || []);
+            const body = await api("/users/friends", { signal: requestSignal });
+            if (!requestSignal.aborted && requestId === friendsRequestIdRef.current) setFriends(body.data || []);
         } catch (requestError) {
-            if (requestError.name !== "AbortError") setFriendsError(requestError.message || "বন্ধুদের তালিকা লোড করা যায়নি।");
+            if (requestError.name !== "AbortError" && !requestSignal.aborted && requestId === friendsRequestIdRef.current) {
+                setFriendsError(requestError.message || "বন্ধুদের তালিকা লোড করা যায়নি।");
+            }
         } finally {
-            if (!signal?.aborted) setFriendsLoading(false);
+            if (!requestSignal.aborted && requestId === friendsRequestIdRef.current) {
+                setFriendsLoading(false);
+                setFriendsLoaded(true);
+            }
         }
     };
 
@@ -76,6 +97,7 @@ export default function SocialPage() {
     useEffect(() => {
         const query = searchQuery.trim();
         searchControllerRef.current?.abort();
+        setSearchError("");
         if (query.length < 2) {
             setSearchResults([]);
             setSearchLoading(false);
@@ -89,7 +111,10 @@ export default function SocialPage() {
                 const body = await api("/users/search", { method: "POST", body: JSON.stringify({ username: query }), signal: controller.signal });
                 if (!controller.signal.aborted) setSearchResults((body.data?.users || body.data || []).filter((item) => String(item._id) !== String(user?._id)));
             } catch (requestError) {
-                if (requestError.name !== "AbortError") setSearchResults([]);
+                if (requestError.name !== "AbortError") {
+                    setSearchResults([]);
+                    setSearchError(requestError.message || "সার্চ করা যায়নি। আবার চেষ্টা করুন।");
+                }
             } finally {
                 if (!controller.signal.aborted) setSearchLoading(false);
             }
@@ -152,17 +177,6 @@ export default function SocialPage() {
         setSelectedChatUser(null);
         setSelectedUser(null);
     };
-    const respond = async (targetId, accept) => {
-        actionControllerRef.current?.abort();
-        const controller = new AbortController();
-        actionControllerRef.current = controller;
-        try {
-            await api(`/users/${targetId}/friend-response`, { method: "POST", body: JSON.stringify({ accept }), signal: controller.signal });
-            if (!controller.signal.aborted) await loadFriends(controller.signal);
-        } catch (requestError) {
-            if (requestError.name !== "AbortError") setFriendsError(requestError.message || "অনুরোধটি সম্পন্ন করা যায়নি।");
-        }
-    };
     const updateFriendState = (targetId, friendStatus) => {
         const friendshipStatus = friendStatus === "friends"
             ? "friends"
@@ -193,6 +207,7 @@ export default function SocialPage() {
                     method: "POST",
                     body: JSON.stringify({ accept: true })
                 });
+                clearFriendRequestNotification(targetId);
             } else if (requestedStatus === "none") {
                 await api(`/users/${targetId}/friend-request`, { method: "POST", body: JSON.stringify({}) });
             } else {
@@ -255,7 +270,17 @@ export default function SocialPage() {
     };
     const incomingRequests = friends.filter((item) => item.status === "requested" && String(item.requestedBy) !== String(user?._id));
     const outgoingRequests = friends.filter((item) => item.status === "requested" && String(item.requestedBy) === String(user?._id));
-    const toPerson = (item, friendshipStatus) => ({ ...(item?.profile || {}), _id: String(item?.user || item?._id || ""), username: item?.profile?.username || item?.username || "শিক্ষার্থী", profile: item?.profile || item?.profile, updatedAt: item?.updatedAt, friendshipStatus });
+    const toPerson = (item, friendshipStatus) => ({
+        ...(item?.profile || {}),
+        _id: String(item?.user || item?._id || ""),
+        username: item?.profile?.username || item?.username || "শিক্ষার্থী",
+        avatar: item?.profile?.avatar || null,
+        badge: item?.badge || { hasBadge: false, code: null },
+        profile: item?.profile?.profile || null,
+        requestedBy: item?.requestedBy,
+        updatedAt: item?.updatedAt,
+        friendshipStatus
+    });
     const acceptedFriends = friends.filter((item) => item.status === "accepted").map((item) => toPerson(item, "friends"));
     const incomingPeople = incomingRequests.map((item) => toPerson(item, "pending_in"));
     const outgoingPeople = outgoingRequests.map((item) => toPerson(item, "pending_out"));
@@ -265,11 +290,12 @@ export default function SocialPage() {
             <section className={`flex min-h-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#14161b] ${mobileView === "detail" ? "hidden md:flex" : "flex"}`}>
                 <SocialSearch query={searchQuery} onChange={setSearchQuery} loading={searchLoading}/>
                 <div className="chat-scroll min-h-0 flex-1 overflow-y-auto">
-                {friendsLoading ? <LoadingState compact title="তালিকা লোড হচ্ছে…"/> : friendsError ? <RequestErrorState title="সামাজিক তালিকা লোড করা যায়নি" detail={friendsError} onRetry={() => loadFriends()}/> : <SocialList
+                {!friendsLoaded && friendsLoading ? <LoadingState compact title="তালিকা লোড হচ্ছে…"/> : friendsError && friends.length === 0 ? <RequestErrorState title="সামাজিক তালিকা লোড করা যায়নি" detail={friendsError} onRetry={() => loadFriends()}/> : <SocialList
                     tab={tab}
                     onTabChange={(nextTab) => { setTab(nextTab); clearSelection(); }}
                     searching={searchQuery.trim().length >= 2}
                     searchResults={searchResults}
+                    searchError={searchError}
                     searchLoading={searchLoading}
                     selectedChatUserId={selectedChatUserId}
                     selectedChatUser={selectedChatUser}
@@ -282,8 +308,8 @@ export default function SocialPage() {
                     friends={acceptedFriends}
                     incomingRequests={incomingPeople}
                     outgoingRequests={outgoingPeople}
-                    onRespond={respond}
                     onFriendAction={handleFriendAction}
+                    onFriendStateChange={updateFriendState}
                     unseenCount={unseenCount}
                 />}
                 </div>

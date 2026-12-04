@@ -22,9 +22,15 @@ function relativeDate(value) {
 
 export default function RecentBattleRow({ battle }) {
     const result = resultLabels[battle?.result] ? battle.result : "draw";
-    return <div className="flex items-center gap-3 border-b border-white/[.06] py-3 last:border-0">
-        <UserAvatar user={battle?.opponent} size="sm"/>
-        <div className="min-w-0 flex-1"><div className="truncate text-sm text-zinc-200">{battle?.opponent?.username || "শিক্ষার্থী"}</div><div className="mt-1 text-xs text-zinc-500">{relativeDate(battle?.endedAt)}</div></div>
-        <div className="text-right"><span className={`rounded-full border px-2 py-1 text-[11px] font-semibold ${resultStyles[result]}`}>{resultLabels[result]}</span><div className="bangla-digits mt-1 text-xs text-zinc-400">{formatBanglaNumber(battle?.myScore || 0)}–{formatBanglaNumber(battle?.opponentScore || 0)}</div></div>
+    return <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-2xl border border-white/[.07] bg-[#111318]/70 p-3 transition-colors hover:border-white/[.13] hover:bg-[#111318]">
+        <UserAvatar user={battle?.opponent} size="md"/>
+        <div className="min-w-0">
+            <div className="truncate text-sm font-semibold text-zinc-200">{battle?.opponent?.username || "শিক্ষার্থী"}</div>
+            <div className="mt-1 text-xs text-zinc-500">{relativeDate(battle?.endedAt)}</div>
+        </div>
+        <div className="text-right">
+            <span className={`inline-flex rounded-full border px-2.5 py-1 text-[11px] font-semibold ${resultStyles[result]}`}>{resultLabels[result]}</span>
+            <div className="bangla-digits mt-1.5 whitespace-nowrap text-xs font-semibold text-zinc-300">{formatBanglaNumber(battle?.myScore || 0)}–{formatBanglaNumber(battle?.opponentScore || 0)}</div>
+        </div>
     </div>;
 }

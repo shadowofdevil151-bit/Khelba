@@ -10,6 +10,7 @@ import { serverConfig } from "./src/config/env.js";
 import { waitForRedisReady } from "./src/utils/waitForRedisReady.js";
 import { shutdownTelemetry } from "./src/observability.js";
 import { initBadgeScheduler } from "./src/modules/profile/badges/badge.cron.js";
+import { startInProcessWorker, closeInProcessWorker } from "./src/workers/inProcessWorker.js"; // 👈 ADD THIS LINE
 
 let server;
 let socketRuntime;
@@ -48,6 +49,11 @@ const startServer = async () => {
                 resolve();
             });
         });
+
+        if (process.env.RUN_WORKER_IN_PROCESS !== "false") {
+            await startInProcessWorker();
+        }
+
     } catch (error) {
         AppLogger.fatal("Application infrastructure startup sequence rejected by node cluster", error, { component: "api-server-bootstrap" });
         await shutdownTelemetry().catch((telemetryError) => {
@@ -77,7 +83,8 @@ const shutdownServer = async (signal) => {
 
         // src/server.js (Inside shutdownServer function)
         const shutdownTasks = [
-            closeHttpServer(), // <--- ALWAYS close the HTTP server first
+            closeInProcessWorker(),
+            closeHttpServer(),
             socketRuntime ? socketRuntime.close() : Promise.resolve(),
             closeMainQueue(),
             closeDB(),

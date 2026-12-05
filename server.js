@@ -11,6 +11,8 @@ import { waitForRedisReady } from "./src/utils/waitForRedisReady.js";
 import { shutdownTelemetry } from "./src/observability.js";
 import { initBadgeScheduler } from "./src/modules/profile/badges/badge.cron.js";
 import { startInProcessWorker, closeInProcessWorker } from "./src/workers/inProcessWorker.js"; // 👈 ADD THIS LINE
+import { User } from "./src/models/user.model.js";
+import { seedBattleBots } from "./src/modules/battle/battle.bot-seeder.js";
 
 let server;
 let socketRuntime;
@@ -30,6 +32,12 @@ const startServer = async () => {
 
         await mainQueue.waitUntilReady();
         AppLogger.info("Background queue connection verified successfully", { component: "api-server-bootstrap" });
+
+        const botPool = await seedBattleBots({ userModel: User, redisClient: redis });
+        AppLogger.info("Battle bot pool synchronized on API startup", {
+            ...botPool,
+            component: "battle-bot-seeder"
+        });
 
         await initBadgeScheduler({ cronExpression: "5 0 * * *" });
 

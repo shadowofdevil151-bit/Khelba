@@ -1,8 +1,12 @@
 import { redis } from "../../config/redis.js";
-import { BATTLE_ANSWER_KEYS, BATTLE_BOT_POOL_KEY } from "./battle.constants.js";
+import {
+    BATTLE_ANSWER_KEYS,
+    BATTLE_BOT_POOL_KEY,
+    BATTLE_USER_KEY_PREFIX
+} from "./battle.constants.js";
 
 const LUA_ANSWER_KEYS = BATTLE_ANSWER_KEYS.map((answer) => `'${answer}'`).join(", ");
-const userKey = (kind, userId) => `battle:user:${userId}:${kind}`;
+const userKey = (kind, userId) => `${BATTLE_USER_KEY_PREFIX}${userId}:${kind}`;
 
 // 🚀 OPTIMIZATION: Shared Lua helper. The scripts below ALREADY decode the full
 // battle state, so they can hand back the tiny routing metadata directly.

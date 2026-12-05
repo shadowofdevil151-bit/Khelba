@@ -5,11 +5,32 @@ import {
     academicCqSummary,
     academicSummaryStats,
     chapterStats,
+    evaluateMcqAnswers,
     ensureWrongAnswersMap
 } from "../src/modules/academic/academic.service.js";
 import { ACADEMIC_LIMITS } from "../src/modules/academic/academic.constants.js";
 
 const qid = "65a123456789abcdef012345";
+
+test("MCQ answer evaluation compares selected keys with question answer keys", () => {
+    const questionsById = new Map([
+        [qid, { answer: "খ" }],
+        ["65a123456789abcdef012346", { answer: "গ" }]
+    ]);
+
+    assert.deepEqual(evaluateMcqAnswers([
+        { question_id: qid, answer: "খ" },
+        { question_id: "65a123456789abcdef012346", answer: "ক" }
+    ], questionsById), [
+        { question_id: qid, selected_answer: "খ", correct_answer: "খ", correct: true },
+        {
+            question_id: "65a123456789abcdef012346",
+            selected_answer: "ক",
+            correct_answer: "গ",
+            correct: false
+        }
+    ]);
+});
 
 test("MCQ wrong answers normalize legacy plain objects to a mutable map", () => {
     const chapter = { wrong_answers: { [qid]: "খ" } };

@@ -5,10 +5,17 @@ export const createBotAnswerPlan = (questionCount, getRandomInt = randomInt) => 
         throw new TypeError("Bot answer plan requires a positive question count.");
     }
 
-    const minCorrect = Math.ceil(questionCount * 0.50);
-    const maxCorrect = questionCount;
-
-    const correctCount = getRandomInt(minCorrect, maxCorrect + 1);
+    const accuracyRoll = getRandomInt(0, 100);
+    const accuracy = accuracyRoll < 10
+        ? 0.5
+        : accuracyRoll < 30
+            ? 0.6
+            : accuracyRoll < 70
+                ? 0.7
+                : accuracyRoll < 90
+                    ? 0.8
+                    : 0.9;
+    const correctCount = Math.max(1, Math.round(questionCount * accuracy));
     const questionIndexes = Array.from({ length: questionCount }, (_, index) => index);
     for (let index = questionIndexes.length - 1; index > 0; index -= 1) {
         const swapIndex = getRandomInt(0, index + 1);

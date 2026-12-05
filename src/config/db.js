@@ -22,7 +22,8 @@ const RETRY_INITIAL_DELAY_MS = 1000;
 const RETRY_MAX_DELAY_MS = 30000;
 let shuttingDown = false;
 
-mongoose.set("bufferTimeoutMS", 1000);
+// 🚀 UPDATED: Read buffer timeout from environment config instead of hardcoded 1000ms
+mongoose.set("bufferTimeoutMS", dbConfig.mongo.bufferTimeoutMS);
 
 export const mcqConnection = dbConfig.mongo.mcqUri
     ? mongoose.createConnection()
@@ -80,7 +81,6 @@ const componentNames = {
 
 for (const [name, record] of Object.entries(records)) {
     if (!record.connection) continue;
-
     record.connection.on("error", (error) => {
         record.lastError = error?.name || "MongoDB connection error";
         AppLogger.error(`${name.toUpperCase()} database connection error.`, error, {
@@ -135,7 +135,6 @@ const waitForConnectionEvent = (connection, eventName) => new Promise((resolve, 
         cleanup();
         reject(error);
     };
-
     connection.on("connected", onConnected);
     connection.on("disconnected", onDisconnected);
     connection.on("error", onError);
@@ -143,7 +142,6 @@ const waitForConnectionEvent = (connection, eventName) => new Promise((resolve, 
         cleanup();
         reject(new Error("Timed out waiting for MongoDB connection state to change."));
     }, 15000);
-
     if (eventName === "connected" && connection.readyState === 1) onConnected();
     if (eventName === "disconnected" && connection.readyState === 0) onDisconnected();
 });
@@ -170,7 +168,6 @@ const connectOnce = async (name) => {
         await waitForConnectionEvent(record.connection, "disconnected");
         return connectOnce(name);
     }
-
     record.attempts += 1;
     record.inFlight = record.connect()
         .then(() => {
@@ -188,7 +185,6 @@ const connectOnce = async (name) => {
         .finally(() => {
             record.inFlight = null;
         });
-
     return record.inFlight;
 };
 
@@ -197,7 +193,6 @@ const retryUntilConnected = (name) => {
     if (record.retryLoop || !record.uri || !record.connection) {
         return record.retryLoop;
     }
-
     record.retryLoop = (async () => {
         let delay = getRetryDelay(record.attempts);
         while (!shuttingDown && record.connection.readyState !== 1) {
@@ -218,7 +213,6 @@ const retryUntilConnected = (name) => {
     })().finally(() => {
         record.retryLoop = null;
     });
-
     return record.retryLoop;
 };
 
@@ -230,7 +224,6 @@ const connectSecondaryDB = async (name) => {
         });
         return;
     }
-
     try {
         await connectOnce(name);
     } catch (error) {
@@ -246,7 +239,6 @@ export const connectMainDB = async () => {
     if (!records.main.uri) {
         throw new Error("MONGODB_MAIN_URI or MONGODB_URI must be configured.");
     }
-
     while (!shuttingDown) {
         try {
             await connectOnce("main");
@@ -287,11 +279,9 @@ const getConnectionStatus = async (name) => {
             lastError: null,
         };
     }
-
     const readyState = readyStateNames[record.connection.readyState] || "unknown";
     let status = readyState;
     let lastError = record.lastError;
-
     if (readyState === "connected") {
         let timeout;
         try {
@@ -309,7 +299,6 @@ const getConnectionStatus = async (name) => {
             clearTimeout(timeout);
         }
     }
-
     return {
         name,
         status,
@@ -332,7 +321,6 @@ export const retryMongoConnection = async (name) => {
     if (!record.uri || !record.connection) {
         return getConnectionStatus(name);
     }
-
     connectOnce(name).catch((error) => {
         AppLogger.warn(`Admin-triggered ${name.toUpperCase()} database retry failed.`, {
             component: componentNames[name],
@@ -348,11 +336,9 @@ export const closeDB = async () => {
     AppLogger.info("Initiating clean disconnection sequence for all MongoDB connections.", {
         component: "MongoDB",
     });
-
     const connections = Object.values(records)
         .map((record) => record.connection)
         .filter((connection) => connection && (connection.readyState !== 0 || connection.getClient()));
-
     await Promise.all(connections.map((connection) => connection.close()));
     AppLogger.info("All MongoDB connections closed cleanly.", { component: "MongoDB" });
 };

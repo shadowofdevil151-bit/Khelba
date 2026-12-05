@@ -23,6 +23,10 @@ import { scheduleBattleFinalization } from "../../../modules/battle/battle.jobs.
 import { emitBattlePlayers } from "./socketEmitter.js";
 import { calculateStreak } from "../../../utils/streak.js";
 import { pruneOldBattlesForPlayers } from "../../../modules/battle/battle.retention.js";
+import { CacheService } from "../../../services/cache.service.js";
+import { CACHE_KEYS } from "../../../constants/cache.constants.js";
+
+const safeDel = async (k) => { try { await CacheService.del(k); } catch {} };
 
 const updateReport = async ({ userId, result, date, isBot }, session) => {
     let report = await BattleReport.findOne({ user_id: userId }).session(session);
@@ -52,7 +56,6 @@ const updateReport = async ({ userId, result, date, isBot }, session) => {
     ]) {
         if (!Number.isFinite(Number(report.performance[metric]))) report.performance[metric] = 0;
     }
-
     report.battle_count.total += 1;
     report.battle_count[result.outcome === "win"
         ? "win"
@@ -87,18 +90,15 @@ const persistBattle = async (state) => {
         ? state.players.find((userId) => userId !== state.forfeitedUserId)
         : null;
     const result = calculateBattleResult(state, forcedWinner);
-
     if (state.isFriendBattle && result.winner !== "DRAW") {
         const hasZeroScore = state.players.some((userId) => Number(state.scores[userId]) === 0);
         if (hasZeroScore && result.playerResults[result.winner]) {
             result.playerResults[result.winner].matchPoints = Math.round(result.playerResults[result.winner].matchPoints / 2);
         }
     }
-
     if (state.isForfeit && result.playerResults[state.forfeitedUserId]) {
         result.playerResults[state.forfeitedUserId].forfeitPenalty = BATTLE_FORFEIT.POINT_PENALTY;
     }
-
     const document = {
         battleId: state.battleId,
         subject_code: state.subject_code,
@@ -116,22 +116,16 @@ const persistBattle = async (state) => {
         forfeitedUserId: state.forfeitedUserId,
         finalizedAt
     };
-
     const session = await mongoose.startSession();
     let inserted = false;
     const totalBattlePoints = Object.fromEntries(state.players.map((userId) => [userId, 0]));
-
     try {
-        // 1. CRITICAL PATH: Keep the transaction short and fast
         await session.withTransaction(async () => {
             const existing = await BattleHistory.findOne({ battleId: state.battleId })
                 .session(session)
                 .select("_id");
             if (existing) return;
             await BattleHistory.create([document], { session });
-
-            // FIX: Run report updates in parallel instead of sequentially.
-            // This cuts the transaction time in half and prevents lock escalation.
             const updatedPoints = await Promise.all(state.players.map((userId) =>
                 updateReport({
                     userId,
@@ -145,8 +139,6 @@ const persistBattle = async (state) => {
             });
             inserted = true;
         });
-
-        // 2. FIX: Move pruning OUTSIDE the transaction to prevent timeouts and lock escalation
         if (inserted) {
             try {
                 await pruneOldBattlesForPlayers(state.players);
@@ -161,7 +153,6 @@ const persistBattle = async (state) => {
     } finally {
         await session.endSession();
     }
-
     if (!inserted) {
         const reports = await BattleReport.find({ user_id: { $in: state.players } })
             .select("user_id battle_points")
@@ -170,17 +161,13 @@ const persistBattle = async (state) => {
             totalBattlePoints[String(report.user_id)] = Number(report.battle_points) || 0;
         });
     }
-
     return { result, inserted, totalBattlePoints };
 };
 
 const removePendingJob = async (jobId) => {
     const job = await mainQueue.getJob(jobId);
     if (!job) return;
-
     try {
-        // 🚀 OPTIMIZATION: Removed the redundant `getState()` check.
-        // BullMQ's `remove()` uses a Lua script that already validates state internally.
         await job.remove();
     } catch {
         // Job is likely active or already removed, which is expected during finalization.
@@ -188,12 +175,8 @@ const removePendingJob = async (jobId) => {
 };
 
 const cleanupBattleJobs = async (state) => {
-    // 🚀 OPTIMIZATION: Early exit if there are no delayed/waiting jobs in the entire queue.
-    // Since jobs have `removeOnComplete: true`, the queue is usually empty.
-    // This reduces ~100 Redis round-trips to just 1 in the vast majority of cases.
     const counts = await mainQueue.getJobCounts('delayed', 'waiting');
     if (counts.delayed === 0 && counts.waiting === 0) return;
-
     const jobs = [];
     for (let index = 0; index < state.total_questions; index += 1) {
         jobs.push(
@@ -240,7 +223,6 @@ export const forfeitBattle = async ({
     );
     if (["MISSING", "RECONNECTED", "NOT_PLAYER", "NOT_ACTIVE"].includes(result[0])) return;
     if (result[0] === "CORRUPT") throw new Error(`Battle ${battleId} state is corrupted.`);
-
     const state = result[0] === "OK"
         ? JSON.parse(result[1])
         : result[0] === "DONE"
@@ -258,7 +240,6 @@ export const finalizeBattle = async ({ battleId } = {}) => {
     if (typeof battleId !== "string") throw new TypeError("Finalization job payload is invalid.");
     const raw = await redis.get(BATTLE_KEYS.payload(battleId));
     if (!raw) return;
-
     let state;
     try {
         state = JSON.parse(raw);
@@ -270,8 +251,16 @@ export const finalizeBattle = async ({ battleId } = {}) => {
         throw error;
     }
     if (state.phase !== "finalizing" && state.phase !== "finalized") return;
-
+    
     const { result, inserted, totalBattlePoints } = await persistBattle(state);
+    
+    // 🚀 INVALIDATION: Clear cached DTOs for all players since their stats/points changed
+    for (const userId of state.players) {
+        await safeDel(CACHE_KEYS.USER_PROFILE(userId));
+        await safeDel(CACHE_KEYS.BATTLE_ANALYTICS(userId));
+        await safeDel(CACHE_KEYS.LEADERBOARD_ME(userId));
+    }
+
     await cleanupBattleJobs(state);
     const cleanup = await redisCall(
         FINALIZE_BATTLE_CLEANUP_SCRIPT,
@@ -294,7 +283,6 @@ export const finalizeBattle = async ({ battleId } = {}) => {
     if (cleanup[0] !== "OK") {
         throw new Error(`Battle ${battleId} could not be cleaned after persistence.`);
     }
-
     if (state.isBot && state.botuserid) {
         emitBattlePlayers(state, BATTLE_EVENTS.DISPLAY_TYPING, {
             userId: state.botuserid,

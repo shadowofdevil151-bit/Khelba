@@ -50,9 +50,6 @@ const nonNegativeInteger = makeValidator((value) => {
     return parsed;
 });
 
-// NEW: Optional URL validator to allow empty strings for fallback/optional DBs
-// This prevents envalid from crashing on startup if a secondary DB URI is missing,
-// while still validating the string as a URL if it is provided.
 const optionalUrl = makeValidator((value) => {
     if (!value || value === '') return '';
     try {
@@ -87,13 +84,12 @@ const validatedEnv = cleanEnv(process.env, {
     GOOGLE_CLIENT_ID: str(),
     GOOGLE_CLIENT_SECRET: str(),
     GOOGLE_CALLBACK_URL: url(),
-
     // TRIPLE MONGODB CONFIGURATION
     MONGODB_MAIN_URI: optionalUrl({ default: '' }),
     MONGODB_URI: optionalUrl({ default: '' }), // Legacy fallback for backward compatibility
     MONGODB_MCQ_URI: optionalUrl({ default: '' }), // Optional: App will boot even if missing
     MONGODB_CQ_URI: optionalUrl({ default: '' }),  // Optional: App will boot even if missing
-
+    MONGODB_BUFFER_TIMEOUT_MS: positiveInteger({ default: 5000 }), // 🚀 NEW: Resilient buffering under load
     REDIS_URL: url(),
     CLOUDINARY_CLOUD_NAME: str(),
     CLOUDINARY_API_KEY: str(),
@@ -153,6 +149,7 @@ export const dbConfig = Object.freeze({
         mainUri: mainMongoUri,
         mcqUri: validatedEnv.MONGODB_MCQ_URI,
         cqUri: validatedEnv.MONGODB_CQ_URI,
+        bufferTimeoutMS: validatedEnv.MONGODB_BUFFER_TIMEOUT_MS, // 🚀 NEW: Exposed for resilient buffering
         // Legacy property retained for backward compatibility (e.g., migrate-chat-indexes.js)
         uri: mainMongoUri,
     },

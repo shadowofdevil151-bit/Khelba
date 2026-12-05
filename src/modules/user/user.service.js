@@ -7,9 +7,12 @@ import { FRIEND_REQUEST_RESEND_COOLDOWN_MS } from "../../constants/user.constant
 import { BattleReport } from "../../models/battleReport.model.js";
 import { relationFrom, resolveFriendStatus, uniqueFriendIds } from "./friendship.utils.js";
 import { AppLogger } from "../../utils/logger.js";
-// NEW: Badge Enrichment Imports
 import { attachBadgesToUser, attachBadgesToUsers } from "../../utils/enrichBadges.js";
 import { getUsersBadgeMap } from "../profile/badges/badge.redis.js";
+import { CacheService } from "../../services/cache.service.js";
+import { CACHE_KEYS, CACHE_TTL } from "../../constants/cache.constants.js";
+
+const safeDel = async (k) => { try { await CacheService.del(k); } catch {} };
 
 const relation = (user, otherId) => relationFrom(user?.friends, otherId);
 
@@ -18,7 +21,6 @@ const replaceFriendRelation = async (ownerId, otherId, requestedBy, status, upda
     const otherObjectId = new mongoose.Types.ObjectId(otherId);
     const requesterObjectId = new mongoose.Types.ObjectId(requestedBy);
     const otherIdString = String(otherObjectId);
-
     return User.updateOne(
         { _id: ownerObjectId },
         [{
@@ -56,7 +58,6 @@ const replaceFriendRelation = async (ownerId, otherId, requestedBy, status, upda
 const removeFriendRelation = async (ownerId, otherId, session) => {
     const ownerObjectId = new mongoose.Types.ObjectId(ownerId);
     const otherIdString = String(new mongoose.Types.ObjectId(otherId));
-
     return User.updateOne(
         { _id: ownerObjectId },
         [{
@@ -98,50 +99,51 @@ const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const validProfile = ({ institution, bio, gender, education_level, education_year, education_stream }, currentLevel = "HSC") => {
     if (education_level !== undefined && !["SSC", "HSC", "SCHOOL"].includes(education_level)) throw new ApiError(400, "Invalid education level.");
     if (education_stream !== undefined && !["SCIENCE", "ARTS", "COMMERCE"].includes(education_stream)) throw new ApiError(400, "Invalid education stream.");
-
     const year = education_year === undefined ? undefined : Number(education_year);
     const max = (education_level || currentLevel) === "SCHOOL" ? 8 : 2;
     if (year !== undefined && (!Number.isInteger(year) || year < 1 || year > max)) throw new ApiError(400, "Invalid education year.");
-
     return Object.fromEntries(Object.entries({ institution, bio, gender, education_level, education_year: year, education_stream })
         .filter(([, value]) => value !== undefined));
 };
 
 export const UserService = {
     async profile(userId) {
-        if (!mongoose.isValidObjectId(userId)) throw new ApiError(400, "User id is invalid.");
-        const user = await User.findById(userId)
-            .select("_id username usernameChangedAt email avatar profile role tier")
-            .lean();
-        if (!user) throw new ApiError(404, "User not found.");
-
-        const [badgeMap, report] = await Promise.all([
-            getUsersBadgeMap([userId]),
-            BattleReport.findOne({ user_id: userId })
-                .select("battle_points battle_count performance streak")
-                .lean()
-        ]);
-        const answeredQuestions = Number(report?.performance?.answered_questions || 0);
-        const correctAnswers = Number(report?.performance?.correct_answers || 0);
-
-        return attachBadgesToUser({
-            ...user,
-            stats: {
-                battle_points: Number(report?.battle_points || 0),
-                battle_count: report?.battle_count || {},
-                performance: {
-                    answered_questions: answeredQuestions,
-                    correct_answers: correctAnswers,
-                    wrong_answers: Number(report?.performance?.wrong_answers || 0),
-                    accuracy: answeredQuestions
-                        ? Math.round((correctAnswers / answeredQuestions) * 10000) / 100
-                        : 0
-                },
-                streak: report?.streak || {}
+        return CacheService.cachedReadThrough(
+            CACHE_KEYS.USER_PROFILE(userId),
+            CACHE_TTL.USER_PROFILE,
+            async () => {
+                if (!mongoose.isValidObjectId(userId)) throw new ApiError(400, "User id is invalid.");
+                const user = await User.findById(userId)
+                    .select("_id username usernameChangedAt email avatar profile role tier")
+                    .lean();
+                if (!user) throw new ApiError(404, "User not found.");
+                const [badgeMap, report] = await Promise.all([
+                    getUsersBadgeMap([userId]),
+                    BattleReport.findOne({ user_id: userId })
+                        .select("battle_points battle_count performance streak")
+                        .lean()
+                ]);
+                const answeredQuestions = Number(report?.performance?.answered_questions || 0);
+                const correctAnswers = Number(report?.performance?.correct_answers || 0);
+                return attachBadgesToUser({
+                    ...user,
+                    stats: {
+                        battle_points: Number(report?.battle_points || 0),
+                        battle_count: report?.battle_count || {},
+                        performance: {
+                            answered_questions: answeredQuestions,
+                            correct_answers: correctAnswers,
+                            wrong_answers: Number(report?.performance?.wrong_answers || 0),
+                            accuracy: answeredQuestions
+                                ? Math.round((correctAnswers / answeredQuestions) * 10000) / 100
+                                : 0
+                        },
+                        streak: report?.streak || {}
+                    }
+                }, badgeMap);
             }
-        }, badgeMap);
+        );
     },
-
     async publicProfile(userId, viewerId = null) {
         if (!mongoose.isValidObjectId(userId)) throw new ApiError(400, "User id is invalid.");
         const user = await User.findOne({ _id: userId, status: "ACTIVE" })
@@ -152,21 +154,16 @@ export const UserService = {
         const report = await BattleReport.findOne({ user_id: userId })
             .select("battle_points battle_count performance streak")
             .lean();
-
         let friendshipStatus = "self";
         let friendStatus = "none";
         let requestSentAt = null;
-
         if (viewerId && String(viewerId) !== String(userId)) {
             if (!mongoose.isValidObjectId(viewerId)) throw new ApiError(400, "User id is invalid.");
-
-            // FIX: Use $elemMatch to fetch ONLY the specific friendship entry, saving massive RAM
             const viewerDoc = await User.findOne(
                 { _id: viewerId, "friends.user": userId },
                 { "friends.$": 1 }
             ).lean();
             const viewerEntry = viewerDoc?.friends?.[0] || null;
-
             const targetEntry = relationFrom(targetFriends, viewerId);
             ({ friendStatus, friendshipStatus, requestSentAt } = resolveFriendStatus(
                 viewerEntry,
@@ -175,7 +172,6 @@ export const UserService = {
                 userId
             ));
         }
-
         const finalUser = {
             ...publicUser,
             friendshipStatus,
@@ -195,31 +191,22 @@ export const UserService = {
         const badgeMap = await getUsersBadgeMap([userId]);
         return attachBadgesToUser(finalUser, badgeMap);
     },
-
     async friends(userId) {
         const user = await ensureUser(userId);
         const ids = uniqueFriendIds(user.friends).filter((id) => mongoose.isValidObjectId(id));
-
-        // FIX 1: Fetch profiles WITHOUT the heavy 'friends' array
         const profiles = await User.find({ _id: { $in: ids }, status: "ACTIVE" })
             .select("_id username avatar profile")
             .lean();
         const byId = new Map(profiles.map((item) => [String(item._id), item]));
-
-        // FIX 2: Fetch ONLY the reverse friendship entries in a single lightweight query
         const reverseRelations = await User.find(
             { _id: { $in: ids }, "friends.user": userId },
             { _id: 1, "friends.$": 1 }
         ).lean();
         const reverseMap = new Map(reverseRelations.map(r => [String(r._id), r.friends?.[0] || null]));
-
         const friendsList = ids.filter((id) => byId.has(id)).map((otherId) => {
             const item = relation(user, otherId);
             const profile = byId.get(otherId) || null;
-
-            // FIX 3: Use the lightweight reverse map instead of loading the whole array
             const otherEntry = reverseMap.get(otherId) || null;
-
             const status = resolveFriendStatus(item, otherEntry, userId, otherId);
             return {
                 ...item.toObject(),
@@ -245,7 +232,6 @@ export const UserService = {
         });
         return attachBadgesToUsers(friendsList);
     },
-
     async search(userId, username) {
         if (!mongoose.isValidObjectId(userId)) throw new ApiError(400, "User id is invalid.");
         if (typeof username !== "string" || !username.trim()) {
@@ -253,25 +239,18 @@ export const UserService = {
         }
         const search = username.trim().toLowerCase();
         if (search.length > 50) throw new ApiError(400, "Username search text is too long.");
-
-        // 1. Fetch searched users WITHOUT their heavy 'friends' arrays
         const users = await User.find({
             _id: { $ne: userId },
             status: "ACTIVE",
             username: { $regex: `^${escapeRegex(search)}` }
         })
-            .select("_id username avatar profile") // ⚡ REMOVED 'friends' from projection
+            .select("_id username avatar profile")
             .sort({ username: 1 })
             .limit(20)
             .lean();
-
         if (users.length === 0) return [];
-
         const searchedIds = users.map(u => u._id);
         const objectIdUserId = new mongoose.Types.ObjectId(userId);
-
-        // 2. Fetch viewer's entries for these specific users using $filter (Zero bloat)
-        // This filters the array INSIDE MongoDB, so Node.js only receives the max 20 relevant entries.
         const viewerRelations = await User.aggregate([
             { $match: { _id: objectIdUserId } },
             {
@@ -287,23 +266,17 @@ export const UserService = {
             }
         ]);
         const viewerFriendsFiltered = viewerRelations[0]?.friends || [];
-
-        // 3. Fetch the reverse friendship entries using $ projection (1 per doc)
         const reverseRelations = await User.find(
             { _id: { $in: searchedIds }, "friends.user": userId },
             { _id: 1, "friends.$": 1 }
         ).lean();
-
         const reverseMap = new Map(
             reverseRelations.map(r => [String(r._id), r.friends?.[0] || null])
         );
-
-        // 4. Map and resolve statuses in memory
         const searchResults = users.map((user) => {
             const viewerEntry = relationFrom(viewerFriendsFiltered, user._id);
             const targetEntry = reverseMap.get(String(user._id)) || null;
             const status = resolveFriendStatus(viewerEntry, targetEntry, userId, user._id);
-
             return {
                 ...user,
                 friendStatus: status.friendStatus,
@@ -311,21 +284,16 @@ export const UserService = {
                 requestSentAt: status.requestSentAt
             };
         });
-
         return attachBadgesToUsers(searchResults);
     },
-
     async updateProfile(userId, input, avatar) {
         const user = await ensureUser(userId);
         const updates = validProfile(input, user.profile?.education_level);
-
         if (input.username !== undefined) {
             const username = String(input.username).trim();
             if (username.length < 3 || username.length > 50) throw new ApiError(400, "Username must contain between 3 and 50 characters.");
-
             const normalizedUsername = username.toLowerCase();
             const currentUsername = String(user.username || "").toLowerCase();
-
             if (normalizedUsername !== currentUsername) {
                 if (user.usernameChangedAt) {
                     const nextChangeAt = new Date(user.usernameChangedAt);
@@ -336,23 +304,18 @@ export const UserService = {
                 }
                 const usernameTaken = await User.exists({ username: normalizedUsername, _id: { $ne: userId } });
                 if (usernameTaken) throw new ApiError(409, "এই ইউজারনেমটি ইতোমধ্যে ব্যবহার করা হয়েছে।");
-
                 user.set("username", normalizedUsername);
                 user.set("usernameChangedAt", new Date());
             }
         }
-
         if (input.education_level && input.education_level !== user.profile?.education_level && input.education_year === undefined) {
             updates.education_year = 1;
         }
-
         const previousAvatar = avatar ? user.avatar?.publicId : null;
         if (avatar) user.set("avatar", avatar);
-
         for (const [key, value] of Object.entries(updates)) {
             if (key !== "avatar") user.set(`profile.${key}`, value);
         }
-
         try {
             await user.save();
         } catch (error) {
@@ -361,40 +324,36 @@ export const UserService = {
             }
             throw error;
         }
-
         if (previousAvatar) await cloudinary.uploader.destroy(previousAvatar, { resource_type: "image" });
+        
+        // 🚀 INVALIDATION
+        await safeDel(CACHE_KEYS.USER_PROFILE(userId));
+        
         return user;
     },
-
     async requestFriend(userId, targetId) {
         if (String(userId) === String(targetId)) throw new ApiError(400, "You cannot add yourself.");
         if (!mongoose.isValidObjectId(userId) || !mongoose.isValidObjectId(targetId)) {
             throw new ApiError(400, "User id is invalid.");
         }
-
         const now = new Date();
         const session = await mongoose.startSession();
         let username;
-
         try {
             await session.withTransaction(async () => {
                 const user = await User.findById(userId).select("_id username status friends").session(session);
                 const target = await User.findById(targetId).select("_id status friends").session(session);
-
                 if (!user || !target) throw new ApiError(404, "User not found.");
                 if (user.status !== "ACTIVE" || target.status !== "ACTIVE") {
                     throw new ApiError(409, "Friend requests are available only between active accounts.");
                 }
-
                 const existing = relation(user, targetId);
                 const reverse = relation(target, userId);
                 const status = resolveFriendStatus(existing, reverse, userId, targetId);
-
                 if (status.friendStatus === "friends") throw new ApiError(409, "You are already friends.");
                 if (status.friendshipStatus === "pending_in") {
                     throw new ApiError(409, "They already sent you a friend request. Accept it from Notifications.");
                 }
-
                 if (status.friendshipStatus === "pending_out") {
                     const sentAt = new Date(status.requestSentAt || existing?.updatedAt || "").getTime();
                     const elapsed = Number.isFinite(sentAt) ? Date.now() - sentAt : 0;
@@ -403,10 +362,8 @@ export const UserService = {
                         throw new ApiError(429, `You can send a new request in ${hoursRemaining} hour(s).`);
                     }
                 }
-
                 const senderResult = await replaceFriendRelation(userId, target._id, user._id, "requested", now, session);
                 const targetResult = await replaceFriendRelation(target._id, user._id, user._id, "requested", now, session);
-
                 if (senderResult.matchedCount !== 1 || targetResult.matchedCount !== 1) {
                     throw new ApiError(404, "User not found.");
                 }
@@ -415,7 +372,6 @@ export const UserService = {
         } finally {
             await session.endSession();
         }
-
         let notificationCreated = false;
         try {
             await NotificationService.removeFriendRequest(targetId, userId);
@@ -438,7 +394,6 @@ export const UserService = {
         }
         return { requested: true, notificationCreated };
     },
-
     async cancelFriendRequest(userId, targetId) {
         if (!mongoose.isValidObjectId(userId) || !mongoose.isValidObjectId(targetId)) {
             throw new ApiError(400, "User id is invalid.");
@@ -446,29 +401,23 @@ export const UserService = {
         if (String(userId) === String(targetId)) {
             throw new ApiError(400, "You cannot cancel your own request.");
         }
-
         const session = await mongoose.startSession();
         try {
             await session.withTransaction(async () => {
                 const user = await User.findById(userId).select("_id friends").session(session);
                 const target = await User.findById(targetId).select("_id friends").session(session);
-
                 if (!user || !target) throw new ApiError(404, "User not found.");
-
                 const existing = relation(user, targetId);
                 const reverse = relation(target, userId);
                 const status = resolveFriendStatus(existing, reverse, userId, targetId);
-
                 if (status.friendStatus === "friends") {
                     throw new ApiError(409, "Cannot cancel an accepted friendship. Use unfriend instead.");
                 }
                 if (status.friendshipStatus !== "pending_out") {
                     throw new ApiError(403, "You can only cancel requests you sent.");
                 }
-
                 const senderResult = await removeFriendRelation(userId, targetId, session);
                 const targetResult = await removeFriendRelation(targetId, userId, session);
-
                 if (senderResult.matchedCount !== 1 || targetResult.matchedCount !== 1) {
                     throw new ApiError(404, "Friend request not found.");
                 }
@@ -476,7 +425,6 @@ export const UserService = {
         } finally {
             await session.endSession();
         }
-
         try {
             await NotificationService.removeFriendRequest(targetId, userId);
         } catch (error) {
@@ -488,7 +436,6 @@ export const UserService = {
         }
         return { cancelled: true };
     },
-
     async respondFriend(userId, requesterId, accept) {
         if (typeof accept !== "boolean") {
             throw new ApiError(400, "A boolean accept value is required.");
@@ -499,28 +446,22 @@ export const UserService = {
         if (String(userId) === String(requesterId)) {
             throw new ApiError(400, "You cannot respond to your own friend request.");
         }
-
         const now = new Date();
         const session = await mongoose.startSession();
         let username;
         let status;
         let changed = false;
-
         try {
             await session.withTransaction(async () => {
                 username = undefined;
                 status = undefined;
                 changed = false;
-
                 const user = await User.findById(userId).select("_id username friends").session(session);
                 const requester = await User.findById(requesterId).select("_id friends").session(session);
-
                 if (!user || !requester) throw new ApiError(404, "Friend request not found.");
-
                 const item = relation(user, requesterId);
                 const reverse = relation(requester, userId);
                 const currentStatus = resolveFriendStatus(item, reverse, userId, requesterId);
-
                 if (currentStatus.friendshipStatus !== "pending_in") {
                     if (accept && currentStatus.friendshipStatus === "friends") {
                         status = "accepted";
@@ -528,23 +469,18 @@ export const UserService = {
                     }
                     throw new ApiError(409, "This friend request is no longer pending. Refresh your requests.");
                 }
-
                 status = accept ? "accepted" : "rejected";
-
                 const userResult = await replaceFriendRelation(userId, requesterId, requesterId, status, now, session);
                 const requesterResult = await replaceFriendRelation(requesterId, userId, requesterId, status, now, session);
-
                 if (userResult.matchedCount !== 1 || requesterResult.matchedCount !== 1) {
                     throw new ApiError(404, "Friend request not found.");
                 }
-
                 username = user.username;
                 changed = true;
             });
         } finally {
             await session.endSession();
         }
-
         try {
             await NotificationService.removeFriendRequest(userId, requesterId);
         } catch (error) {
@@ -565,7 +501,6 @@ export const UserService = {
                 });
             }
         }
-
         if (accept) {
             try {
                 const { ChatService } = await import("../chat/chat.service.js");
@@ -578,32 +513,25 @@ export const UserService = {
                 });
             }
         }
-
         return { status, unchanged: !changed };
     },
-
     async unfriend(userId, otherId) {
         if (!mongoose.isValidObjectId(userId) || !mongoose.isValidObjectId(otherId)) {
             throw new ApiError(400, "User id is invalid.");
         }
         if (String(userId) === String(otherId)) throw new ApiError(400, "You cannot remove yourself.");
-
         const user = await ensureUser(userId);
         const other = await ensureUser(otherId);
-
         const existing = relation(user, otherId);
         const reverse = relation(other, userId);
-
         if (existing?.status !== "accepted" && reverse?.status !== "accepted") {
             throw new ApiError(409, "You are not friends with this user.");
         }
-
         const session = await mongoose.startSession();
         try {
             await session.withTransaction(async () => {
                 const ownerResult = await removeFriendRelation(userId, otherId, session);
                 const otherResult = await removeFriendRelation(otherId, userId, session);
-
                 if (ownerResult.modifiedCount !== 1 && otherResult.modifiedCount !== 1) {
                     throw new ApiError(409, "Friendship changed. Please refresh and try again.");
                 }
@@ -611,18 +539,15 @@ export const UserService = {
         } finally {
             await session.endSession();
         }
-
         const { ChatService } = await import("../chat/chat.service.js");
         await ChatService.setFriendshipStatus(userId, otherId, false);
         return { friendStatus: "none" };
     },
-
     async isFriend(userId, otherId) {
         const [user, other] = await Promise.all([
             User.findById(userId).select("friends").lean(),
             User.findById(otherId).select("friends").lean()
         ]);
-
         return resolveFriendStatus(
             relation(user, otherId),
             relation(other, userId),

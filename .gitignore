@@ -1,111 +1,72 @@
-# Dependencies
-node_modules/
-jspm_packages/
-web_modules/
-
-# Debugging and logs
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-lerna-debug.log*
-.pnpm-debug.log*
-
-# Next.js build output
-frontend/.next/
-frontend/.next-dev/
-
-# Environment variables and secrets
-.env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-*.env
-sandbox-bots.json
-dev/load-test/users.csv
-
-# Diagnostic reports 
-report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
-
-# TypeScript compilation output (uncomment if using TypeScript)
-# dist/
-# build/
-
-# Optional: Testing and coverage outputs
-coverage/
-.nyc_output/
-
-# Optional: Code Editor / IDE configurations
-.vscode/
-.idea/
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
-
-# OS generated files
-.DS_Store
-Thumbs.db
-.xml
-responsive/repomix-output.xml
-repomix-frontend.xml
-repomix-backend.xml
-responsive/
+# ============================================================
+# GIT, REPOMIX & DOCS
+# ============================================================
+.git
+.gitignore
+.github
+repomix/
+frontend/repomix/
+repomix.config.json
+frontend/repomix.config.json
+repomix-output.*
+repomix-frontend.*
+repomix-backend.*
 social-backend.xml
-
+frontend/frontend-context.xml
+frontend/design-references/
+docs/
+responsive/
 
 # ============================================================
-# SECRETS — NEVER COMMIT (these are what kill you on GitHub)
+# DEPENDENCIES & BUILD ARTIFACTS
+# ============================================================
+**/node_modules
+frontend/.next
+frontend/.next-dev
+frontend/out
+dist
+build
+coverage
+.nyc_output
+*.tsbuildinfo
+
+# ============================================================
+# SECRETS & LOCAL ENV OVERRIDES
 # ============================================================
 .env
 .env.*
 !.env.example
+!frontend/.env.example
+production.env
 *.pem
 *.key
 secrets/
-backend-context.md
+sandbox-bots.json
 
 # ============================================================
-# DEPENDENCIES & BUILD
+# TESTS, LOGS, VOLUMES & TEMP FILES
 # ============================================================
-node_modules/
-dist/
-build/
-coverage/
-*.tsbuildinfo
-
-# ============================================================
-# GENERATED ML MODEL (regenerated on deploy via train script)
-# NOTE: leading slash = ROOT models/ only. src/models/ (your
-# Mongoose schemas) is NOT ignored and MUST be committed.
-# ============================================================
-/models/
-models/battle-bot-intent.json
-
-# ============================================================
-# RUNTIME / PM2 / LOGS
-# ============================================================
+test/
+frontend/tests/
 logs/
 *.log
 npm-debug.log*
-pids/
-*.pid
-*.seed
-*.pid.lock
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
 .pm2/
-.dump.json
-
-# ============================================================
-# DEV-ONLY TOOLING (not needed in production image)
-# ============================================================
+*.pid
+*.dump.json
+grafana-data/
+prometheus-data/
+loki-data/
+redis-data/
 /dev/
 /tmp/
 /temp/
 
 # ============================================================
-# OS / EDITOR JUNK
+# OS & EDITOR JUNK
 # ============================================================
 .DS_Store
 Thumbs.db
@@ -114,11 +75,3 @@ desktop.ini
 .idea/
 *.swp
 *.swo
-
-# ============================================================
-# DOCKER LOCAL VOLUMES (if you ever run compose locally)
-# ============================================================
-grafana-data/
-prometheus-data/
-loki-data/
-redis-data/

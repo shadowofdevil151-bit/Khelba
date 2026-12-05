@@ -4,6 +4,7 @@ import { AcademicValidator } from "../src/modules/academic/academic.validator.js
 import {
     academicCqSummary,
     academicSummaryStats,
+    buildMcqAnswerUpdates,
     chapterStats,
     evaluateMcqAnswers,
     ensureWrongAnswersMap
@@ -30,6 +31,27 @@ test("MCQ answer evaluation compares selected keys with question answer keys", (
             correct: false
         }
     ]);
+});
+
+test("mixed MCQ answer batches keep Mongo pool updates on separate paths", () => {
+    const updates = buildMcqAnswerUpdates({
+        userId: "user-1",
+        subjectCode: "BIO",
+        chapter: 1,
+        results: [
+            { question_id: qid, selected_answer: "খ", correct: true },
+            { question_id: "65a123456789abcdef012346", selected_answer: "ক", correct: false }
+        ]
+    });
+
+    assert.equal(updates.length, 2);
+    const [correctUpdate, incorrectUpdate] = updates.map(({ updateOne }) => updateOne.update);
+    assert.deepEqual(Object.keys(correctUpdate.$addToSet), ["mcq.chapters.$[c].right_pool"]);
+    assert.deepEqual(Object.keys(correctUpdate.$pull), ["mcq.chapters.$[c].wrong_pool"]);
+    assert.deepEqual(Object.keys(incorrectUpdate.$addToSet), ["mcq.chapters.$[c].wrong_pool"]);
+    assert.deepEqual(Object.keys(incorrectUpdate.$pull), ["mcq.chapters.$[c].right_pool"]);
+    assert.equal(correctUpdate.$inc["mcq.chapters.$[c].total_right_answer"], 1);
+    assert.equal(incorrectUpdate.$inc["mcq.chapters.$[c].total_wrong_answer"], 1);
 });
 
 test("MCQ wrong answers normalize legacy plain objects to a mutable map", () => {

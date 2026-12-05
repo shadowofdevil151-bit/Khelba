@@ -129,6 +129,60 @@ export const evaluateMcqAnswers = (answers, questionsById) => answers.map(({ que
     };
 });
 
+export const buildMcqAnswerUpdates = ({ userId, subjectCode, chapter, results }) => {
+    const filter = {
+        user_id: userId,
+        subject_code: subjectCode,
+        "mcq.chapters.chapter": chapter
+    };
+    const arrayFilters = [{ "c.chapter": chapter }];
+    const correctResults = results.filter((result) => result.correct);
+    const incorrectResults = results.filter((result) => !result.correct);
+    const updates = [];
+
+    if (correctResults.length) {
+        const questionIds = correctResults.map(({ question_id }) => new mongoose.Types.ObjectId(question_id));
+        const unsetWrongAnswers = Object.fromEntries(correctResults.map(({ question_id }) => [
+            `mcq.chapters.$[c].wrong_answers.${question_id}`,
+            ""
+        ]));
+        updates.push({
+            updateOne: {
+                filter,
+                arrayFilters,
+                update: {
+                    $addToSet: { "mcq.chapters.$[c].right_pool": { $each: questionIds } },
+                    $pull: { "mcq.chapters.$[c].wrong_pool": { $in: questionIds } },
+                    $unset: unsetWrongAnswers,
+                    $inc: { "mcq.chapters.$[c].total_right_answer": correctResults.length }
+                }
+            }
+        });
+    }
+
+    if (incorrectResults.length) {
+        const questionIds = incorrectResults.map(({ question_id }) => new mongoose.Types.ObjectId(question_id));
+        const wrongAnswers = Object.fromEntries(incorrectResults.map(({ question_id, selected_answer }) => [
+            `mcq.chapters.$[c].wrong_answers.${question_id}`,
+            selected_answer
+        ]));
+        updates.push({
+            updateOne: {
+                filter,
+                arrayFilters,
+                update: {
+                    $addToSet: { "mcq.chapters.$[c].wrong_pool": { $each: questionIds } },
+                    $pull: { "mcq.chapters.$[c].right_pool": { $in: questionIds } },
+                    $set: wrongAnswers,
+                    $inc: { "mcq.chapters.$[c].total_wrong_answer": incorrectResults.length }
+                }
+            }
+        });
+    }
+
+    return updates;
+};
+
 const buildCqChapterSummary = (cqChapter) => {
     const completedCqsSet = new Set();
     for (const id of (cqChapter.completed_cqs_pool || [])) completedCqsSet.add(id.toString());
@@ -660,61 +714,8 @@ export const AcademicService = {
         }
         const questionsById = new Map(questions.map((question) => [question._id.toString(), question]));
         const results = evaluateMcqAnswers(answers, questionsById);
-        const rightToAdd = [];
-        const wrongToAdd = [];
-        const rightToPull = [];
-        const wrongToPull = [];
-        const wrongAnswersToSet = {};
-        const wrongAnswersToUnset = {};
-        let incRight = 0;
-        let incWrong = 0;
-        for (const { question_id, selected_answer: answer, correct } of results) {
-            const qid = new mongoose.Types.ObjectId(question_id);
-            if (correct) {
-                rightToAdd.push(qid);
-                wrongToPull.push(qid);
-                wrongAnswersToUnset[`wrong_answers.${question_id}`] = "";
-                incRight += 1;
-            } else {
-                wrongToAdd.push(qid);
-                rightToPull.push(qid);
-                wrongAnswersToSet[`wrong_answers.${question_id}`] = answer;
-                incWrong += 1;
-            }
-        }
-        const updatePayload = {};
-        if (rightToAdd.length) updatePayload.$addToSet = { "mcq.chapters.$[c].right_pool": { $each: rightToAdd } };
-        if (wrongToAdd.length) {
-            updatePayload.$addToSet = updatePayload.$addToSet || {};
-            updatePayload.$addToSet["mcq.chapters.$[c].wrong_pool"] = { $each: wrongToAdd };
-        }
-        if (rightToPull.length) updatePayload.$pull = { "mcq.chapters.$[c].right_pool": { $in: rightToPull } };
-        if (wrongToPull.length) {
-            updatePayload.$pull = updatePayload.$pull || {};
-            updatePayload.$pull["mcq.chapters.$[c].wrong_pool"] = { $in: wrongToPull };
-        }
-        if (Object.keys(wrongAnswersToSet).length) {
-            updatePayload.$set = updatePayload.$set || {};
-            for (const [key, val] of Object.entries(wrongAnswersToSet)) {
-                updatePayload.$set[`mcq.chapters.$[c].${key}`] = val;
-            }
-        }
-        if (Object.keys(wrongAnswersToUnset).length) {
-            updatePayload.$unset = updatePayload.$unset || {};
-            for (const key of Object.keys(wrongAnswersToUnset)) {
-                updatePayload.$unset[`mcq.chapters.$[c].${key}`] = "";
-            }
-        }
-        if (incRight > 0) updatePayload.$inc = { "mcq.chapters.$[c].total_right_answer": incRight };
-        if (incWrong > 0) {
-            updatePayload.$inc = updatePayload.$inc || {};
-            updatePayload.$inc["mcq.chapters.$[c].total_wrong_answer"] = incWrong;
-        }
-        await AcademicSubjectReport.updateOne(
-            { user_id: userId, subject_code: subjectCode, "mcq.chapters.chapter": chapter },
-            updatePayload,
-            { arrayFilters: [{ "c.chapter": chapter }] }
-        );
+        const answerUpdates = buildMcqAnswerUpdates({ userId, subjectCode, chapter, results });
+        if (answerUpdates.length) await AcademicSubjectReport.bulkWrite(answerUpdates);
         if (answers.length > 0) await StreakService.recordActivity(userId);
         
         // 🚀 INVALIDATION

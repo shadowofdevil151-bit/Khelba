@@ -7,6 +7,7 @@ import { ApiError } from "../../utils/ApiError.js";
 import { NotificationService } from "../notification/notification.service.js";
 import { CHAT_CONFIG } from "./chat.constants.js";
 import { AppLogger } from "../../utils/logger.js";
+import { normalizeChatMessage } from "./chatMessage.utils.js";
 
 const pair = (a, b) => [String(a), String(b)].sort();
 const chatKey = (a, b) => pair(a, b).join(":");
@@ -20,12 +21,50 @@ const validateUserId = (id) => {
     return String(id);
 };
 
-const normalizeMessages = (messages) => messages.map((message) => ({
-    ...message,
-    _id: String(message._id),
-    sender: String(message.sender),
-    createdAt: message.createdAt
-}));
+const validateClientMessageId = (id) => {
+    if (typeof id !== "string" || !/^[a-f\d]{24}$/i.test(id)) {
+        throw new ApiError(400, "Chat message id is invalid.");
+    }
+    return id;
+};
+
+const normalizeMessages = (messages) => messages.map(normalizeChatMessage);
+
+async function notifyChatRecipient(senderId, recipientId, message, text) {
+    let recipientIsViewing = false;
+    try {
+        recipientIsViewing = await ChatService.isViewingConversation(recipientId, senderId);
+    } catch (error) {
+        AppLogger.warn("Could not check whether the recipient is viewing the chat.", {
+            component: "chat-notification",
+            senderId,
+            recipientId,
+            error: error.message
+        });
+    }
+
+    if (recipientIsViewing) return;
+
+    try {
+        await NotificationService.create({
+            recipient: recipientId,
+            actor: senderId,
+            type: "friend_chat",
+            payload: {
+                senderId,
+                messageId: String(message._id),
+                preview: text.slice(0, 120)
+            }
+        });
+    } catch (error) {
+        AppLogger.error("Chat message was saved but its notification could not be created.", error, {
+            component: "chat-notification",
+            senderId,
+            recipientId,
+            messageId: String(message._id)
+        });
+    }
+}
 
 export const ChatService = {
     async setPresence(userId, otherUserId) {
@@ -107,7 +146,10 @@ export const ChatService = {
         // embedded array. This guarantees ZERO data loss during the transition period.
         if (newMessages.length < CHAT_CONFIG.HISTORY_LIMIT) {
             const chat = await Chat.findOne({
-                $or: [{ chatKey: key }, { participants: pair(userId, otherId) }]
+                $or: [
+                    { chatKey: key },
+                    { participants: { $all: pair(userId, otherId), $size: 2 } }
+                ]
             }).select('messages').lean();
 
             if (chat?.messages?.length > 0) {
@@ -124,21 +166,54 @@ export const ChatService = {
             messages = newMessages.reverse();
         }
 
-        await NotificationService.clearChat(userId, otherId);
+        try {
+            await NotificationService.clearChat(userId, otherId);
+        } catch (error) {
+            AppLogger.warn("Chat history loaded but chat notification cleanup failed.", {
+                component: "chat-history",
+                userId: String(userId),
+                otherUserId: String(otherId),
+                error: error.message
+            });
+        }
         return normalizeMessages(messages);
     },
-    async send(senderId, recipientId, text) {
+    async send(senderId, recipientId, text, clientMessageId) {
         validateUserId(senderId);
         validateUserId(recipientId);
         if (!cleanText(text)) throw new ApiError(400, "Message must be 1 to 500 text or emoji characters.");
         if (!(await UserService.isFriend(senderId, recipientId))) throw new ApiError(403, "You can chat only with friends.");
 
+        const participants = pair(senderId, recipientId);
+        const key = chatKey(senderId, recipientId);
+        const normalizedText = text.trim();
+        const messageId = clientMessageId === undefined
+            ? undefined
+            : validateClientMessageId(clientMessageId);
+
+        const existingMessage = async () => {
+            if (!messageId) return null;
+            const existing = await Message.findById(messageId).lean();
+            if (!existing) return null;
+            if (
+                String(existing.sender) !== String(senderId)
+                || existing.chatKey !== key
+                || existing.text !== normalizedText
+            ) {
+                throw new ApiError(409, "Chat message id has already been used.");
+            }
+            return normalizeChatMessage(existing);
+        };
+
+        const existing = await existingMessage();
+        if (existing) {
+            await notifyChatRecipient(senderId, recipientId, existing, normalizedText);
+            return existing;
+        }
+
         const count = await redis.incr(rateKey(senderId));
         if (count === 1) await redis.expire(rateKey(senderId), CHAT_CONFIG.RATE_WINDOW_SECONDS);
         if (count > CHAT_CONFIG.RATE_LIMIT) throw new ApiError(429, "Chat rate limit reached.");
-
-        const participants = pair(senderId, recipientId);
-        const key = chatKey(senderId, recipientId);
 
         // 🚀 OPTIMIZATION: Atomic lightweight upsert for the Chat document.
         try {
@@ -154,11 +229,23 @@ export const ChatService = {
 
         // 🚀 OPTIMIZATION: Insert the message into the separate Message collection.
         // This is an O(1) append operation with zero document rewriting.
-        const message = await Message.create({
-            chatKey: key,
-            sender: senderId,
-            text: text.trim()
-        });
+        let message;
+        try {
+            message = await Message.create({
+                ...(messageId ? { _id: messageId } : {}),
+                chatKey: key,
+                sender: senderId,
+                text: normalizedText
+            });
+        } catch (error) {
+            if (error?.code !== 11000 || !messageId) throw error;
+            const duplicate = await existingMessage();
+            if (duplicate) {
+                await notifyChatRecipient(senderId, recipientId, duplicate, normalizedText);
+                return duplicate;
+            }
+            throw error;
+        }
 
         // 🧹 BACKGROUND CLEANUP: Asynchronously trim old messages to prevent unbounded growth.
         // We only trigger this when the count exceeds the limit + 50 to avoid running it on every message.
@@ -175,7 +262,9 @@ export const ChatService = {
             }
         }).catch(() => { }); // Fire and forget
 
-        return normalizeMessages([message])[0];
+        await notifyChatRecipient(senderId, recipientId, message, normalizedText);
+
+        return normalizeChatMessage(message, { text: normalizedText });
     },
     list(userId, otherId) {
         return this.snapshot(userId, otherId);

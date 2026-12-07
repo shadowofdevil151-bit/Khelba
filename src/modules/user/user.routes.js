@@ -5,6 +5,7 @@ import { UserController } from "./user.controller.js";
 export const userRouter = Router();
 userRouter.use(authenticateUser);
 userRouter.get("/me", UserController.me);
+userRouter.patch("/me/aura", UserController.updateAura);
 userRouter.get("/friends", UserController.friends);
 userRouter.post("/search", UserController.search);
 userRouter.patch("/me", handleAvatarUpload, UserController.update);

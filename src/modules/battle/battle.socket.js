@@ -108,6 +108,8 @@ export const claimBattleSocket = async (socket, namespace) => {
             username: socket.data.user.username,
             tier: socket.data.user.tier,
             avatar_url: socket.data.user.avatar_url,
+            avatarDisplay: socket.data.user.avatarDisplay || "profile",
+            badgeAuraEnabled: socket.data.user.badgeAuraEnabled !== false,
             badge: userBadges
         });
         const claimed = await redisCall(
@@ -476,7 +478,13 @@ export const registerBattleSocketHandlers = (battleNamespace) => {
             }
         });
 
-        socket.on("disconnect", () => {
+        socket.on("disconnect", (reason) => {
+            AppLogger.info("Battle socket disconnected", {
+                component: "battle-socket",
+                userId,
+                socketId: socket.id,
+                reason
+            });
             if (connectedBattleSocketIds.delete(socket.id)) {
                 setBattleSocketConnections(connectedBattleSocketIds.size);
             }

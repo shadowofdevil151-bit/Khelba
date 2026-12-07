@@ -8,7 +8,7 @@ export function createAuraSettingsService(request = api) {
             if (typeof auraEnabled !== "boolean") {
                 throw new TypeError("Aura preference must be a boolean.");
             }
-            return request("/me/aura", {
+            return request("/users/me/aura", {
                 method: "PATCH",
                 body: JSON.stringify({ auraEnabled })
             });

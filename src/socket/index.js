@@ -8,6 +8,7 @@ import { claimBattleSocket } from "../modules/battle/battle.socket.js";
 import { registerBattleSocketHandlers } from "../modules/battle/battle.socket.js";
 import { NotificationService } from "../modules/notification/notification.service.js";
 import { ChatService } from "../modules/chat/chat.service.js";
+import { createChatEvent } from "../modules/chat/chatMessage.utils.js";
 import { CHAT_CONFIG } from "../modules/chat/chat.constants.js";
 import { shutdownState } from "../../shutdownState.js";
 
@@ -95,6 +96,15 @@ export const createSocketServer = async (httpServer) => {
             maxHttpBufferSize: 1_000_000
         });
 
+        io.engine.on("connection_error", (error) => {
+            AppLogger.warn("Socket.IO transport connection failed", {
+                component: "socket-server",
+                code: error.code,
+                message: error.message,
+                transport: error.context?.transport?.name
+            });
+        });
+
         io.adapter(createAdapter(pubClient, subClient));
 
         const battle = io.of("/battle");
@@ -132,8 +142,9 @@ export const createSocketServer = async (httpServer) => {
                     return next(error);
                 }
                 if (!(error instanceof Error) || !("statusCode" in error) || error.statusCode >= 500) {
-                    AppLogger.error("Battle socket authentication dependency failed", error, {
-                        component: "battle-socket-auth"
+                    AppLogger.error("Socket authentication dependency failed", error, {
+                        component: "socket-auth",
+                        namespace: socket.nsp.name
                     });
                     return next(socketHandshakeError(
                         "Authentication is temporarily unavailable.",
@@ -141,6 +152,12 @@ export const createSocketServer = async (httpServer) => {
                         true
                     ));
                 }
+                AppLogger.warn("Socket authentication rejected", {
+                    component: "socket-auth",
+                    namespace: socket.nsp.name,
+                    statusCode: error.statusCode,
+                    reason: error.message
+                });
                 return next(socketHandshakeError("Authentication failed.", "AUTHENTICATION_FAILED", false));
             }
         };
@@ -154,6 +171,14 @@ export const createSocketServer = async (httpServer) => {
         notifications.on("connection", (socket) => {
             const userId = String(socket.data.user._id);
             socket.join(userId);
+            socket.on("disconnect", (reason) => {
+                AppLogger.info("Notification socket disconnected", {
+                    component: "notification-socket",
+                    userId,
+                    socketId: socket.id,
+                    reason
+                });
+            });
             NotificationService.list(userId)
                 .then((items) => socket.emit("notification:snapshot", items))
                 .catch((error) => AppLogger.error("Notification snapshot failed", error, {
@@ -171,6 +196,11 @@ export const createSocketServer = async (httpServer) => {
         chat.use(authenticateSocket);
         chat.on("connection", (socket) => {
             const userId = String(socket.data.user._id);
+            AppLogger.info("Chat socket connected", {
+                component: "chat-socket",
+                userId,
+                socketId: socket.id
+            });
             socket.emit("chat:config", {
                 maxMessageLength: CHAT_CONFIG.MAX_MESSAGE_LENGTH,
                 messagesPerMinute: CHAT_CONFIG.RATE_LIMIT,
@@ -178,7 +208,11 @@ export const createSocketServer = async (httpServer) => {
             });
 
             const sendError = (acknowledge, error) => {
-                AppLogger.error(error)
+                AppLogger.error("Chat socket request failed", error, {
+                    component: "chat-socket",
+                    userId,
+                    statusCode: error.statusCode || 500
+                });
                 const response = {
                     success: false,
                     statusCode: error.statusCode || 500,
@@ -192,28 +226,51 @@ export const createSocketServer = async (httpServer) => {
 
             socket.on("chat:open", async (payload, acknowledge) => {
                 const otherUserId = String(payload?.userId || "");
+                let acknowledged = false;
                 try {
                     if (socket.data.chatUserId && socket.data.chatUserId !== String(otherUserId)) {
                         await ChatService.clearPresence(userId, socket.data.chatUserId);
                     }
                     await ChatService.setPresence(userId, otherUserId);
                     socket.data.chatUserId = otherUserId;
+                    if (typeof acknowledge === "function") {
+                        acknowledge({ success: true });
+                        acknowledged = true;
+                    }
                     const messages = await ChatService.snapshot(userId, otherUserId);
                     socket.emit("chat:snapshot", { userId: otherUserId, messages });
-                    if (typeof acknowledge === "function") acknowledge({ success: true });
                 } catch (error) {
                     if (socket.data.chatUserId === otherUserId) {
-                        await ChatService.clearPresence(userId, otherUserId);
+                        await ChatService.clearPresence(userId, otherUserId).catch((cleanupError) => {
+                            AppLogger.warn("Chat presence cleanup failed after an open error.", {
+                                component: "chat-socket",
+                                userId,
+                                otherUserId,
+                                error: cleanupError.message
+                            });
+                        });
                         socket.data.chatUserId = undefined;
                     }
-                    sendError(acknowledge, error);
+                    sendError(
+                        acknowledged ? (response) => socket.emit("chat:error", response) : acknowledge,
+                        error
+                    );
                 }
             });
 
             socket.on("chat:close", async (payload) => {
-                await ChatService.clearPresence(userId, payload?.userId);
-                if (!payload?.userId || socket.data.chatUserId === String(payload.userId)) {
-                    socket.data.chatUserId = undefined;
+                try {
+                    await ChatService.clearPresence(userId, payload?.userId);
+                    if (!payload?.userId || socket.data.chatUserId === String(payload.userId)) {
+                        socket.data.chatUserId = undefined;
+                    }
+                } catch (error) {
+                    AppLogger.warn("Chat presence cleanup failed on close.", {
+                        component: "chat-socket",
+                        userId,
+                        otherUserId: String(payload?.userId || ""),
+                        error: error.message
+                    });
                 }
             });
 
@@ -231,19 +288,21 @@ export const createSocketServer = async (httpServer) => {
                 }
             });
 
-            socket.on("disconnect", () => {
+            socket.on("disconnect", (reason) => {
+                AppLogger.info("Chat socket disconnected", {
+                    component: "chat-socket",
+                    userId,
+                    socketId: socket.id,
+                    reason
+                });
                 ChatService.clearPresence(userId, socket.data.chatUserId).catch(() => {});
             });
 
             socket.on("chat:send", async (payload, acknowledge) => {
                 try {
                     const recipientId = payload?.recipientId;
-                    const message = await ChatService.send(userId, recipientId, payload?.text);
-                    const event = {
-                        conversationUserId: userId,
-                        ...message,
-                        sender: String(message.sender)
-                    };
+                    const message = await ChatService.send(userId, recipientId, payload?.text, payload?.clientMessageId);
+                    const event = createChatEvent(userId, message);
                     chat.to(userId).to(String(recipientId)).emit("chat:message", event);
                     if (typeof acknowledge === "function") acknowledge({ success: true, message: event });
                 } catch (error) {
@@ -254,7 +313,11 @@ export const createSocketServer = async (httpServer) => {
             socket.on("chat:typing", async (payload) => {
                 try {
                     const recipientId = String(payload?.recipientId || "");
-                    if (!recipientId || !(await ChatService.isFriend?.(userId, recipientId))) return;
+                    if (
+                        !recipientId
+                        || socket.data.chatUserId !== recipientId
+                        || !(await ChatService.isViewingConversation(userId, recipientId))
+                    ) return;
                     chat.to(recipientId).emit("chat:typing", {
                         userId,
                         isTyping: payload?.isTyping === true

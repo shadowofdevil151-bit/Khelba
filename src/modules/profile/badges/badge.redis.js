@@ -33,6 +33,8 @@ redis.call("DEL", KEYS[4])
 return 1
 `;
 let lastFallbackLogAt = 0;
+let badgeCacheSyncInFlight = false;
+let nextBadgeCacheSyncAt = 0;
 
 const emptyBadge = () => ({ hasBadge: false, code: null });
 const getPriority = (slug) => PRIORITY.get(slug) ?? Number.MAX_SAFE_INTEGER;
@@ -43,6 +45,23 @@ function logCacheFallback(error) {
   AppLogger.warn("[Badges] Redis cache unavailable; using MongoDB assignments.", {
     component: "badge-cache",
     errorName: error?.name || "RedisError",
+  });
+}
+
+function scheduleBadgeCacheSync() {
+  if (badgeCacheSyncInFlight || Date.now() < nextBadgeCacheSyncAt) return;
+
+  badgeCacheSyncInFlight = true;
+  nextBadgeCacheSyncAt = Date.now() + 30_000;
+  setImmediate(async () => {
+    try {
+      const result = await syncBadgesToRedis();
+      if (result.synced) nextBadgeCacheSyncAt = 0;
+    } catch (error) {
+      logCacheFallback(error);
+    } finally {
+      badgeCacheSyncInFlight = false;
+    }
   });
 }
 
@@ -180,14 +199,12 @@ export async function getUsersBadgeMap(userIds = []) {
   if (normalizedIds.length === 0) return {};
 
   try {
-    let cached = await readBadgeMapFromRedis(normalizedIds);
-    if (!cached) {
-      const syncResult = await syncBadgesToRedis();
-      if (syncResult.synced) cached = await readBadgeMapFromRedis(normalizedIds);
-    }
+    const cached = await readBadgeMapFromRedis(normalizedIds);
     if (cached) return cached;
+    scheduleBadgeCacheSync();
   } catch (error) {
     logCacheFallback(error);
+    scheduleBadgeCacheSync();
   }
 
   return readBadgeMapFromMongo(normalizedIds);
@@ -260,18 +277,6 @@ export async function revokeUserBadgeCache(userId) {
   await redis.hdel(REDIS_KEYS.ACTIVE_BY_USER, String(userId));
 }
 
-let cacheRecoveryScheduled = false;
-redis.on("ready", () => {
-  if (cacheRecoveryScheduled) return;
-  cacheRecoveryScheduled = true;
-  setImmediate(() => {
-    cacheRecoveryScheduled = false;
-    syncBadgesToRedis().catch((error) => {
-      AppLogger.error("[Badges] Redis cache recovery after reconnect failed.", error, {
-        component: "badge-cache",
-      });
-    });
-  });
-});
+redis.on("ready", scheduleBadgeCacheSync);
 
 export { REDIS_KEYS };

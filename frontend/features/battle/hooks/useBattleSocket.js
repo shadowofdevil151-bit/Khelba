@@ -151,7 +151,7 @@ export default function useBattleSocket({ battleRequestId, battleId, state, refs
                 if (pendingQuestion) showNextQuestion(pendingQuestion);
             }, MATCH_INTRO_DURATION_MS);
         };
-        
+
         socket.on("NO_OPPONENT_FOUND", (data) => {
             if (cancelledRequestIdsRef.current.has(data?.searchId) || (data?.searchId && data.searchId !== matchSearchIdRef.current)) return;
             matchRequestIdRef.current = null;
@@ -188,13 +188,13 @@ export default function useBattleSocket({ battleRequestId, battleId, state, refs
             clearTimeout(matchIntroTimerRef.current);
             matchIntroTimerRef.current = null;
             pendingNextQuestionRef.current = null;
-            setBattle(data); 
-            setQuestion(data.question); 
+            setBattle(data);
+            setQuestion(data.question);
             setQuestionIndex(data.current_index ?? 0);
             setTimeLimit(Number(data.timeout_seconds ?? configRef.current.timeout));
             setSelected(data.hasAnswered ? "submitted" : null);
-            setAnsweredUsers(data.hasAnswered ? { [data.yourUserId]: true } : {}); 
-            setAnswerResults({}); 
+            setAnsweredUsers(data.hasAnswered ? { [data.yourUserId]: true } : {});
+            setAnswerResults({});
             setMessages(uniqueChatMessages(data.chat));
             if (data.phase === "starting" && Number(data.current_index) < 0) {
                 setQuestion(null);
@@ -246,43 +246,43 @@ export default function useBattleSocket({ battleRequestId, battleId, state, refs
             }
         });
 
-        socket.on("ROUND_TIMEOUT", () => { 
-            setStatus("সময় শেষ। পরের রাউন্ডে যাওয়া হচ্ছে…"); 
-            setAnswerState((old) => old || { timeout: true }); 
+        socket.on("ROUND_TIMEOUT", () => {
+            setStatus("সময় শেষ। পরের রাউন্ডে যাওয়া হচ্ছে…");
+            setAnswerState((old) => old || { timeout: true });
         });
-        
-        socket.on("USER_DISCONNECTED", (data) => { 
-            setDisconnected(data.userId !== meRef.current); 
-            setStatus("প্রতিপক্ষের সংযোগ বিচ্ছিন্ন হয়েছে। কিছুক্ষণ অপেক্ষা করুন…"); 
+
+        socket.on("USER_DISCONNECTED", (data) => {
+            setDisconnected(data.userId !== meRef.current);
+            setStatus("প্রতিপক্ষের সংযোগ বিচ্ছিন্ন হয়েছে। কিছুক্ষণ অপেক্ষা করুন…");
         });
-        
-        socket.on("USER_RECONNECTED", (data) => { 
-            setDisconnected(false); 
-            setStatus(data.userId !== meRef.current ? "আপনার প্রতিপক্ষ ফিরে এসেছেন।" : "সংযোগ আবার চালু হয়েছে।"); 
+
+        socket.on("USER_RECONNECTED", (data) => {
+            setDisconnected(false);
+            setStatus(data.userId !== meRef.current ? "আপনার প্রতিপক্ষ ফিরে এসেছেন।" : "সংযোগ আবার চালু হয়েছে।");
         });
-        
+
         socket.on("CHAT_MESSAGE", (message) => {
             setMessages((old) => uniqueChatMessages([...old, message]));
             if (!chatOpenRef.current) setUnreadMessages((old) => old + 1);
         });
-        
+
         socket.on("display_typing", (data) => {
             if (data?.userId !== meRef.current) {
                 setStatus(data?.isTyping ? "আপনার প্রতিপক্ষ লিখছেন…" : "");
             }
         });
-        
-        socket.on("FINALIZE_BATTLE", (data) => { 
+
+        socket.on("FINALIZE_BATTLE", (data) => {
             clearTimeout(matchIntroTimerRef.current);
             matchIntroTimerRef.current = null;
-            setFinal(data); 
+            setFinal(data);
             phaseRef.current = "finished";
-            setPhase("finished"); 
-            setQuestion(null); 
-            setSelected(null); 
-            setStatus(""); 
+            setPhase("finished");
+            setQuestion(null);
+            setSelected(null);
+            setStatus("");
         });
-        
+
         socket.on("BATTLE_ERROR", (data) => {
             clearTimeout(matchIntroTimerRef.current);
             matchIntroTimerRef.current = null;
@@ -296,7 +296,7 @@ export default function useBattleSocket({ battleRequestId, battleId, state, refs
                 setFriendChallengeState("idle");
             }
         });
-        
+
         socket.on("FRIEND_BATTLE_REJECTED", () => {
             if (!friendContextRef.current) return;
             setFriendInvite(null);

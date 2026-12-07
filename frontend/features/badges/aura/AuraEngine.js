@@ -1,6 +1,8 @@
-const MAX_FULL_QUALITY_GROUPS = 6;
+const MAX_FULL_QUALITY_GROUPS = 3;
+const MAX_LITE_QUALITY_GROUPS = 8;
 const MAX_DPR = 2;
 const QUALITY_BY_DEVICE = { high: 1, medium: 0.72, low: 0.46 };
+const LITE_QUALITY = 0.34;
 
 class SharedAuraEngine {
     constructor() {
@@ -15,13 +17,15 @@ class SharedAuraEngine {
         this.performanceScale = 1;
         this.deviceTier = this.detectDeviceTier();
         this.reducedMotion = false;
+        this.reducedMotionOverride = null;
+        this.qualityOverride = null;
 
         if (typeof window !== "undefined") {
             this.motionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)");
             this.reducedMotion = this.motionQuery?.matches || false;
             this.onMotionPreferenceChange = (event) => {
                 this.reducedMotion = event.matches;
-                if (this.reducedMotion && this.frameId !== null) {
+                if (this.isReducedMotion() && this.frameId !== null) {
                     cancelAnimationFrame(this.frameId);
                     this.frameId = null;
                     this.entries.forEach((entry) => entry.context?.clearRect(0, 0, entry.width, entry.height));
@@ -31,6 +35,15 @@ class SharedAuraEngine {
             };
             if (this.motionQuery?.addEventListener) this.motionQuery.addEventListener("change", this.onMotionPreferenceChange);
             else this.motionQuery?.addListener?.(this.onMotionPreferenceChange);
+            this.onVisibilityChange = () => {
+                if (document.hidden && this.frameId !== null) {
+                    cancelAnimationFrame(this.frameId);
+                    this.frameId = null;
+                } else {
+                    this.schedule();
+                }
+            };
+            document.addEventListener("visibilitychange", this.onVisibilityChange);
         }
 
         this.intersectionObserver = typeof IntersectionObserver === "undefined"
@@ -56,59 +69,118 @@ class SharedAuraEngine {
         return "high";
     }
 
-    register({ canvas, root, groupId, size, variant, profile, draw, state }) {
-        if (!canvas || !root || !groupId || typeof draw !== "function") return () => {};
+    isReducedMotion() {
+        return this.reducedMotionOverride ?? this.reducedMotion;
+    }
 
+    ensureGroup({ root, groupId, variant }) {
         let group = this.groups.get(groupId);
         if (!group) {
-            group = { id: groupId, root, visible: true, quality: 0, order: this.nextOrder++, entries: new Set() };
+            group = {
+                id: groupId,
+                root,
+                variant,
+                visible: true,
+                quality: 0,
+                order: this.nextOrder++,
+                entries: new Set(),
+                rootRegistered: false
+            };
             this.groups.set(groupId, group);
             root.dataset.auraVisible = "true";
             this.intersectionObserver?.observe(root);
         }
+        return group;
+    }
 
-        const entry = {
-            canvas,
-            group,
-            size,
-            variant,
-            profile,
-            draw,
-            state,
-            context: canvas.getContext("2d", { alpha: true, desynchronized: true }),
-            width: 0,
-            height: 0,
-            pixelRatio: 0,
-            quality: 0,
-            frame: { time: 0, delta: 0, width: 0, height: 0, quality: 0, profile, size, variant, state }
+    registerRoot({ root, groupId, variant }) {
+        if (!root || !groupId) return () => {};
+        const group = this.ensureGroup({ root, groupId, variant });
+        group.rootRegistered = true;
+        this.updateQuality();
+
+        return () => {
+            if (!this.groups.has(groupId)) return;
+            group.rootRegistered = false;
+            group.entries.forEach((entry) => this.removeEntry(entry));
+            this.removeGroupIfUnused(group);
+            this.updateQuality();
         };
-        group.entries.add(entry);
-        this.entries.set(entry, entry);
-        this.canvasEntries.set(canvas, entry);
-        this.resizeObserver?.observe(canvas);
-        this.resizeCanvas(entry);
+    }
+
+    register({ canvas, root, groupId, size, variant, profile, draw, state }) {
+        if (!canvas || !root || !groupId || typeof draw !== "function") return () => {};
+
+        const group = this.ensureGroup({ root, groupId, variant });
+        let entry = this.canvasEntries.get(canvas);
+        const pass = { draw, state, profile };
+
+        if (entry && entry.group === group) {
+            entry.passes.add(pass);
+        } else {
+            entry = {
+                canvas,
+                group,
+                size,
+                variant,
+                context: canvas.getContext("2d", { alpha: true, desynchronized: true }),
+                width: 0,
+                height: 0,
+                pixelRatio: 0,
+                quality: 0,
+                passes: new Set([pass]),
+                frame: { time: 0, delta: 0, width: 0, height: 0, quality: 0, profile, size, variant, state }
+            };
+            group.entries.add(entry);
+            this.entries.set(entry, entry);
+            this.canvasEntries.set(canvas, entry);
+            this.resizeObserver?.observe(canvas);
+            this.resizeCanvas(entry);
+        }
+
         this.updateQuality();
         this.schedule();
 
-        return () => this.unregister(entry);
+        return () => {
+            entry.passes.delete(pass);
+            if (entry.passes.size === 0) this.removeEntry(entry);
+            this.removeGroupIfUnused(group);
+            this.updateQuality();
+        };
     }
 
-    unregister(entry) {
+    removeEntry(entry) {
         if (!this.entries.has(entry)) return;
         this.entries.delete(entry);
         this.canvasEntries.delete(entry.canvas);
         this.resizeObserver?.unobserve(entry.canvas);
         entry.group.entries.delete(entry);
-        if (entry.group.entries.size === 0) {
-            this.intersectionObserver?.unobserve(entry.group.root);
-            entry.group.root.dataset.auraVisible = "false";
-            this.groups.delete(entry.group.id);
-        }
-        this.updateQuality();
-        if (!this.hasRunnableEntries() && this.frameId !== null) {
-            cancelAnimationFrame(this.frameId);
+        entry.context?.clearRect(0, 0, entry.width, entry.height);
+    }
+
+    removeGroupIfUnused(group) {
+        if (group.rootRegistered || group.entries.size > 0) return;
+        this.intersectionObserver?.unobserve(group.root);
+        group.root.dataset.auraVisible = "false";
+        group.root.dataset.auraQuality = "static";
+        this.groups.delete(group.id);
+    }
+
+    setReducedMotionOverride(value) {
+        this.reducedMotionOverride = typeof value === "boolean" ? value : null;
+        if (this.isReducedMotion()) {
+            if (this.frameId !== null) cancelAnimationFrame(this.frameId);
             this.frameId = null;
+            this.entries.forEach((entry) => entry.context?.clearRect(0, 0, entry.width, entry.height));
+        } else {
+            this.schedule();
         }
+    }
+
+    setQualityOverride(tier) {
+        this.qualityOverride = ["high", "medium", "low"].includes(tier) ? tier : null;
+        this.updateQuality();
+        this.schedule();
     }
 
     onIntersection(records) {
@@ -144,20 +216,38 @@ class SharedAuraEngine {
         const visibleGroups = [...this.groups.values()]
             .filter((group) => group.visible)
             .sort((left, right) => left.order - right.order);
-        const deviceQuality = QUALITY_BY_DEVICE[this.deviceTier] * this.performanceScale;
+        const deviceTier = this.qualityOverride || this.deviceTier;
+        const deviceQuality = QUALITY_BY_DEVICE[deviceTier] * this.performanceScale;
+        let fullCount = 0;
+        let activeCount = 0;
 
-        visibleGroups.forEach((group, index) => {
-            group.quality = index < MAX_FULL_QUALITY_GROUPS ? deviceQuality : 0;
-            group.root.dataset.auraQuality = String(group.quality > 0 ? group.quality : 0);
+        visibleGroups.forEach((group) => {
+            if (deviceTier === "low") {
+                group.quality = activeCount < MAX_LITE_QUALITY_GROUPS ? LITE_QUALITY : 0;
+            } else if (group.variant !== "row" && fullCount < MAX_FULL_QUALITY_GROUPS) {
+                group.quality = deviceQuality;
+                fullCount += 1;
+            } else if (activeCount < MAX_LITE_QUALITY_GROUPS) {
+                group.quality = LITE_QUALITY;
+            } else {
+                group.quality = 0;
+            }
+            if (group.quality > 0) activeCount += 1;
+            group.root.dataset.auraQuality = group.quality >= 0.7 ? "full" : group.quality > 0 ? "lite" : "static";
             group.entries.forEach((entry) => {
                 entry.quality = group.quality;
                 this.resizeCanvas(entry);
             });
         });
+        const visibleRows = visibleGroups.filter((group) => group.variant === "row");
+        visibleRows.forEach((group, index) => {
+            group.root.dataset.auraRowAnimated = String(index < 6 && group.quality > 0);
+        });
         this.groups.forEach((group) => {
             if (!group.visible) {
                 group.quality = 0;
-                group.root.dataset.auraQuality = "0";
+                group.root.dataset.auraQuality = "static";
+                group.root.dataset.auraRowAnimated = "false";
                 group.entries.forEach((entry) => { entry.quality = 0; });
             }
         });
@@ -165,13 +255,13 @@ class SharedAuraEngine {
 
     hasRunnableEntries() {
         for (const entry of this.entries.keys()) {
-            if (entry.group.visible && entry.quality > 0 && entry.context) return true;
+            if (entry.group.visible && entry.quality >= LITE_QUALITY && entry.context) return true;
         }
         return false;
     }
 
     schedule() {
-        if (this.reducedMotion || this.frameId !== null || !this.hasRunnableEntries()) return;
+        if (typeof document === "undefined" || this.isReducedMotion() || document.hidden || this.frameId !== null || !this.hasRunnableEntries()) return;
         this.frameId = requestAnimationFrame((time) => this.tick(time));
     }
 
@@ -201,16 +291,21 @@ class SharedAuraEngine {
         this.lastFrameTime = time;
         this.monitorFrame(delta);
 
-        this.entries.forEach((entry) => {
-            if (!entry.group.visible || entry.quality <= 0 || !entry.context) return;
+        for (const entry of this.entries.keys()) {
+            if (!entry.group.visible || entry.quality < LITE_QUALITY || !entry.context) continue;
             entry.context.clearRect(0, 0, entry.width, entry.height);
             entry.frame.time = time;
             entry.frame.delta = delta;
             entry.frame.width = entry.width;
             entry.frame.height = entry.height;
             entry.frame.quality = entry.quality;
-            entry.draw(entry.context, entry.frame);
-        });
+            for (const pass of entry.passes) {
+                entry.frame.profile = pass.profile;
+                entry.frame.state = pass.state;
+                entry.frame.root = entry.group.root;
+                pass.draw(entry.context, entry.frame);
+            }
+        }
 
         this.schedule();
     }

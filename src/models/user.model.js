@@ -79,6 +79,17 @@ const userSchema = new mongoose.Schema(
             url: { type: String, required: false },
             mimeType: { type: String, required: false }
         },
+        avatarDisplay: {
+            type: String,
+            enum: ["profile", "badge"],
+            default: "profile",
+            required: true
+        },
+        badgeAuraEnabled: {
+            type: Boolean,
+            default: true,
+            required: true
+        },
         passwordResetToken: { type: String, select: false },
         passwordResetExpires: { type: Date, select: false },
         tokenVersion: { type: Number, default: 1, required: true },

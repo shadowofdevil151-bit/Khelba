@@ -116,7 +116,10 @@ export const NotificationService = {
                 {
                     recipient,
                     type,
-                    "payload.senderId": String(payload.senderId)
+                    "payload.senderId": String(payload.senderId),
+                    ...(payload.messageId
+                        ? { "payload.messageId": { $ne: String(payload.messageId) } }
+                        : {})
                 },
                 [
                     {
@@ -130,7 +133,7 @@ export const NotificationService = {
                         }
                     }
                 ],
-                { new: true, sort: { createdAt: -1 } }
+                { new: true, sort: { createdAt: -1 }, updatePipeline: true }
             ).lean();
 
             if (updated) {
@@ -156,7 +159,16 @@ export const NotificationService = {
             }
             const notification = await Notification.findById(_id).lean();
             if (!notification) throw new Error("Chat notification could not be persisted.");
-            if (!result?.upsertedCount) return notification;
+            if (!result?.upsertedCount) {
+                if (!notification.seen) {
+                    try {
+                        getNotificationNamespace()
+                            .to(String(recipient))
+                            .emit("notification:new", notification);
+                    } catch { /* best effort */ }
+                }
+                return notification;
+            }
 
             await trimSeen(recipient);
             try {

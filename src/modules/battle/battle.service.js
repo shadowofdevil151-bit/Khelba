@@ -153,11 +153,17 @@ const emitBattleStarted = async (battleId, players, subjectCode, chapter, questi
             battleId,
             yourUserId: _id,
             requestId: options.matchRequestIds?.[_id] || null,
-            players: players.map(({ _id, username, tier, avatar_url }) => ({
+            players: players.map(({ _id, username, tier, avatar_url, avatarDisplay, badgeAuraEnabled, badge }) => ({
                 userId: _id,
                 username,
                 tier,
                 avatar_url: avatar_url || null,
+                avatarDisplay: avatarDisplay || "profile",
+                badgeAuraEnabled: badgeAuraEnabled !== false,
+                badgeInfo: {
+                    badge: badge?.code || null,
+                    auraEnabled: badgeAuraEnabled !== false
+                },
                 isBot: false
             })),
             total_questions: state.total_questions
@@ -421,8 +427,8 @@ export const BattleService = {
     async startFriend({ requesterId, opponentId, subjectCode, chapter }) {
         if (String(requesterId) === String(opponentId)) throw new ApiError(400, "A player cannot challenge themselves.");
         const [requester, opponent] = await Promise.all([
-            User.findById(requesterId).select("_id username tier avatar profile"),
-            User.findById(opponentId).select("_id username tier avatar profile")
+            User.findById(requesterId).select("_id username tier avatar avatarDisplay badgeAuraEnabled profile"),
+            User.findById(opponentId).select("_id username tier avatar avatarDisplay badgeAuraEnabled profile")
         ]);
         if (!requester || !opponent) throw new ApiError(404, "Battle player not found.");
         const [requesterSocket, opponentSocket, requesterBattle, opponentBattle] = await redis.mget([
@@ -448,6 +454,8 @@ export const BattleService = {
                 username: requester.username,
                 tier: requester.tier,
                 avatar_url: requester.avatar?.url,
+                avatarDisplay: requester.avatarDisplay || "profile",
+                badgeAuraEnabled: requester.badgeAuraEnabled !== false,
                 badge: badgeMap[String(requesterId)] || { hasBadge: false, code: null },
                 socketId: requesterSocket
             },
@@ -456,6 +464,8 @@ export const BattleService = {
                 username: opponent.username,
                 tier: opponent.tier,
                 avatar_url: opponent.avatar?.url,
+                avatarDisplay: opponent.avatarDisplay || "profile",
+                badgeAuraEnabled: opponent.badgeAuraEnabled !== false,
                 badge: badgeMap[String(opponentId)] || { hasBadge: false, code: null },
                 socketId: opponentSocket
             }

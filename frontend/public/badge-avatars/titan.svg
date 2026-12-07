@@ -1,0 +1,316 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 720" width="800" height="720">
+  <defs>
+    
+    <filter id="mandalaFireAura" x="-50%" y="-50%" width="200%" height="200%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.015" numOctaves="4" seed="19" result="fNoise" />
+      <feDisplacementMap in="SourceGraphic" in2="fNoise" scale="48" xChannelSelector="R" yChannelSelector="G" result="fWarped" />
+      <feGaussianBlur in="fWarped" stdDeviation="16" result="wideFire" />
+      <feGaussianBlur in="fWarped" stdDeviation="5.5" result="midFire" />
+      <feMerge>
+        <feMergeNode in="wideFire" />
+        <feMergeNode in="midFire" />
+        <feMergeNode in="fWarped" />
+      </feMerge>
+    </filter>
+
+    <filter id="nebulaMistFilter" x="-45%" y="-45%" width="190%" height="190%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="5" seed="31" result="nNoise" />
+      <feDisplacementMap in="SourceGraphic" in2="nNoise" scale="65" xChannelSelector="R" yChannelSelector="G" result="nWarped" />
+      <feGaussianBlur in="nWarped" stdDeviation="18" />
+    </filter>
+
+    <filter id="skinWrinkleFilter" x="-20%" y="-20%" width="140%" height="140%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.055" numOctaves="3" seed="14" result="wNoise" />
+      <feDisplacementMap in="SourceGraphic" in2="wNoise" scale="7" xChannelSelector="R" yChannelSelector="G" result="wWarped" />
+      <feGaussianBlur in="wWarped" stdDeviation="0.9" />
+    </filter>
+
+    <filter id="mandalaFiligreeGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.4" result="mBlur" />
+      <feMerge>
+        <feMergeNode in="mBlur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <filter id="sparkGlow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="3.2" result="s1" />
+      <feGaussianBlur in="SourceGraphic" stdDeviation="1.1" result="s2" />
+      <feMerge>
+        <feMergeNode in="s1" />
+        <feMergeNode in="s2" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    
+    <radialGradient id="sacredSunAura" cx="50%" cy="46%" r="52%">
+      <stop offset="0%" stop-color="#fff3b0" stop-opacity="0.95" />
+      <stop offset="26%" stop-color="#ff9e1b" stop-opacity="0.82" />
+      <stop offset="56%" stop-color="#e63900" stop-opacity="0.52" />
+      <stop offset="82%" stop-color="#590d22" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#090612" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="mandalaRingGoldGrad" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#fde047" stop-opacity="0.92" />
+      <stop offset="45%" stop-color="#f97316" stop-opacity="0.85" />
+      <stop offset="85%" stop-color="#dc2626" stop-opacity="0.65" />
+      <stop offset="100%" stop-color="#7c2d12" stop-opacity="0.25" />
+    </linearGradient>
+
+    <linearGradient id="elephantBodyGrad" x1="50%" y1="5%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#6b5b4b" />
+      <stop offset="32%" stop-color="#3a3338" />
+      <stop offset="68%" stop-color="#1f212b" />
+      <stop offset="100%" stop-color="#0d0f17" />
+    </linearGradient>
+
+    <linearGradient id="leftEarLitGrad" x1="10%" y1="15%" x2="90%" y2="85%">
+      <stop offset="0%" stop-color="#8c6d53" />
+      <stop offset="42%" stop-color="#3d3642" />
+      <stop offset="78%" stop-color="#1b263b" />
+      <stop offset="100%" stop-color="#0d1321" />
+    </linearGradient>
+
+    <linearGradient id="rightEarLitGrad" x1="90%" y1="15%" x2="10%" y2="85%">
+      <stop offset="0%" stop-color="#2a5c66" />
+      <stop offset="38%" stop-color="#594538" />
+      <stop offset="75%" stop-color="#2a242b" />
+      <stop offset="100%" stop-color="#11121a" />
+    </linearGradient>
+
+    <linearGradient id="trunkGrad" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#4a4244" />
+      <stop offset="48%" stop-color="#6e5642" />
+      <stop offset="82%" stop-color="#2b262d" />
+      <stop offset="100%" stop-color="#111218" />
+    </linearGradient>
+
+    <linearGradient id="tuskIvoryGrad" x1="20%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#fffbeb" />
+      <stop offset="48%" stop-color="#e5dec9" />
+      <stop offset="82%" stop-color="#9c8f7a" />
+      <stop offset="100%" stop-color="#4a4238" />
+    </linearGradient>
+
+    <linearGradient id="nebulaFlankGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#312e81" stop-opacity="0.45" />
+      <stop offset="50%" stop-color="#7c2d12" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#090d16" stop-opacity="0" />
+    </linearGradient>
+
+    
+    <radialGradient id="edgeFadeMaskGrad" cx="50%" cy="50%" r="52%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="1" />
+      <stop offset="70%" stop-color="#ffffff" stop-opacity="1" />
+      <stop offset="89%" stop-color="#ffffff" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </radialGradient>
+    <mask id="softCanvasMask">
+      <rect x="0" y="0" width="800" height="720" fill="url(#edgeFadeMaskGrad)" />
+    </mask>
+  </defs>
+
+  <g mask="url(#softCanvasMask)">
+    
+    <g id="cosmic-aura-layer">
+      <g filter="url(#nebulaMistFilter)">
+        <ellipse cx="215" cy="375" rx="175" ry="195" fill="url(#nebulaFlankGrad)" />
+        <ellipse cx="585" cy="375" rx="175" ry="195" fill="url(#nebulaFlankGrad)" />
+        <ellipse cx="400" cy="635" rx="285" ry="95" fill="#7c2d12" opacity="0.28" />
+      </g>
+
+      <g filter="url(#mandalaFireAura)">
+        <circle cx="400" cy="345" r="245" fill="url(#sacredSunAura)" />
+        
+        <path d="M255,215 C225,135 285,75 355,55 C315,105 325,155 345,205 Z" fill="#f97316" opacity="0.55" />
+        <path d="M545,215 C575,135 515,75 445,55 C485,105 475,155 455,205 Z" fill="#f97316" opacity="0.55" />
+        <path d="M365,165 C385,85 400,45 400,35 C415,85 425,125 435,165 Z" fill="#facc15" opacity="0.52" />
+      </g>
+    </g>
+
+    
+    <g id="sacred-mandala-ring" transform="translate(400, 345)" filter="url(#mandalaFiligreeGlow)">
+      
+      <circle cx="0" cy="0" r="232" fill="none" stroke="url(#mandalaRingGoldGrad)" stroke-width="3" opacity="0.72" />
+      <circle cx="0" cy="0" r="214" fill="none" stroke="#fb923c" stroke-width="1.8" stroke-dasharray="10 6" opacity="0.68" />
+      <circle cx="0" cy="0" r="192" fill="none" stroke="url(#mandalaRingGoldGrad)" stroke-width="4.5" opacity="0.82" />
+      <circle cx="0" cy="0" r="174" fill="none" stroke="#fde047" stroke-width="1.5" opacity="0.65" />
+
+      
+      <g stroke="url(#mandalaRingGoldGrad)" stroke-width="1.5" fill="none" opacity="0.62">
+        <line x1="0" y1="-232" x2="0" y2="232" />
+        <line x1="-232" y1="0" x2="232" y2="0" />
+        <line x1="-164" y1="-164" x2="164" y2="164" />
+        <line x1="164" y1="-164" x2="-164" y2="164" />
+        <line x1="-88" y1="-214" x2="88" y2="214" />
+        <line x1="88" y1="-214" x2="-88" y2="214" />
+        <line x1="-214" y1="-88" x2="214" y2="88" />
+        <line x1="-214" y1="88" x2="214" y2="-88" />
+      </g>
+
+      
+      <g fill="none" stroke="#fbbf24" stroke-width="1.6" opacity="0.58">
+        <path d="M0,-238 Q22,-208 0,-182 Q-22,-208 0,-238 Z" />
+        <path d="M0,-238 Q22,-208 0,-182 Q-22,-208 0,-238 Z" transform="rotate(30)" />
+        <path d="M0,-238 Q22,-208 0,-182 Q-22,-208 0,-238 Z" transform="rotate(60)" />
+        <path d="M0,-238 Q22,-208 0,-182 Q-22,-208 0,-238 Z" transform="rotate(90)" />
+        <path d="M0,-238 Q22,-208 0,-182 Q-22,-208 0,-238 Z" transform="rotate(120)" />
+        <path d="M0,-238 Q22,-208 0,-182 Q-22,-208 0,-238 Z" transform="rotate(150)" />
+        <path d="M0,-238 Q22,-208 0,-182 Q-22,-208 0,-238 Z" transform="rotate(180)" />
+        <path d="M0,-238 Q22,-208 0,-182 Q-22,-208 0,-238 Z" transform="rotate(210)" />
+        <path d="M0,-238 Q22,-208 0,-182 Q-22,-208 0,-238 Z" transform="rotate(240)" />
+        <path d="M0,-238 Q22,-208 0,-182 Q-22,-208 0,-238 Z" transform="rotate(270)" />
+        <path d="M0,-238 Q22,-208 0,-182 Q-22,-208 0,-238 Z" transform="rotate(300)" />
+        <path d="M0,-238 Q22,-208 0,-182 Q-22,-208 0,-238 Z" transform="rotate(330)" />
+      </g>
+
+      
+      <g stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.45">
+        <line x1="-88" y1="192" x2="-88" y2="335" />
+        <line x1="-64" y1="204" x2="-64" y2="335" />
+        <line x1="64" y1="204" x2="64" y2="335" />
+        <line x1="88" y1="192" x2="88" y2="335" />
+      </g>
+    </g>
+
+    
+    <g id="elephant-figure" filter="url(#skinWrinkleFilter)">
+      
+      <path d="M278,425 
+               Q255,535 275,655 
+               L348,655 
+               Q358,565 375,495 
+               L425,495 
+               Q442,565 452,655 
+               L525,655 
+               Q545,535 522,425 Z" fill="url(#elephantBodyGrad)" />
+
+      
+      <g fill="#1c1e26">
+        <path d="M336,545 Q332,625 344,675 Q376,684 396,672 Q398,615 388,545 Z" />
+        <path d="M464,545 Q468,625 456,675 Q424,684 404,672 Q402,615 412,545 Z" />
+      </g>
+      
+      <g fill="#64748b" opacity="0.65">
+        <ellipse cx="352" cy="672" rx="6" ry="9" />
+        <ellipse cx="368" cy="675" rx="6" ry="9" />
+        <ellipse cx="384" cy="672" rx="5.5" ry="8" />
+        <ellipse cx="416" cy="672" rx="5.5" ry="8" />
+        <ellipse cx="432" cy="675" rx="6" ry="9" />
+        <ellipse cx="448" cy="672" rx="6" ry="9" />
+      </g>
+
+      
+      <path d="M335,175 
+               Q235,155 182,225 
+               Q152,275 188,335 
+               Q225,388 292,438 
+               Q338,468 358,425 Z" fill="url(#leftEarLitGrad)" />
+      <path d="M465,175 
+               Q565,155 618,225 
+               Q648,275 612,335 
+               Q575,388 508,438 
+               Q462,468 442,425 Z" fill="url(#rightEarLitGrad)" />
+
+      
+      <g fill="none" stroke="#121017" stroke-width="2.4" opacity="0.72" stroke-linecap="round">
+        <path d="M326,215 Q255,215 205,255" />
+        <path d="M328,255 Q258,265 198,305" />
+        <path d="M332,298 Q268,318 218,358" />
+        <path d="M338,342 Q282,368 248,405" />
+
+        <path d="M474,215 Q545,215 595,255" />
+        <path d="M472,255 Q542,265 602,305" />
+        <path d="M468,298 Q532,318 582,358" />
+        <path d="M462,342 Q518,368 552,405" />
+      </g>
+
+      
+      <path d="M335,175 Q235,155 182,225 Q152,275 188,335" fill="none" stroke="#fbbf24" stroke-width="2.6" opacity="0.65" />
+      <path d="M465,175 Q565,155 618,225 Q648,275 612,335" fill="none" stroke="#2dd4bf" stroke-width="2.4" opacity="0.58" />
+
+      
+      <path d="M325,185 
+               Q400,152 475,185 
+               Q488,245 468,305 
+               L332,305 
+               Q312,245 325,185 Z" fill="url(#elephantBodyGrad)" />
+      
+      <ellipse cx="362" cy="222" rx="34" ry="42" fill="#594a3e" opacity="0.52" />
+      <ellipse cx="438" cy="222" rx="34" ry="42" fill="#594a3e" opacity="0.52" />
+
+      
+      <path d="M352,295 
+               Q400,285 448,295 
+               L432,515 
+               Q426,615 448,662 
+               Q424,678 404,658 
+               Q392,595 390,485 
+               L352,295 Z" fill="url(#trunkGrad)" />
+
+      
+      <g fill="none" stroke="#141118" stroke-width="2.6" opacity="0.78" stroke-linecap="round">
+        <path d="M356,318 Q400,310 444,318" />
+        <path d="M360,342 Q400,334 440,342" />
+        <path d="M364,366 Q400,358 436,366" />
+        <path d="M368,390 Q400,382 432,390" />
+        <path d="M372,414 Q400,406 428,414" />
+        <path d="M376,438 Q400,432 426,438" />
+        <path d="M380,462 Q400,456 426,462" />
+        <path d="M384,486 Q402,482 428,486" />
+        <path d="M388,512 Q406,508 430,512" />
+        <path d="M392,538 Q410,534 434,538" />
+        <path d="M396,564 Q414,560 438,564" />
+        <path d="M402,590 Q420,586 442,590" />
+      </g>
+
+      
+      <g fill="none" stroke="#f59e0b" stroke-width="2.2" opacity="0.72" stroke-linecap="round">
+        <path d="M400,335 L400,445" />
+        <path d="M392,352 Q400,342 408,352" />
+        <path d="M390,378 Q400,368 410,378" />
+        <circle cx="400" cy="404" r="6" />
+        <path d="M394,428 Q400,418 406,428" />
+      </g>
+    </g>
+
+    
+    <g id="tusks-and-eyes">
+      
+      <path d="M352,368 
+               Q322,415 325,468 
+               Q345,484 364,468 
+               Q358,422 368,382 Z" fill="url(#tuskIvoryGrad)" />
+      
+      <path d="M448,368 
+               Q478,415 475,468 
+               Q455,484 436,468 
+               Q442,422 432,382 Z" fill="url(#tuskIvoryGrad)" />
+
+      
+      <g filter="url(#sparkGlow)">
+        <ellipse cx="352" cy="278" rx="7" ry="4.5" fill="#fb923c" opacity="0.9" />
+        <circle cx="352" cy="278" r="2.2" fill="#fffbeb" />
+        <ellipse cx="448" cy="278" rx="7" ry="4.5" fill="#fb923c" opacity="0.9" />
+        <circle cx="448" cy="278" r="2.2" fill="#fffbeb" />
+      </g>
+    </g>
+
+    
+    <g id="floating-sparks" filter="url(#sparkGlow)">
+      <circle cx="178" cy="238" r="2.4" fill="#fde047" />
+      <circle cx="152" cy="312" r="2" fill="#fb923c" />
+      <circle cx="215" cy="468" r="2.2" fill="#fef08a" />
+      <circle cx="622" cy="242" r="2.4" fill="#fde047" />
+      <circle cx="648" cy="325" r="2" fill="#fb923c" />
+      <circle cx="585" cy="475" r="2.2" fill="#fef08a" />
+      <circle cx="312" cy="112" r="2.5" fill="#fef08a" />
+      <circle cx="488" cy="118" r="2.5" fill="#fef08a" />
+      <circle cx="400" cy="68" r="2.8" fill="#ffffff" />
+      <circle cx="268" cy="595" r="1.8" fill="#fb923c" />
+      <circle cx="532" cy="595" r="1.8" fill="#fb923c" />
+    </g>
+  </g>
+</svg>

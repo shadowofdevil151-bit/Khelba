@@ -45,6 +45,7 @@ services:
       OTEL_SERVICE_NAME: khelba-api
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       OTEL_NODE_EXPERIMENTAL_SDK_METRICS: "true"
+      RUN_WORKER_IN_PROCESS: "false"
     ports:
       - "3000:3000"
     volumes:

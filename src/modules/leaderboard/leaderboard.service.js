@@ -55,7 +55,7 @@ export const LeaderboardService = {
                                 let: { userId: "$user_id" },
                                 pipeline: [
                                     { $match: { $expr: { $eq: ["$_id", "$$userId"] }, status: "ACTIVE" } },
-                                    { $project: { username: 1, avatar: 1 } }
+                                    { $project: { username: 1, avatar: 1, avatarDisplay: 1, badgeAuraEnabled: 1 } }
                                 ],
                                 as: "user"
                             }
@@ -68,6 +68,8 @@ export const LeaderboardService = {
                                 userId: "$user._id",
                                 username: "$user.username",
                                 avatarUrl: { $ifNull: ["$user.avatar.url", null] },
+                                avatarDisplay: { $ifNull: ["$user.avatarDisplay", "profile"] },
+                                badgeAuraEnabled: { $ne: ["$user.badgeAuraEnabled", false] },
                                 battleScore: "$battle_points"
                             }
                         }
@@ -104,7 +106,7 @@ export const LeaderboardService = {
                         status: "ACTIVE",
                         _id: { $nin: leaders.map((entry) => entry.userId) }
                     })
-                        .select("_id username avatar")
+                        .select("_id username avatar avatarDisplay badgeAuraEnabled")
                         .sort({ _id: 1 })
                         .limit(safeLimit - leaders.length)
                         .lean()
@@ -117,6 +119,8 @@ export const LeaderboardService = {
                         userId: String(user._id),
                         username: user.username,
                         avatarUrl: user.avatar?.url || null,
+                        avatarDisplay: user.avatarDisplay || "profile",
+                        badgeAuraEnabled: user.badgeAuraEnabled !== false,
                         battleScore: 0
                     }))
                 ];

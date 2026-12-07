@@ -1,0 +1,332 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 720" width="800" height="720">
+  <defs>
+    
+    <filter id="neonRimGlow" x="-45%" y="-45%" width="190%" height="190%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="6.5" result="wideGlow" />
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.2" result="tightGlow" />
+      <feMerge>
+        <feMergeNode in="wideGlow" />
+        <feMergeNode in="tightGlow" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <filter id="galaxySharpBloom" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="8" result="gOuter" />
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.8" result="gMid" />
+      <feGaussianBlur in="SourceGraphic" stdDeviation="0.8" result="gCore" />
+      <feMerge>
+        <feMergeNode in="gOuter" />
+        <feMergeNode in="gMid" />
+        <feMergeNode in="gCore" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <filter id="eyeBlazeGlow" x="-75%" y="-75%" width="250%" height="250%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="12" result="e1" />
+      <feGaussianBlur in="SourceGraphic" stdDeviation="4.5" result="e2" />
+      <feGaussianBlur in="SourceGraphic" stdDeviation="1.4" result="e3" />
+      <feMerge>
+        <feMergeNode in="e1" />
+        <feMergeNode in="e2" />
+        <feMergeNode in="e3" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <filter id="starPinpointGlow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2" result="st1" />
+      <feGaussianBlur in="SourceGraphic" stdDeviation="0.6" result="st2" />
+      <feMerge>
+        <feMergeNode in="st1" />
+        <feMergeNode in="st2" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    
+    <radialGradient id="spaceCoreGrad" cx="50%" cy="46%" r="55%">
+      <stop offset="0%" stop-color="#140929" />
+      <stop offset="52%" stop-color="#080412" />
+      <stop offset="100%" stop-color="#020105" />
+    </radialGradient>
+
+    <linearGradient id="sharpNeonRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="22%" stop-color="#e879f9" />
+      <stop offset="52%" stop-color="#8b5cf6" />
+      <stop offset="80%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#c084fc" />
+    </linearGradient>
+
+    <linearGradient id="cyanMagentaStreak" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0" />
+      <stop offset="25%" stop-color="#22d3ee" stop-opacity="0.9" />
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="1" />
+      <stop offset="75%" stop-color="#e879f9" stop-opacity="0.9" />
+      <stop offset="100%" stop-color="#a855f7" stop-opacity="0" />
+    </linearGradient>
+
+    <radialGradient id="solarFlareCore" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="24%" stop-color="#fef08a" />
+      <stop offset="55%" stop-color="#f97316" stop-opacity="0.92" />
+      <stop offset="82%" stop-color="#e11d48" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#4c0519" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="emeraldGalaxyStream" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#059669" stop-opacity="0" />
+      <stop offset="35%" stop-color="#34d399" stop-opacity="0.9" />
+      <stop offset="52%" stop-color="#ffffff" stop-opacity="1" />
+      <stop offset="68%" stop-color="#38bdf8" stop-opacity="0.9" />
+      <stop offset="100%" stop-color="#1d4ed8" stop-opacity="0" />
+    </linearGradient>
+
+    <radialGradient id="eyeLaserViolet" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="25%" stop-color="#fae8ff" />
+      <stop offset="58%" stop-color="#d946ef" />
+      <stop offset="85%" stop-color="#7c3aed" stop-opacity="0.75" />
+      <stop offset="100%" stop-color="#4c1d95" stop-opacity="0" />
+    </radialGradient>
+
+    
+    <clipPath id="garouSharpClip">
+      <path d="M158,18 L216,96 L242,74 L268,142 L296,112 L322,162 L352,126 L378,168 L400,134 L422,168 L448,126 L478,162 L504,112 L532,142 L558,74 L584,96 L642,18 
+               L606,158 L576,246 L542,292 L554,316 L526,338 
+               L626,356 L696,404 L748,452 L782,504 
+               L682,554 L638,538 L596,626 L562,714 
+               L238,714 L204,626 L162,538 L118,554 
+               L18,504 L52,452 L104,404 L174,356 
+               L274,338 L246,316 L258,292 L224,246 L194,158 Z" />
+    </clipPath>
+  </defs>
+
+  
+  <g clip-path="url(#garouSharpClip)">
+    <rect x="0" y="0" width="800" height="720" fill="url(#spaceCoreGrad)" />
+
+    
+    <g filter="url(#galaxySharpBloom)" opacity="0.85">
+      <path d="M110,435 Q235,365 365,455 Q245,515 110,435 Z" fill="#7e22ce" opacity="0.55" />
+      <path d="M445,445 Q585,375 725,455 Q585,535 445,445 Z" fill="#1d4ed8" opacity="0.55" />
+      <path d="M265,555 Q405,485 565,565 Q415,635 265,555 Z" fill="#9333ea" opacity="0.58" />
+      <path d="M185,125 L258,245 L228,255 L172,148 Z" fill="#6d28d9" opacity="0.55" />
+      <path d="M615,125 L542,245 L572,255 L628,148 Z" fill="#6d28d9" opacity="0.55" />
+    </g>
+
+    
+    <g filter="url(#galaxySharpBloom)">
+      
+      <g transform="translate(218, 398) rotate(-28)">
+        <ellipse cx="0" cy="0" rx="44" ry="16" fill="url(#solarFlareCore)" />
+        <ellipse cx="0" cy="0" rx="18" ry="6.5" fill="#ffffff" />
+        <line x1="-58" y1="0" x2="58" y2="0" stroke="#fde047" stroke-width="1.6" opacity="0.85" />
+      </g>
+
+      
+      <g transform="translate(476, 518) rotate(-15)">
+        <ellipse cx="0" cy="0" rx="105" ry="15" fill="url(#cyanMagentaStreak)" />
+        <ellipse cx="0" cy="0" rx="48" ry="6" fill="#e879f9" opacity="0.7" />
+        <ellipse cx="0" cy="0" rx="16" ry="5" fill="#ffffff" />
+        <line x1="-118" y1="0" x2="118" y2="0" stroke="#ffffff" stroke-width="1.8" opacity="0.9" />
+      </g>
+
+      
+      <g transform="translate(432, 636) rotate(-12)">
+        <ellipse cx="0" cy="0" rx="56" ry="10" fill="url(#emeraldGalaxyStream)" />
+        <ellipse cx="0" cy="0" rx="14" ry="4" fill="#ffffff" />
+        <line x1="-68" y1="0" x2="68" y2="0" stroke="#a7f3d0" stroke-width="1.5" opacity="0.85" />
+      </g>
+
+      
+      <g transform="translate(628, 368) rotate(-18)">
+        <ellipse cx="0" cy="0" rx="32" ry="8" fill="url(#cyanMagentaStreak)" />
+        <circle cx="0" cy="0" r="4.5" fill="#ffffff" />
+      </g>
+
+      
+      <g transform="translate(232, 134)">
+        <circle cx="0" cy="0" r="9" fill="url(#solarFlareCore)" />
+        <line x1="-18" y1="0" x2="18" y2="0" stroke="#ffffff" stroke-width="1.4" />
+        <line x1="0" y1="-18" x2="0" y2="18" stroke="#ffffff" stroke-width="1.4" />
+      </g>
+      <g transform="translate(568, 134)">
+        <circle cx="0" cy="0" r="9" fill="url(#solarFlareCore)" />
+        <line x1="-18" y1="0" x2="18" y2="0" stroke="#ffffff" stroke-width="1.4" />
+        <line x1="0" y1="-18" x2="0" y2="18" stroke="#ffffff" stroke-width="1.4" />
+      </g>
+
+      
+      <g transform="translate(392, 412) rotate(-8)">
+        <ellipse cx="0" cy="0" rx="34" ry="9" fill="url(#solarFlareCore)" />
+        <ellipse cx="0" cy="0" rx="13" ry="3.5" fill="#ffffff" />
+      </g>
+    </g>
+
+    
+    <g filter="url(#starPinpointGlow)">
+      
+      <g transform="translate(314, 178)">
+        <circle cx="0" cy="0" r="3" fill="#ffffff" />
+        <line x1="-9" y1="0" x2="9" y2="0" stroke="#e879f9" stroke-width="1.4" />
+        <line x1="0" y1="-9" x2="0" y2="9" stroke="#e879f9" stroke-width="1.4" />
+      </g>
+      <g transform="translate(184, 468)">
+        <circle cx="0" cy="0" r="3.2" fill="#ffffff" />
+        <line x1="-11" y1="0" x2="11" y2="0" stroke="#fde047" stroke-width="1.5" />
+        <line x1="0" y1="-11" x2="0" y2="11" stroke="#fde047" stroke-width="1.5" />
+      </g>
+      <g transform="translate(574, 424)">
+        <circle cx="0" cy="0" r="3" fill="#ffffff" />
+        <line x1="-10" y1="0" x2="10" y2="0" stroke="#38bdf8" stroke-width="1.5" />
+        <line x1="0" y1="-10" x2="0" y2="10" stroke="#38bdf8" stroke-width="1.5" />
+      </g>
+      <g transform="translate(342, 518)">
+        <circle cx="0" cy="0" r="2.8" fill="#ffffff" />
+        <line x1="-8" y1="0" x2="8" y2="0" stroke="#c084fc" stroke-width="1.3" />
+        <line x1="0" y1="-8" x2="0" y2="8" stroke="#c084fc" stroke-width="1.3" />
+      </g>
+
+      
+      <circle cx="338" cy="212" r="2.2" fill="#f0abfc" />
+      <circle cx="288" cy="226" r="1.9" fill="#ffffff" />
+      <circle cx="542" cy="225" r="2.4" fill="#67e8f9" />
+      <circle cx="578" cy="268" r="2.1" fill="#fde047" />
+      <circle cx="156" cy="442" r="2.3" fill="#ffffff" />
+      <circle cx="298" cy="482" r="2.2" fill="#38bdf8" />
+      <circle cx="645" cy="458" r="2.3" fill="#f0abfc" />
+      <circle cx="368" cy="672" r="2.4" fill="#ffffff" />
+      <circle cx="482" cy="668" r="2.1" fill="#34d399" />
+
+      
+      <g fill="#ffffff">
+        <circle cx="204" cy="96" r="1.3" />
+        <circle cx="224" cy="128" r="1.5" />
+        <circle cx="246" cy="164" r="1.2" />
+        <circle cx="276" cy="198" r="1.4" />
+        <circle cx="304" cy="152" r="1.2" />
+        <circle cx="326" cy="238" r="1.5" />
+        <circle cx="354" cy="186" r="1.2" />
+        <circle cx="496" cy="154" r="1.3" />
+        <circle cx="526" cy="178" r="1.4" />
+        <circle cx="556" cy="202" r="1.2" />
+        <circle cx="598" cy="242" r="1.5" />
+        <circle cx="138" cy="416" r="1.4" />
+        <circle cx="172" cy="454" r="1.3" />
+        <circle cx="216" cy="462" r="1.5" />
+        <circle cx="254" cy="496" r="1.3" />
+        <circle cx="282" cy="528" r="1.6" />
+        <circle cx="318" cy="556" r="1.3" />
+        <circle cx="358" cy="588" r="1.5" />
+        <circle cx="386" cy="614" r="1.2" />
+        <circle cx="416" cy="574" r="1.4" />
+        <circle cx="495" cy="438" r="1.4" />
+        <circle cx="534" cy="468" r="1.3" />
+        <circle cx="584" cy="488" r="1.5" />
+        <circle cx="618" cy="512" r="1.3" />
+        <circle cx="668" cy="472" r="1.4" />
+        <circle cx="268" cy="642" r="1.3" />
+        <circle cx="332" cy="646" r="1.5" />
+        <circle cx="354" cy="666" r="1.3" />
+        <circle cx="388" cy="688" r="1.6" />
+        <circle cx="414" cy="680" r="1.3" />
+        <circle cx="524" cy="624" r="1.4" />
+      </g>
+    </g>
+
+    
+    <path d="M254,244 
+             Q365,238 480,252 
+             Q526,270 532,312 
+             L518,326 L528,342 L506,356 L514,374 L492,388 
+             L482,418 L452,438 L428,452 L406,474 L386,456 L362,438 L328,412 L298,378 L274,332 Z" fill="#030207" opacity="0.92" />
+  </g>
+
+  
+  <g filter="url(#neonRimGlow)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    
+    <path d="M158,18 L216,96 L242,74 L268,142 L296,112 L322,162 L352,126 L378,168 L400,134 L422,168 L448,126 L478,162 L504,112 L532,142 L558,74 L584,96 L642,18 
+             L606,158 L576,246 L542,292 L554,316 L526,338 
+             L626,356 L696,404 L748,452 L782,504 
+             L682,554 L638,538 L596,626 L562,714" stroke="url(#sharpNeonRim)" stroke-width="3.2" />
+    <path d="M238,714 L204,626 L162,538 L118,554 L18,504 L52,452 L104,404 L174,356 L274,338 L246,316 L258,292 L224,246 L194,158 L158,18" stroke="url(#sharpNeonRim)" stroke-width="3.2" />
+
+    
+    <path d="M254,244 L272,268 L262,282 L282,298 L272,316 L292,334 L282,352 L304,372 L296,392 L322,408 L318,426 L346,438 L354,454 L382,462 L406,474 L424,456 L450,446 L470,426 L494,410 L504,386 L520,370 L514,350 L530,332 L522,312 L536,294" stroke="#e879f9" stroke-width="2.4" />
+
+    
+    <path d="M188,62 L244,142 L278,182" stroke="#c084fc" stroke-width="2" />
+    <path d="M612,62 L556,142 L522,182" stroke="#c084fc" stroke-width="2" />
+    <path d="M214,104 L262,172 L292,208" stroke="#38bdf8" stroke-width="1.6" opacity="0.85" />
+    <path d="M586,104 L538,172 L508,208" stroke="#38bdf8" stroke-width="1.6" opacity="0.85" />
+
+    
+    <path d="M242,368 Q174,394 122,442" stroke="#e879f9" stroke-width="2.2" />
+    <path d="M558,368 Q626,394 678,442" stroke="#e879f9" stroke-width="2.2" />
+    <path d="M182,458 Q148,496 132,538" stroke="#38bdf8" stroke-width="1.8" opacity="0.85" />
+    <path d="M618,458 Q652,496 668,538" stroke="#38bdf8" stroke-width="1.8" opacity="0.85" />
+    <path d="M204,548 Q232,592 252,648" stroke="#c084fc" stroke-width="2" />
+    <path d="M596,548 Q568,592 548,648" stroke="#c084fc" stroke-width="2" />
+
+    
+    <g stroke="#d8b4fe" stroke-width="1.5" opacity="0.78">
+      <line x1="194" y1="112" x2="226" y2="100" />
+      <line x1="206" y1="134" x2="238" y2="122" />
+      <line x1="220" y1="156" x2="252" y2="144" />
+      <line x1="234" y1="178" x2="266" y2="166" />
+      <line x1="606" y1="112" x2="574" y2="100" />
+      <line x1="594" y1="134" x2="562" y2="122" />
+      <line x1="580" y1="156" x2="548" y2="144" />
+      <line x1="566" y1="178" x2="534" y2="166" />
+
+      <line x1="154" y1="378" x2="182" y2="364" />
+      <line x1="126" y1="402" x2="156" y2="388" />
+      <line x1="98" y1="428" x2="128" y2="414" />
+      <line x1="646" y1="378" x2="618" y2="364" />
+      <line x1="674" y1="402" x2="644" y2="388" />
+      <line x1="702" y1="428" x2="672" y2="414" />
+
+      <line x1="192" y1="576" x2="222" y2="564" />
+      <line x1="204" y1="604" x2="234" y2="592" />
+      <line x1="216" y1="632" x2="246" y2="620" />
+      <line x1="608" y1="576" x2="578" y2="564" />
+      <line x1="596" y1="604" x2="566" y2="592" />
+      <line x1="584" y1="632" x2="554" y2="620" />
+    </g>
+  </g>
+
+  
+  <g id="blazing-accents">
+    
+    <g filter="url(#eyeBlazeGlow)" transform="translate(468, 324) rotate(-14)">
+      <ellipse cx="0" cy="0" rx="58" ry="26" fill="url(#eyeLaserViolet)" />
+      <ellipse cx="0" cy="0" rx="34" ry="11" fill="#f5d0fe" />
+      <ellipse cx="0" cy="0" rx="16" ry="4.5" fill="#ffffff" />
+      <line x1="-74" y1="0" x2="74" y2="0" stroke="#ffffff" stroke-width="1.8" opacity="0.9" />
+    </g>
+
+    
+    <g filter="url(#neonRimGlow)" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+      
+      <path d="M276,38 L276,82 L320,66" />
+      
+      <path d="M338,54 L366,54 L356,72" />
+      <path d="M328,80 L374,80" />
+      
+      <path d="M392,60 L436,52" />
+      <path d="M414,42 L414,88" />
+      <path d="M414,60 Q398,74 384,84" />
+      
+      <path d="M454,52 L494,46" />
+      <path d="M450,68 L498,62" />
+      <path d="M468,40 L478,86" />
+      
+      <path d="M746,96 L776,92" />
+      <path d="M762,86 L764,116" />
+      <path d="M754,124 L780,118 L766,134" />
+    </g>
+  </g>
+</svg>

@@ -1,13 +1,18 @@
 "use client";
 
 import BadgeAura from "@/components/BadgeAura";
-import { getPlayerBadgeInfo } from "./auraTypes";
+import { getBadgePortraitUrl, getPlayerBadgeInfo } from "./auraTypes";
 import useAuraSettings from "./useAuraSettings";
 
 export default function AuraSettingsToggle({ player, onPlayerUpdated }) {
     const { auraEnabled, saving, error, updateAuraEnabled } = useAuraSettings(player, onPlayerUpdated);
-    const badgeInfo = getPlayerBadgeInfo(player);
-    const avatarUrl = player?.avatar?.url || player?.profile?.avatar?.url;
+    const previewPlayer = {
+        ...player,
+        badgeAuraEnabled: auraEnabled,
+        avatarDisplay: auraEnabled ? "badge" : "profile"
+    };
+    const badgeInfo = { ...getPlayerBadgeInfo(previewPlayer), auraEnabled };
+    const avatarUrl = getBadgePortraitUrl(previewPlayer) || player?.avatar?.url || player?.profile?.avatar?.url;
     const username = player?.username || "তুমি";
 
     return (
@@ -19,11 +24,11 @@ export default function AuraSettingsToggle({ player, onPlayerUpdated }) {
                     </span>
                 </BadgeAura>
                 <div className="min-w-0">
-                    <h3 className="font-semibold text-white">ব্যাজ অরা</h3>
+                    <h3 className="font-semibold text-white">ব্যাজ প্রোফাইল ও অরা</h3>
                     <p className="mt-1 text-xs leading-5 text-zinc-400">
                         {badgeInfo.badge
-                            ? "এটি চালু থাকলে অন্যরাও আপনার অরা দেখতে পাবে।"
-                            : "ব্যাজ পেলে তার অরা এখানে প্রিভিউ হবে।"}
+                        ? "চালু করলে আপনার প্রোফাইল ছবির বদলে ব্যাজ দেখাবে এবং অন্যরাও অরা দেখতে পাবে।"
+                        : "ব্যাজ পেলে এটি চালু করে ব্যাজ-প্রোফাইল ও অরা দেখাতে পারবেন।"}
                     </p>
                 </div>
             </div>
@@ -31,7 +36,7 @@ export default function AuraSettingsToggle({ player, onPlayerUpdated }) {
                 <input
                     type="checkbox"
                     role="switch"
-                    aria-label="ব্যাজ অরা সবার জন্য দেখান"
+                    aria-label="ব্যাজ প্রোফাইল ও অরা সবার জন্য দেখান"
                     checked={auraEnabled}
                     disabled={saving}
                     onChange={(event) => updateAuraEnabled(event.target.checked)}

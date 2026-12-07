@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getPlayerBadgeInfo, normalizeBadgeId, withAuraEnabled } from "../features/badges/aura/auraTypes.js";
+import { getBadgePortraitUrl, getPlayerBadgeInfo, normalizeBadgeId, withAuraEnabled } from "../features/badges/aura/auraTypes.js";
 import { createAuraSettingsService } from "../features/badges/aura/auraSettingsService.js";
 
 test("a server opt-out overrides any viewer-side enabled value", () => {
@@ -36,7 +36,50 @@ test("updating the local player snapshot preserves the canonical badge info", ()
     const player = { _id: "p1", badgeInfo: { badge: "architect", auraEnabled: false } };
     const updated = withAuraEnabled(player, true);
     assert.deepEqual(updated.badgeInfo, { badge: "architect", auraEnabled: true });
+    assert.equal(updated.avatarDisplay, "badge");
+    assert.equal(updated.badgeAuraEnabled, true);
     assert.equal(player.badgeInfo.auraEnabled, false);
+    assert.equal(player.avatarDisplay, undefined);
+    assert.equal(withAuraEnabled(updated, false).avatarDisplay, "profile");
+});
+
+test("the badge preference selects the SVG even when avatarDisplay is stale", () => {
+    assert.equal(
+        getBadgePortraitUrl({
+            avatarDisplay: "profile",
+            badgeAuraEnabled: true,
+            badge: { hasBadge: true, code: "KING" }
+        }),
+        "/badge-avatars/king.svg"
+    );
+    assert.equal(
+        getBadgePortraitUrl({
+            avatarDisplay: "badge",
+            badgeAuraEnabled: false,
+            badge: { hasBadge: true, code: "KING" }
+        }),
+        "/badge-avatars/king.svg"
+    );
+    assert.equal(
+        getBadgePortraitUrl({
+            avatarDisplay: "profile",
+            badgeAuraEnabled: false,
+            badge: { hasBadge: true, code: "KING" }
+        }),
+        null
+    );
+});
+
+test("a stale empty badgeInfo does not hide an assigned badge", () => {
+    assert.equal(
+        getBadgePortraitUrl({
+            avatarDisplay: "badge",
+            badgeAuraEnabled: true,
+            badgeInfo: { badge: null, auraEnabled: true },
+            badge: { hasBadge: true, code: "TITAN" }
+        }),
+        "/badge-avatars/titan.svg"
+    );
 });
 
 test("aura settings service can be replaced with a mock API client", async () => {
@@ -48,7 +91,7 @@ test("aura settings service can be replaced with a mock API client", async () =>
 
     await service.setAuraEnabled(false);
 
-    assert.equal(request[0], "/me/aura");
+    assert.equal(request[0], "/users/me/aura");
     assert.equal(request[1].method, "PATCH");
     assert.deepEqual(JSON.parse(request[1].body), { auraEnabled: false });
 });

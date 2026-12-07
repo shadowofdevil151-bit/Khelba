@@ -17,6 +17,7 @@ import { jwtDecrypt } from "jose";
 import { encryptQueuePayload } from "../../utils/queuePayload.js";
 import { EncryptJWT, SignJWT, jwtVerify } from "jose";
 import { hasPasswordCredential } from "./passwordReset.utils.js";
+import { getUserBadges } from "../profile/badges/badge.redis.js";
 
 const MAX_ALLOWED_SESSIONS = securityConfig.maxSessions;
 
@@ -47,7 +48,7 @@ const educationProfile = (user) => ({
     education_stream: user.profile?.education_stream || "SCIENCE"
 });
 
-const authUserProfile = (user) => ({
+const authUserProfile = (user, badge = { hasBadge: false, code: null }) => ({
     _id: user._id,
     id: user._id,
     username: user.username,
@@ -55,6 +56,13 @@ const authUserProfile = (user) => ({
     role: user.role,
     tier: user.tier,
     avatar: user.avatar,
+    avatarDisplay: user.badgeAuraEnabled !== false ? "badge" : "profile",
+    badgeAuraEnabled: user.badgeAuraEnabled !== false,
+    badge,
+    badgeInfo: {
+        badge: badge.code || null,
+        auraEnabled: user.badgeAuraEnabled !== false
+    },
     profile: educationProfile(user)
 });
 
@@ -110,6 +118,7 @@ export const AuthService = {
         if (!user.password) throw new ApiError(400, "This account does not have a password set. Please use Google login or set a password first.");
         const isPasswordMatch = await user.isPasswordCorrect(password);
         if (!isPasswordMatch) throw new ApiError(401, "Invalid email or password credentials provided.");
+        const badge = await getUserBadges(user._id);
         
         let loginResult;
         await runInTransaction(async (dbSession) => {
@@ -128,7 +137,7 @@ export const AuthService = {
                 ipAddress: ipAddress || "unknown",
                 expiresAt: expiresAt
             }], { session: dbSession });
-            loginResult = { accessToken, rawRefreshToken, userProfile: authUserProfile(user) };
+            loginResult = { accessToken, rawRefreshToken, userProfile: authUserProfile(user, badge) };
         });
         return loginResult;
     },
@@ -144,6 +153,7 @@ export const AuthService = {
                 .sign(securityConfig.tokens.accessTokenSecret);
             return { requiresPasswordSetup: true, setupToken, email: fullUser.email };
         }
+        const badge = await getUserBadges(fullUser._id);
         let sessionResult;
         await runInTransaction(async (dbSession) => {
             await enforceSessionCap(fullUser._id, dbSession);
@@ -161,7 +171,7 @@ export const AuthService = {
                 ipAddress: ipAddress || "unknown",
                 expiresAt: expiresAt
             }], { session: dbSession });
-            sessionResult = { accessToken, rawRefreshToken, userProfile: authUserProfile(fullUser) };
+            sessionResult = { accessToken, rawRefreshToken, userProfile: authUserProfile(fullUser, badge) };
         });
         return sessionResult;
     },
@@ -186,6 +196,7 @@ export const AuthService = {
         user.profile.education_stream = education.education_stream;
         user.password = newPassword;
         await user.save();
+        const badge = await getUserBadges(user._id);
         let sessionResult;
         await runInTransaction(async (dbSession) => {
             await enforceSessionCap(user._id, dbSession);
@@ -203,7 +214,7 @@ export const AuthService = {
                 ipAddress: ipAddress || "unknown",
                 expiresAt: expiresAt
             }], { session: dbSession });
-            sessionResult = { accessToken, rawRefreshToken, userProfile: authUserProfile(user) };
+            sessionResult = { accessToken, rawRefreshToken, userProfile: authUserProfile(user, badge) };
         });
         return sessionResult;
     },
@@ -211,7 +222,7 @@ export const AuthService = {
     async rotateTokens(rawRefreshToken) {
         const decodedToken = await isValidRefreshToken(rawRefreshToken);
         const { userId, sessionId } = decodedToken;
-        const user = await User.findById(userId).select("_id username email role tier tokenVersion status avatar profile.education_level profile.education_year profile.education_stream");
+        const user = await User.findById(userId).select("_id username email role tier tokenVersion status avatar avatarDisplay badgeAuraEnabled profile.education_level profile.education_year profile.education_stream");
         if (!user || user.status !== "ACTIVE") throw new ApiError(401, "User account is no longer active.");
         const [newAccessToken, newRawRefreshToken] = await Promise.all([
             user.generateAccessToken(sessionId),
@@ -223,7 +234,8 @@ export const AuthService = {
             { returnDocument: 'after' }
         );
         if (!rotated) throw new ApiError(409, "Refresh token was already used. Please retry with the latest session token.").asInfo();
-        return { newAccessToken, newRawRefreshToken, userProfile: authUserProfile(user) };
+        const badge = await getUserBadges(user._id);
+        return { newAccessToken, newRawRefreshToken, userProfile: authUserProfile(user, badge) };
     },
 
     async logout(refreshToken, accessToken) {
@@ -356,6 +368,7 @@ export const AuthService = {
         if (user.isEmailVerified) throw new ApiError(400, "This email address has already been verified.").asWarn();
         user.isEmailVerified = true;
         await user.save();
+        const badge = await getUserBadges(user._id);
         let verifyResult;
         await runInTransaction(async (dbSession) => {
             await enforceSessionCap(user._id, dbSession);
@@ -372,7 +385,7 @@ export const AuthService = {
                 ipAddress: ipAddress || "unknown",
                 expiresAt: expiresAt
             }], { session: dbSession });
-            verifyResult = { accessToken, rawRefreshToken, userProfile: authUserProfile(user) };
+            verifyResult = { accessToken, rawRefreshToken, userProfile: authUserProfile(user, badge) };
         });
         return verifyResult;
     },

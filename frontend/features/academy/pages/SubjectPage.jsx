@@ -1,5 +1,4 @@
 "use client";
-
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -7,338 +6,423 @@ import { ArrowLeft, ArrowRight, LoaderCircle, X } from "lucide-react";
 import { academyPapersForLevelSubject as mcqPapersForLevelSubject } from "@/lib/mcqData";
 import { academyPapersForLevelSubject as cqPapersForLevelSubject } from "@/lib/cqData";
 import { useAuth } from "@/hooks/useAuth";
+import { useAnalytics } from "@/contexts/AnalyticsProvider";
+import { cache, cacheKeys } from "@/lib/cache";
 import SubjectArtwork from "@/features/academy/components/SubjectArtwork";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
 import { educationStreams } from "@/lib/education";
-import { api } from "@/lib/api";
 
 const banglaSections = [
-    { id: "prose", name: "গদ্য" },
-    { id: "poem", name: "কবিতা" },
-    { id: "extra", name: "সহপাঠ" }
+  { id: "prose", name: "গদ্য" },
+  { id: "poem", name: "কবিতা" },
+  { id: "extra", name: "সহপাঠ" }
 ];
 
-// Normalize the subject report into a chapter-number keyed progress map.
 function getChapterProgressRows(reportData, contentType) {
-    const section = contentType === "cq" ? reportData?.cq : reportData?.mcq;
-    return Array.isArray(section?.chapters) ? section.chapters : [];
+  const section = contentType === "cq" ? reportData?.cq : reportData?.mcq;
+  return Array.isArray(section?.chapters) ? section.chapters : [];
 }
 
 function normalizeChapterProgress(row, contentType) {
-    const chapterNumber = row?.chapter_number ?? row?.chapter ?? row?.chapter_no;
-    if (chapterNumber == null) return null;
-
-    const toCount = (...values) => {
-        const value = values.find((item) => item !== undefined && item !== null);
-        return Math.max(0, Number(value) || 0);
-    };
-
-    if (contentType === "cq") {
-        const total = toCount(row.total_unique_cqs, row.total_unique_questions, row.total_questions, row.total);
-        const completed = Math.min(total, toCount(
-            row.completed_unique_cqs_count,
-            row.completed_unique_questions_count,
-            row.done_pool,
-            row.done_questions
-        ));
-        return {
-            chapterNumber: String(chapterNumber),
-            completedQuestions: completed,
-            wrongQuestions: 0,
-            remainingQuestions: Math.max(0, total - completed),
-            totalQuestions: total
-        };
-    }
-
-    const total = toCount(
-        row.total_questions,
-        row.total_pool,
-        row.question_count,
-        row.total,
-        (Number(row.right_pool) || 0) + (Number(row.wrong_pool) || 0) + (Number(row.remaining_pool) || 0)
-    );
-    const correct = Math.min(total, toCount(row.completed_questions, row.right_pool?.length, row.completed));
-    const wrong = Math.min(total - correct, toCount(row.wrong_questions, row.wrong_pool?.length));
-
+  const chapterNumber = row?.chapter_number ?? row?.chapter ?? row?.chapter_no;
+  if (chapterNumber == null) return null;
+  const toCount = (...values) => {
+    const value = values.find((item) => item !== undefined && item !== null);
+    return Math.max(0, Number(value) || 0);
+  };
+  if (contentType === "cq") {
+    const total = toCount(row.total_unique_cqs, row.total_unique_questions, row.total_questions, row.total);
+    const completed = Math.min(total, toCount(
+      row.completed_unique_cqs_count,
+      row.completed_unique_questions_count,
+      row.done_pool,
+      row.done_questions
+    ));
     return {
-        chapterNumber: String(chapterNumber),
-        completedQuestions: correct,
-        wrongQuestions: wrong,
-        remainingQuestions: Math.max(0, total - correct - wrong),
-        totalQuestions: total
+      chapterNumber: String(chapterNumber),
+      completedQuestions: completed,
+      wrongQuestions: 0,
+      remainingQuestions: Math.max(0, total - completed),
+      totalQuestions: total
     };
+  }
+  const total = toCount(
+    row.total_questions,
+    row.total_pool,
+    row.question_count,
+    row.total,
+    (Number(row.right_pool) || 0) + (Number(row.wrong_pool) || 0) + (Number(row.remaining_pool) || 0)
+  );
+  const correct = Math.min(total, toCount(row.completed_questions, row.right_pool?.length, row.completed));
+  const wrong = Math.min(total - correct, toCount(row.wrong_questions, row.wrong_pool?.length));
+  return {
+    chapterNumber: String(chapterNumber),
+    completedQuestions: correct,
+    wrongQuestions: wrong,
+    remainingQuestions: Math.max(0, total - correct - wrong),
+    totalQuestions: total
+  };
 }
 
 export default function SubjectPage() {
-    const { subject } = useParams();
-    const router = useRouter();
-    const { user } = useAuth();
-    const level = user?.profile?.education_level || "HSC";
-    const profileStream = user?.profile?.education_stream || "SCIENCE";
-    const [contentType, setContentType] = useState("mcq");
+  const { subject } = useParams();
+  const router = useRouter();
+  const { user } = useAuth();
+  const { getSubjectReport, resumeVersion, cache } = useAnalytics();
+  const level = user?.profile?.education_level || "HSC";
+  const profileStream = user?.profile?.education_stream || "SCIENCE";
+  const [contentType, setContentType] = useState("mcq");
+  
+  const papers = useMemo(() => {
+    const getPapers = contentType === "cq" ? cqPapersForLevelSubject : mcqPapersForLevelSubject;
+    return getPapers(subject, level, profileStream);
+  }, [subject, level, profileStream, contentType]);
+  
+  const [selectedPaper, setSelectedPaper] = useState(null);
+  const [stream, setStream] = useState(profileStream);
+  const [selectedSection, setSelectedSection] = useState("poem");
+  const [practiceChapter, setPracticeChapter] = useState(null);
+  const [startingPractice, setStartingPractice] = useState(false);
+  const [batchSize, setBatchSize] = useState(10);
+  const [chapterProgress, setChapterProgress] = useState({});
+  const [progressLoading, setProgressLoading] = useState(false);
+  const [progressError, setProgressError] = useState(false);
 
-    // ✅ CLEAN: Get papers filtered by stream AND content type
-    const papers = useMemo(() => {
-        const getPapers = contentType === "cq" ? cqPapersForLevelSubject : mcqPapersForLevelSubject;
-        return getPapers(subject, level, profileStream);
-    }, [subject, level, profileStream, contentType]);
+  const routePaper = papers.find((paper) => paper.shortCode === subject)?.paper;
+  const activePaper = papers.find((paper) => paper.paper === selectedPaper)
+    || papers.find((paper) => paper.paper === routePaper)
+    || papers[0];
 
-    const [selectedPaper, setSelectedPaper] = useState(null);
-    const [stream, setStream] = useState(profileStream);
-    const [selectedSection, setSelectedSection] = useState("poem");
-    const [practiceChapter, setPracticeChapter] = useState(null);
-    const [startingPractice, setStartingPractice] = useState(false);
-    const [batchSize, setBatchSize] = useState(10);
-    const [chapterProgress, setChapterProgress] = useState({});
-    const [progressLoading, setProgressLoading] = useState(false);
-    const [progressError, setProgressError] = useState(false);
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const queryType = query.get("type");
+    const lockedType = queryType === "cq" ? "cq" : "mcq";
+    setContentType(lockedType);
+    const queryPaper = Number(query.get("paper"));
+    const initialPaper = papers.find((paper) => paper.paper === queryPaper)
+      || papers.find((paper) => paper.paper === routePaper)
+      || papers[0];
+    setSelectedPaper(initialPaper?.paper ?? null);
+    const queryStream = query.get("stream")?.toUpperCase();
+    setStream(educationStreams.find((item) => item.value === queryStream)?.value || profileStream);
+    setSelectedSection("poem");
+  }, [papers, profileStream, routePaper, subject]);
 
-    const routePaper = papers.find((paper) => paper.shortCode === subject)?.paper;
-    const activePaper = papers.find((paper) => paper.paper === selectedPaper)
-        || papers.find((paper) => paper.paper === routePaper)
-        || papers[0];
+  useEffect(() => {
+    if (!activePaper?.code) {
+      setChapterProgress({});
+      setProgressLoading(false);
+      setProgressError(false);
+      return undefined;
+    }
 
-
-    useEffect(() => {
-        const query = new URLSearchParams(window.location.search);
-        const queryType = query.get("type");
-
-        // 🔒 LOCK IT: Just read the URL param. Default to 'mcq' if missing.
-        const lockedType = queryType === "cq" ? "cq" : "mcq";
-        setContentType(lockedType);
-
-        const queryPaper = Number(query.get("paper"));
-        const initialPaper = papers.find((paper) => paper.paper === queryPaper)
-            || papers.find((paper) => paper.paper === routePaper)
-            || papers[0];
-        setSelectedPaper(initialPaper?.paper ?? null);
-
-        const queryStream = query.get("stream")?.toUpperCase();
-        setStream(educationStreams.find((item) => item.value === queryStream)?.value || profileStream);
-        setSelectedSection("poem");
-    }, [papers, profileStream, routePaper, subject]);
-
-    // Load this paper's analytics from the existing GET /academic/report endpoint.
-    // The report returns separate MCQ and CQ chapter summaries.
-    useEffect(() => {
-        if (!activePaper?.code) {
-            setChapterProgress({});
-            setProgressLoading(false);
-            setProgressError(false);
-            return undefined;
-        }
-
-        const controller = new AbortController();
-        const params = new URLSearchParams({ subject_code: activePaper.code });
-
-        setChapterProgress({});
-        setProgressLoading(true);
+    const cacheKey = cacheKeys.subjectReport(activePaper.code);
+    
+    // ✅ SYNCHRONOUS CACHE CHECK: If we have fresh data, render instantly without loading state
+    const cachedMeta = cache.getWithMeta(cacheKey);
+    if (cachedMeta && cachedMeta.data) {
+      const rows = getChapterProgressRows(cachedMeta.data, contentType);
+      if (Array.isArray(rows)) {
+        const nextProgress = {};
+        rows.forEach((row) => {
+          const normalized = normalizeChapterProgress(row, contentType);
+          if (!normalized) return;
+          nextProgress[normalized.chapterNumber] = {
+            completed_questions: normalized.completedQuestions,
+            wrong_questions: normalized.wrongQuestions,
+            remaining_questions: normalized.remainingQuestions,
+            total_questions: normalized.totalQuestions
+          };
+        });
+        setChapterProgress(nextProgress);
         setProgressError(false);
-
-        api(`/academic/report?${params.toString()}`, {
-            signal: controller.signal
-        })
-            .then((body) => {
-                const reportData = body?.data;
-                const rows = getChapterProgressRows(reportData, contentType);
-                if (!Array.isArray(rows)) {
-                    throw new Error("Invalid subject report response");
-                }
-
+        
+        // If data is stale, trigger background revalidation
+        if (cachedMeta.isStale) {
+          getSubjectReport(activePaper.code, {
+            staleWhileRevalidate: true,
+            onRevalidate: (freshData) => {
+              const rows = getChapterProgressRows(freshData, contentType);
+              if (Array.isArray(rows)) {
                 const nextProgress = {};
                 rows.forEach((row) => {
-                    const normalized = normalizeChapterProgress(row, contentType);
-                    if (!normalized) return;
-                    nextProgress[normalized.chapterNumber] = {
-                        completed_questions: normalized.completedQuestions,
-                        wrong_questions: normalized.wrongQuestions,
-                        remaining_questions: normalized.remainingQuestions,
-                        total_questions: normalized.totalQuestions
-                    };
+                  const normalized = normalizeChapterProgress(row, contentType);
+                  if (!normalized) return;
+                  nextProgress[normalized.chapterNumber] = {
+                    completed_questions: normalized.completedQuestions,
+                    wrong_questions: normalized.wrongQuestions,
+                    remaining_questions: normalized.remainingQuestions,
+                    total_questions: normalized.totalQuestions
+                  };
                 });
-
                 setChapterProgress(nextProgress);
-            })
-            .catch((error) => {
-                if (error.name !== "AbortError") setProgressError(true);
-            })
-            .finally(() => {
-                if (!controller.signal.aborted) setProgressLoading(false);
-            });
+              }
+            }
+          }).catch(() => {
+            // Silently fail background revalidation
+          });
+        }
+        
+        setProgressLoading(false);
+        return;
+      }
+    }
 
-        return () => controller.abort();
-    }, [activePaper?.code, contentType]);
+    // No cache or expired - show loading and fetch
+    setChapterProgress({});
+    setProgressLoading(true);
+    setProgressError(false);
 
-    useEffect(() => {
-        if (practiceChapter === null) return undefined;
-        const closeOnEscape = (event) => {
-            if (event.key === "Escape" && !startingPractice) setPracticeChapter(null);
-        };
-        window.addEventListener("keydown", closeOnEscape);
-        return () => window.removeEventListener("keydown", closeOnEscape);
-    }, [practiceChapter, startingPractice]);
+    getSubjectReport(activePaper.code)
+      .then((reportData) => {
+        const rows = getChapterProgressRows(reportData, contentType);
+        if (!Array.isArray(rows)) {
+          throw new Error("Invalid subject report response");
+        }
+        const nextProgress = {};
+        rows.forEach((row) => {
+          const normalized = normalizeChapterProgress(row, contentType);
+          if (!normalized) return;
+          nextProgress[normalized.chapterNumber] = {
+            completed_questions: normalized.completedQuestions,
+            wrong_questions: normalized.wrongQuestions,
+            remaining_questions: normalized.remainingQuestions,
+            total_questions: normalized.totalQuestions
+          };
+        });
+        setChapterProgress(nextProgress);
+      })
+      .catch(() => {
+        setProgressError(true);
+      })
+      .finally(() => {
+        setProgressLoading(false);
+      });
+  }, [activePaper?.code, contentType, getSubjectReport, resumeVersion, cache]);
 
-    const selectPaper = (paper) => {
-        setSelectedPaper(paper.paper);
-        setSelectedSection("poem");
-        window.history.replaceState(null, "", `/academy/${subject}?type=${contentType}&stream=${stream.toLowerCase()}&paper=${paper.paper}`);
+  useEffect(() => {
+    if (practiceChapter === null) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape" && !startingPractice) setPracticeChapter(null);
     };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [practiceChapter, startingPractice]);
 
-    if (!activePaper) return <div className="panel p-10 text-center">বিষয়টি পাওয়া যায়নি।</div>;
+  const selectPaper = (paper) => {
+    setSelectedPaper(paper.paper);
+    setSelectedSection("poem");
+    window.history.replaceState(null, "", `/academy/${subject}?type=${contentType}&stream=${stream.toLowerCase()}&paper=${paper.paper}`);
+  };
 
-    const returnUrl = `/academy?type=${contentType}`;
-    const chapterEntries = activePaper.chapters.map((chapter, index) => ({
-        chapter,
-        index: activePaper.chapterNumbers[index] ?? index + 1,
-        section: activePaper.chapterSections?.[index] || null
-    }));
-    const isBanglaFirstPaper = activePaper.shortCode === "BNG" && activePaper.paper === 1;
-    const visibleChapterEntries = isBanglaFirstPaper
-        ? chapterEntries.filter((entry) => entry.section === selectedSection)
-        : chapterEntries;
-    const availableChapterEntries = visibleChapterEntries;
-    const selectedChapter = chapterEntries.find((entry) => entry.index === practiceChapter);
-    const startPractice = () => {
-        if (practiceChapter === null || startingPractice) return;
-        setStartingPractice(true);
-        router.push(`/academy/${activePaper.shortCode}/${practiceChapter}?stream=${stream.toLowerCase()}&paper=${activePaper.paper}&size=${batchSize}`);
-    };
+  if (!activePaper) return <div className="panel p-10 text-center">বিষয়টি পাওয়া যায়নি।</div>;
 
-    return <>
-        <header className={`academy-subject-card academy-subject-card-${activePaper.shortCode} group relative isolate mb-6 overflow-hidden rounded-2xl border border-white/10 border-t p-4 sm:p-7`}>
-            <SubjectArtwork code={activePaper.shortCode} variant="academy" />
-            <div className="relative z-10 flex min-h-28 items-start">
-                <div className="max-w-2xl">
-                    <h1 className="text-2xl font-bold text-white sm:text-3xl">{activePaper.name}</h1>
-                    <p className="mt-2 text-sm leading-relaxed text-zinc-400">বিষয়ভিত্তিক অধ্যায় থেকে অনুশীলন বেছে নিন।</p>
-                    <Link href={returnUrl} className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm font-medium text-zinc-100 transition-colors hover:bg-white/10 sm:min-h-0"><ArrowLeft size={16} /> Back</Link>
-                </div>
-            </div>
-        </header>
-        {papers.length > 1 && <section aria-label="পত্র বেছে নিন" className="mb-6 grid grid-cols-2 gap-2 sm:gap-4">
-            {papers.map((paper) => {
-                const active = paper.paper === activePaper.paper;
-                const paperLabel = paper.paper === 1 ? "১ম" : "২য়";
-                return <button key={paper.code} type="button" aria-pressed={active} onClick={() => selectPaper(paper)}
-                    className={`flex min-h-14 items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition-colors sm:min-h-[76px] sm:gap-3 sm:px-4 sm:py-3 ${active ? "border-cyan-500/60 bg-[#161b22] text-white shadow-[0_0_20px_rgba(6,182,212,0.12)]" : "border-white/10 bg-[#14161b] text-zinc-400 hover:border-white/20"}`}>
-                    <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg text-sm font-bold sm:h-10 sm:w-10 ${active ? "bg-cyan-500/20 text-cyan-400" : "bg-white/5 text-zinc-500"}`}>{paperLabel}</span>
-                    <span className="font-semibold">{paperLabel} পত্র</span>
-                </button>;
-            })}
-        </section>}
-        {isBanglaFirstPaper && <section aria-label="বাংলা প্রথম পত্রের বিভাগ" className="mb-6 flex flex-wrap gap-2">
-            {banglaSections.map(({ id, name }) => {
-                const active = selectedSection === id;
-                return <button key={id} type="button" aria-pressed={active} onClick={() => setSelectedSection(id)}
-                    className={`inline-flex min-h-11 items-center justify-center rounded-full border px-3.5 py-2 text-xs font-medium transition sm:min-h-0 sm:px-4 sm:text-sm ${active ? "border-rose-200/35 bg-rose-200/[.12] text-rose-50" : "border-white/10 text-white/65 hover:border-white/20 hover:text-white"}`}>
-                    {name}
-                </button>;
-            })}
-        </section>}
-        <div id="chapters" className="mb-4 hidden sm:flex items-center justify-between gap-3">
-            <div><div className="eyebrow">পাঠ্যক্রম</div><h2 className="mt-1 font-serif text-2xl text-white">সব অধ্যায়</h2></div>
-            <span className="bangla-digits rounded-full bg-white/5 px-2.5 py-1 text-xs text-zinc-400">{formatBanglaNumber(availableChapterEntries.length)}টি অধ্যায়</span>
+  const returnUrl = `/academy?type=${contentType}`;
+  const chapterEntries = activePaper.chapters.map((chapter, index) => ({
+    chapter,
+    index: activePaper.chapterNumbers[index] ?? index + 1,
+    section: activePaper.chapterSections?.[index] || null
+  }));
+  const isBanglaFirstPaper = activePaper.shortCode === "BNG" && activePaper.paper === 1;
+  const visibleChapterEntries = isBanglaFirstPaper
+    ? chapterEntries.filter((entry) => entry.section === selectedSection)
+    : chapterEntries;
+  const availableChapterEntries = visibleChapterEntries;
+  const selectedChapter = chapterEntries.find((entry) => entry.index === practiceChapter);
+
+  const startPractice = () => {
+    if (practiceChapter === null || startingPractice) return;
+    setStartingPractice(true);
+    router.push(`/academy/${activePaper.shortCode}/${practiceChapter}?stream=${stream.toLowerCase()}&paper=${activePaper.paper}&size=${batchSize}`);
+  };
+
+  return (
+    <>
+      <header className={`academy-subject-card academy-subject-card-${activePaper.shortCode} group relative isolate mb-6 overflow-hidden rounded-2xl border border-white/10 border-t p-4 sm:p-7`}>
+        <SubjectArtwork code={activePaper.shortCode} variant="academy" />
+        <div className="relative z-10 flex min-h-28 items-start">
+          <div className="max-w-2xl">
+            <h1 className="text-2xl font-bold text-white sm:text-3xl">{activePaper.name}</h1>
+            <p className="mt-2 text-sm leading-relaxed text-zinc-400">বিষয়ভিত্তিক অধ্যায় থেকে অনুশীলন বেছে নিন।</p>
+            <Link href={returnUrl} className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm font-medium text-zinc-100 transition-colors hover:bg-white/10 sm:min-h-0">
+              <ArrowLeft size={16} /> Back
+            </Link>
+          </div>
         </div>
-        <div className="grid gap-3">{availableChapterEntries.map(({ chapter, index }, visibleIndex) => {
-            const displayIndex = isBanglaFirstPaper ? visibleIndex + 1 : index;
-            const progress = chapterProgress[String(index)];
-            const totalQuestions = Math.max(0, Number(progress?.total_questions) || 0);
-            const completedQuestions = Math.min(totalQuestions, Math.max(0, Number(progress?.completed_questions) || 0));
-            const wrongQuestions = Math.min(totalQuestions - completedQuestions, Math.max(0, Number(progress?.wrong_questions) || 0));
-            const remainingQuestions = Math.max(0, totalQuestions - completedQuestions - wrongQuestions);
-            const answeredQuestions = completedQuestions + wrongQuestions;
-            const progressPercentage = totalQuestions > 0
-                ? Math.min(100, Math.round(((contentType === "mcq" ? answeredQuestions : completedQuestions) / totalQuestions) * 100))
-                : 0;
+      </header>
 
-            return <article key={`${activePaper.code}-${index}`} className="flex flex-col gap-3 rounded-xl border border-white/10 bg-[#14161b] p-3.5 transition-all hover:border-white/20 hover:bg-[#191c23] sm:flex-row sm:items-center sm:gap-4 sm:px-5 sm:py-4">
-                <div className="flex min-w-0 flex-1 items-center gap-3 sm:gap-4">
-                    <span className="bangla-digits grid h-9 w-9 shrink-0 place-items-center rounded-full border border-white/10 bg-white/5 text-xs font-medium text-zinc-300 sm:h-11 sm:w-11 sm:text-sm">{formatBanglaNumber(String(displayIndex).padStart(2, "0"))}</span>
-                    <div className="min-w-0 flex-1">
-                        <div className="mt-3 w-full max-w-md">
-                            <div className="mb-1.5 flex items-center justify-between gap-3">
-                                <h3 className="text-[15px] font-medium leading-6 text-zinc-100 sm:text-[20px]">{chapter}</h3>
-                                {/* <span className="text-[11px] text-zinc-400">অগ্রগতি</span> */}
-                                <span className={`text-xs font-semibold tabular-nums ${contentType === "cq" ? "text-violet-300" : "text-zinc-300"}`}>
-                                    {progressLoading
-                                        ? "লোড হচ্ছে..."
-                                        : progressError
-                                            ? "পাওয়া যায়নি"
-                                            : progress && totalQuestions > 0
-                                            ? `${formatBanglaNumber(contentType === "mcq" ? answeredQuestions : completedQuestions)} / ${formatBanglaNumber(totalQuestions)}`
-                                                : "—"
-                                    }
-                                </span>
-                            </div>
+      {papers.length > 1 && (
+        <section aria-label="পত্র বেছে নিন" className="mb-6 grid grid-cols-2 gap-2 sm:gap-4">
+          {papers.map((paper) => {
+            const active = paper.paper === activePaper.paper;
+            const paperLabel = paper.paper === 1 ? "১ম" : "২য়";
+            return (
+              <button key={paper.code} type="button" aria-pressed={active} onClick={() => selectPaper(paper)}
+                className={`flex min-h-14 items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition-colors sm:min-h-[76px] sm:gap-3 sm:px-4 sm:py-3 ${active ? "border-cyan-500/60 bg-[#161b22] text-white shadow-[0_0_20px_rgba(6,182,212,0.12)]" : "border-white/10 bg-[#14161b] text-zinc-400 hover:border-white/20"}`}>
+                <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg text-sm font-bold sm:h-10 sm:w-10 ${active ? "bg-cyan-500/20 text-cyan-400" : "bg-white/5 text-zinc-500"}`}>{paperLabel}</span>
+                <span className="font-semibold">{paperLabel} পত্র</span>
+              </button>
+            );
+          })}
+        </section>
+      )}
 
-                            <div
-                                role="progressbar"
-                                aria-label={`${chapter} progress`}
-                                aria-valuemin={0}
-                                aria-valuemax={100}
-                                aria-valuenow={progressPercentage}
-                                aria-valuetext={contentType === "mcq"
-                                    ? `${answeredQuestions} of ${totalQuestions} answered`
-                                    : `${completedQuestions} of ${totalQuestions} unique questions completed`}
-                                className={`flex h-2.5 overflow-hidden rounded-full bg-white/10 shadow-inner ${contentType === "cq" ? "bg-violet-950/60" : ""}`}
-                            >
-                                {contentType === "mcq" ? <>
-                                    <div className="h-full bg-emerald-400 transition-[width] duration-700 ease-out" style={{ width: `${progressLoading || progressError || !progress ? 0 : (completedQuestions / Math.max(1, totalQuestions)) * 100}%` }}/>
-                                    <div className="h-full bg-rose-500 transition-[width] duration-700 ease-out" style={{ width: `${progressLoading || progressError || !progress ? 0 : (wrongQuestions / Math.max(1, totalQuestions)) * 100}%` }}/>
-                                    <div className="h-full bg-zinc-700 transition-[width] duration-700 ease-out" style={{ width: `${progressLoading || progressError || !progress ? 100 : (remainingQuestions / Math.max(1, totalQuestions)) * 100}%` }}/>
-                                </> : <div className="h-full rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-400 shadow-[0_0_12px_rgba(192,132,252,.3)] transition-[width] duration-700 ease-out" style={{ width: `${progressLoading || progressError || !progress ? 0 : progressPercentage}%` }}/>}
-                            </div>
+      {isBanglaFirstPaper && (
+        <section aria-label="বাংলা প্রথম পত্রের বিভাগ" className="mb-6 flex flex-wrap gap-2">
+          {banglaSections.map(({ id, name }) => {
+            const active = selectedSection === id;
+            return (
+              <button key={id} type="button" aria-pressed={active} onClick={() => setSelectedSection(id)}
+                className={`inline-flex min-h-11 items-center justify-center rounded-full border px-3.5 py-2 text-xs font-medium transition sm:min-h-0 sm:px-4 sm:text-sm ${active ? "border-rose-200/35 bg-rose-200/[.12] text-rose-50" : "border-white/10 text-white/65 hover:border-white/20 hover:text-white"}`}>
+                {name}
+              </button>
+            );
+          })}
+        </section>
+      )}
 
-                            {contentType === "mcq" ? <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-zinc-400">
-                                {[
-                                    ["bg-emerald-400", "সঠিক", completedQuestions],
-                                    ["bg-rose-500", "ভুল", wrongQuestions],
-                                    ["bg-zinc-600", "বাকি", remainingQuestions]
-                                ].map(([color, label, count]) => <span key={label} className="inline-flex items-center gap-1">
-                                    <span aria-hidden="true" className={`h-2 w-2 rounded-[2px] ${color}`}/>
-                                    <span>{label}</span>
-                                    <span className="bangla-digits font-semibold tabular-nums text-zinc-200">
-                                        {progressLoading ? "…" : progressError || !progress ? "—" : formatBanglaNumber(count)}
-                                    </span>
-                                </span>)}
-                            </div> : <p className="mt-1 text-[10px] text-zinc-400">
-                                {progressLoading
-                                    ? "ইউনিক CQ অগ্রগতি লোড হচ্ছে..."
-                                    : progressError
-                                        ? "অগ্রগতির তথ্য লোড করা যায়নি"
-                                        : !progress
-                                            ? "অগ্রগতির তথ্য নেই"
-                                            : totalQuestions === 0
-                                                ? "এই অধ্যায়ে কোনো ইউনিক CQ নেই"
-                                                : `${formatBanglaNumber(completedQuestions)} / ${formatBanglaNumber(totalQuestions)}টি ইউনিক CQ সম্পন্ন`
-                                }
-                            </p>}
-                        </div>
+      <div id="chapters" className="mb-4 hidden sm:flex items-center justify-between gap-3">
+        <div>
+          <div className="eyebrow">পাঠ্যক্রম</div>
+          <h2 className="mt-1 font-serif text-2xl text-white">সব অধ্যায়</h2>
+        </div>
+        <span className="bangla-digits rounded-full bg-white/5 px-2.5 py-1 text-xs text-zinc-400">{formatBanglaNumber(availableChapterEntries.length)}টি অধ্যায়</span>
+      </div>
+
+      <div className="grid gap-3">
+        {availableChapterEntries.map(({ chapter, index }, visibleIndex) => {
+          const displayIndex = isBanglaFirstPaper ? visibleIndex + 1 : index;
+          const progress = chapterProgress[String(index)];
+          const totalQuestions = Math.max(0, Number(progress?.total_questions) || 0);
+          const completedQuestions = Math.min(totalQuestions, Math.max(0, Number(progress?.completed_questions) || 0));
+          const wrongQuestions = Math.min(totalQuestions - completedQuestions, Math.max(0, Number(progress?.wrong_questions) || 0));
+          const remainingQuestions = Math.max(0, totalQuestions - completedQuestions - wrongQuestions);
+          const answeredQuestions = completedQuestions + wrongQuestions;
+          const progressPercentage = totalQuestions > 0
+            ? Math.min(100, Math.round(((contentType === "mcq" ? answeredQuestions : completedQuestions) / totalQuestions) * 100))
+            : 0;
+
+          return (
+            <article key={`${activePaper.code}-${index}`} className="flex flex-col gap-3 rounded-xl border border-white/10 bg-[#14161b] p-3.5 transition-all hover:border-white/20 hover:bg-[#191c23] sm:flex-row sm:items-center sm:gap-4 sm:px-5 sm:py-4">
+              <div className="flex min-w-0 flex-1 items-center gap-3 sm:gap-4">
+                <span className="bangla-digits grid h-9 w-9 shrink-0 place-items-center rounded-full border border-white/10 bg-white/5 text-xs font-medium text-zinc-300 sm:h-11 sm:w-11 sm:text-sm">{formatBanglaNumber(String(displayIndex).padStart(2, "0"))}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="mt-3 w-full max-w-md">
+                    <div className="mb-1.5 flex items-center justify-between gap-3">
+                      <h3 className="text-[15px] font-medium leading-6 text-zinc-100 sm:text-[20px]">{chapter}</h3>
+                      <span className={`text-xs font-semibold tabular-nums ${contentType === "cq" ? "text-violet-300" : "text-zinc-300"}`}>
+                        {progressLoading
+                          ? "লোড হচ্ছে..."
+                          : progressError
+                            ? "পাওয়া যায়নি"
+                            : progress && totalQuestions > 0
+                              ? `${formatBanglaNumber(contentType === "mcq" ? answeredQuestions : completedQuestions)} / ${formatBanglaNumber(totalQuestions)}`
+                              : "—"}
+                      </span>
                     </div>
+                    <div
+                      role="progressbar"
+                      aria-label={`${chapter} progress`}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={progressPercentage}
+                      aria-valuetext={contentType === "mcq"
+                        ? `${answeredQuestions} of ${totalQuestions} answered`
+                        : `${completedQuestions} of ${totalQuestions} unique questions completed`}
+                      className={`flex h-2.5 overflow-hidden rounded-full bg-white/10 shadow-inner ${contentType === "cq" ? "bg-violet-950/60" : ""}`}
+                    >
+                      {contentType === "mcq" ? (
+                        <>
+                          <div className="h-full bg-emerald-400 transition-[width] duration-700 ease-out" style={{ width: `${progressLoading || progressError || !progress ? 0 : (completedQuestions / Math.max(1, totalQuestions)) * 100}%` }} />
+                          <div className="h-full bg-rose-500 transition-[width] duration-700 ease-out" style={{ width: `${progressLoading || progressError || !progress ? 0 : (wrongQuestions / Math.max(1, totalQuestions)) * 100}%` }} />
+                          <div className="h-full bg-zinc-700 transition-[width] duration-700 ease-out" style={{ width: `${progressLoading || progressError || !progress ? 100 : (remainingQuestions / Math.max(1, totalQuestions)) * 100}%` }} />
+                        </>
+                      ) : (
+                        <div className="h-full rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-400 shadow-[0_0_12px_rgba(192,132,252,.3)] transition-[width] duration-700 ease-out" style={{ width: `${progressLoading || progressError || !progress ? 0 : progressPercentage}%` }} />
+                      )}
+                    </div>
+                    {contentType === "mcq" ? (
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-zinc-400">
+                        {[
+                          ["bg-emerald-400", "সঠিক", completedQuestions],
+                          ["bg-rose-500", "ভুল", wrongQuestions],
+                          ["bg-zinc-600", "বাকি", remainingQuestions]
+                        ].map(([color, label, count]) => (
+                          <span key={label} className="inline-flex items-center gap-1">
+                            <span aria-hidden="true" className={`h-2 w-2 rounded-[2px] ${color}`} />
+                            <span>{label}</span>
+                            <span className="bangla-digits font-semibold tabular-nums text-zinc-200">
+                              {progressLoading ? "…" : progressError || !progress ? "—" : formatBanglaNumber(count)}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="mt-1 text-[10px] text-zinc-400">
+                        {progressLoading
+                          ? "ইউনিক CQ অগ্রগতি লোড হচ্ছে..."
+                          : progressError
+                            ? "অগ্রগতির তথ্য লোড করা যায়নি"
+                            : !progress
+                              ? "অগ্রগতির তথ্য নেই"
+                              : totalQuestions === 0
+                                ? "এই অধ্যায়ে কোনো ইউনিক CQ নেই"
+                                : `${formatBanglaNumber(completedQuestions)} / ${formatBanglaNumber(totalQuestions)}টি ইউনিক CQ সম্পন্ন`}
+                      </p>
+                    )}
+                  </div>
                 </div>
-                {contentType === "mcq" ? <div className="grid shrink-0 grid-cols-3 gap-1.5 border-t border-white/[0.06] pt-3 sm:flex sm:gap-2 sm:border-0 sm:pt-0">
-                    <button type="button" onClick={() => { setStartingPractice(false); setPracticeChapter(index); }} className="inline-flex min-h-10 items-center justify-center gap-1 rounded-lg bg-[#0058a0] px-1.5 py-2 text-xs font-semibold text-[#d6d6d6] shadow-sm transition-colors hover:bg-[#00498a] sm:min-h-0 sm:gap-1.5 sm:px-4 sm:text-sm">অনুশীলন <ArrowRight size={15} /></button>
-                    <Link href={`/academy/${activePaper.shortCode}/${index}/all?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`} className="inline-flex min-h-10 items-center justify-center rounded-lg border border-sky-500/30 bg-sky-600/10 px-1.5 py-2 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/20 sm:min-h-0 sm:px-3.5 sm:text-sm">সব প্রশ্ন</Link>
-                    <Link href={`/academy/${activePaper.shortCode}/${index}/wrong?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`} className="inline-flex min-h-10 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 px-1.5 py-2 text-xs font-medium text-rose-400 transition-colors hover:bg-rose-500/20 sm:min-h-0 sm:px-3.5 sm:text-sm">ভুল উত্তর</Link>
-                </div> : <Link href={`/academy/${activePaper.shortCode}/${index}/cq?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1 rounded-lg bg-[#1a347c] px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-[#1d41a3] sm:text-sm">CQ দেখুন <ArrowRight size={15} /></Link>}
-            </article>;
-        })}</div>
-        {practiceChapter !== null && <div role="presentation" onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !startingPractice) setPracticeChapter(null);
+              </div>
+              {contentType === "mcq" ? (
+                <div className="grid shrink-0 grid-cols-3 gap-1.5 border-t border-white/[0.06] pt-3 sm:flex sm:gap-2 sm:border-0 sm:pt-0">
+                  <button type="button" onClick={() => { setStartingPractice(false); setPracticeChapter(index); }} className="inline-flex min-h-10 items-center justify-center gap-1 rounded-lg bg-[#0058a0] px-1.5 py-2 text-xs font-semibold text-[#d6d6d6] shadow-sm transition-colors hover:bg-[#00498a] sm:min-h-0 sm:gap-1.5 sm:px-4 sm:text-sm">অনুশীলন <ArrowRight size={15} /></button>
+                  <Link href={`/academy/${activePaper.shortCode}/${index}/all?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`} className="inline-flex min-h-10 items-center justify-center rounded-lg border border-sky-500/30 bg-sky-600/10 px-1.5 py-2 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/20 sm:min-h-0 sm:px-3.5 sm:text-sm">সব প্রশ্ন</Link>
+                  <Link href={`/academy/${activePaper.shortCode}/${index}/wrong?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`} className="inline-flex min-h-10 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 px-1.5 py-2 text-xs font-medium text-rose-400 transition-colors hover:bg-rose-500/20 sm:min-h-0 sm:px-3.5 sm:text-sm">ভুল উত্তর</Link>
+                </div>
+              ) : (
+                <Link href={`/academy/${activePaper.shortCode}/${index}/cq?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1 rounded-lg bg-[#1a347c] px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-[#1d41a3] sm:text-sm">CQ দেখুন <ArrowRight size={15} /></Link>
+              )}
+            </article>
+          );
+        })}
+      </div>
+
+      {practiceChapter !== null && (
+        <div role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !startingPractice) setPracticeChapter(null);
         }} className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/70 p-4 backdrop-blur-sm">
-            <section role="dialog" aria-modal="true" aria-busy={startingPractice} aria-labelledby="practice-modal-title" className="w-full max-w-lg rounded-2xl border border-white/10 border-t-2 border-t-sky-500/60 bg-[#14161b] p-5 shadow-2xl sm:p-7">
-                <div className="flex items-start justify-between gap-4">
-                    <div><p className="text-xs font-medium uppercase tracking-[.18em] text-sky-300">অনুশীলন প্রস্তুতি</p><h2 id="practice-modal-title" className="mt-2 text-xl font-bold text-white">{selectedChapter?.chapter || "অধ্যায়"}</h2><p className="mt-1 text-sm text-zinc-400">কয়টি প্রশ্ন দিয়ে শুরু করবেন?</p></div>
-                    <button type="button" onClick={() => setPracticeChapter(null)} disabled={startingPractice} aria-label="বন্ধ করুন" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg border border-white/10 bg-white/5 text-zinc-300 transition hover:bg-white/10 disabled:cursor-wait disabled:opacity-40 sm:h-auto sm:w-auto sm:p-2"><X size={18} /></button>
-                </div>
-                <div className="mt-6 grid grid-cols-4 gap-2 sm:gap-3">{[5, 10, 20, 50].map((value) => <button key={value} type="button" disabled={startingPractice} aria-pressed={batchSize === value} onClick={() => setBatchSize(value)} className={`relative rounded-xl py-3 transition-all disabled:cursor-wait disabled:opacity-60 ${batchSize === value ? "border-2 border-sky-400 bg-sky-500/15 text-white shadow-[0_0_20px_rgba(56,189,248,0.18)]" : "border border-white/10 bg-[#191c23] text-zinc-300 hover:border-white/25"}`}>
-                    {batchSize === value && <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,.9)]" />}
-                    <span className="bangla-digits block text-xl font-bold">{formatBanglaNumber(value)}</span><span className="mt-1 block text-xs text-zinc-400">টি প্রশ্ন</span>
-                </button>)}</div>
-                <button type="button" onClick={startPractice} disabled={startingPractice} aria-busy={startingPractice} className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 py-3.5 font-semibold text-white shadow-lg shadow-blue-900/30 transition-all hover:bg-blue-600 disabled:cursor-wait disabled:opacity-70">
-                    {startingPractice ? <span role="status" aria-live="polite" className="flex items-center gap-2"><LoaderCircle size={17} className="animate-spin motion-reduce:animate-none"/>অনুশীলন লোড হচ্ছে…</span> : <>অনুশীলন শুরু করুন <ArrowRight size={17}/></>}
+          <section role="dialog" aria-modal="true" aria-busy={startingPractice} aria-labelledby="practice-modal-title" className="w-full max-w-lg rounded-2xl border border-white/10 border-t-2 border-t-sky-500/60 bg-[#14161b] p-5 shadow-2xl sm:p-7">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium uppercase tracking-[.18em] text-sky-300">অনুশীলন প্রস্তুতি</p>
+                <h2 id="practice-modal-title" className="mt-2 text-xl font-bold text-white">{selectedChapter?.chapter || "অধ্যায়"}</h2>
+                <p className="mt-1 text-sm text-zinc-400">কয়টি প্রশ্ন দিয়ে শুরু করবেন?</p>
+              </div>
+              <button type="button" onClick={() => setPracticeChapter(null)} disabled={startingPractice} aria-label="বন্ধ করুন" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg border border-white/10 bg-white/5 text-zinc-300 transition hover:bg-white/10 disabled:cursor-wait disabled:opacity-40 sm:h-auto sm:w-auto sm:p-2">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="mt-6 grid grid-cols-4 gap-2 sm:gap-3">
+              {[5, 10, 20, 50].map((value) => (
+                <button key={value} type="button" disabled={startingPractice} aria-pressed={batchSize === value} onClick={() => setBatchSize(value)} className={`relative rounded-xl py-3 transition-all disabled:cursor-wait disabled:opacity-60 ${batchSize === value ? "border-2 border-sky-400 bg-sky-500/15 text-white shadow-[0_0_20px_rgba(56,189,248,0.18)]" : "border border-white/10 bg-[#191c23] text-zinc-300 hover:border-white/25"}`}>
+                  {batchSize === value && <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,.9)]" />}
+                  <span className="bangla-digits block text-xl font-bold">{formatBanglaNumber(value)}</span>
+                  <span className="mt-1 block text-xs text-zinc-400">টি প্রশ্ন</span>
                 </button>
-            </section>
-        </div>}
-    </>;
+              ))}
+            </div>
+            <button type="button" onClick={startPractice} disabled={startingPractice} aria-busy={startingPractice} className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 py-3.5 font-semibold text-white shadow-lg shadow-blue-900/30 transition-all hover:bg-blue-600 disabled:cursor-wait disabled:opacity-70">
+              {startingPractice ? (
+                <span role="status" aria-live="polite" className="flex items-center gap-2">
+                  <LoaderCircle size={17} className="animate-spin motion-reduce:animate-none" />অনুশীলন লোড হচ্ছে…
+                </span>
+              ) : (
+                <>অনুশীলন শুরু করুন <ArrowRight size={17} /></>
+              )}
+            </button>
+          </section>
+        </div>
+      )}
+    </>
+  );
 }

@@ -8,6 +8,8 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useNotifications } from "@/hooks/useNotifications";
+import { getBadgePortraitUrl } from "@/features/badges/aura/auraTypes";
+import UserAvatar from "@/components/UserAvatar";
 
 const tabs = [
     ["/dashboard", "ড্যাশবোর্ড", LayoutDashboard],
@@ -44,7 +46,7 @@ export default function MobileNav() {
         <header data-app-navigation className="mobile-top-bar sticky top-0 z-30 flex items-center justify-between border-b border-white/[0.06] bg-[#202020]/85 backdrop-blur-xl md:hidden">
             <Link href="/dashboard" aria-label="খেলবা ড্যাশবোর্ড" className="flex items-center gap-2">
                 <span className="relative grid h-8 w-8 place-items-center overflow-hidden rounded-xl">
-                    <Image src="/logo.webp" alt="" aria-hidden="true" width={780} height={756} sizes="58px" className="absolute left-1/2 top-1/2 h-[180%] w-[180%] max-w-none -translate-x-1/2 -translate-y-1/2 object-cover"/>
+                    <Image src="/logo.webp" alt="" aria-hidden="true" width={780} height={756} sizes="58px" className="absolute left-1/2 top-1/2 h-[180%] w-[180%] max-w-none -translate-x-1/2 -translate-y-1/2 object-cover" />
                 </span>
                 <span className="font-serif text-lg tracking-tight text-paper">Khelba</span>
             </Link>
@@ -54,17 +56,15 @@ export default function MobileNav() {
                     aria-label="বিজ্ঞপ্তি"
                     className="relative grid h-9 w-9 place-items-center rounded-full border border-white/10 bg-white/[0.04] text-paper/70 transition-colors hover:text-paper focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300"
                 >
-                    <Bell size={18} strokeWidth={2}/>
-                    {unseenCount > 0 && <span aria-hidden="true" className="absolute right-1 top-1 h-2 w-2 rounded-full bg-rose-400 ring-2 ring-[#202020] animate-pulse motion-reduce:animate-none"/>}
+                    <Bell size={18} strokeWidth={2} />
+                    {unseenCount > 0 && <span aria-hidden="true" className="absolute right-1 top-1 h-2 w-2 rounded-full bg-rose-400 ring-2 ring-[#202020] animate-pulse motion-reduce:animate-none" />}
                 </Link>
                 <Link
                     href="/profile"
                     aria-label="প্রোফাইল"
-                    className="grid h-9 w-9 place-items-center overflow-hidden rounded-full border border-indigo-200/25 bg-indigo-300/10 text-xs font-semibold text-indigo-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300"
+                    className="flex items-center justify-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300"
                 >
-                    {user?.avatar?.url
-                        ? <img src={user.avatar.url} alt="" className="h-full w-full object-cover"/>
-                        : (user?.username?.slice(0, 1)?.toUpperCase() || <UserRound size={15}/>)}
+                    <UserAvatar user={user} size="sm" forceProfileImage={true} />
                 </Link>
             </div>
         </header>
@@ -89,14 +89,14 @@ export default function MobileNav() {
                         >
                             {isBattleTab ? (
                                 <span className={`relative grid h-11 w-11 -mt-3 place-items-center rounded-2xl border border-indigo-300/30 bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-[0_6px_20px_rgba(99,102,241,0.4)] ${active ? "ring-2 ring-indigo-300/50" : ""}`}>
-                                    <Icon size={20} strokeWidth={2.5}/>
+                                    <Icon size={20} strokeWidth={2.5} />
                                 </span>
                             ) : (
                                 <span className={`relative grid place-items-center rounded-full ${active
                                     ? "border border-indigo-400/30 bg-indigo-500/20 px-3.5 py-1 text-indigo-200 shadow-[0_0_16px_rgba(99,102,241,0.22)]"
                                     : "text-paper/50"}`}>
-                                    <Icon size={20} strokeWidth={active ? 2.5 : 2}/>
-                                    {notifications && <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-rose-400 ring-2 ring-[#242424]"/>}
+                                    <Icon size={20} strokeWidth={active ? 2.5 : 2} />
+                                    {notifications && <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-rose-400 ring-2 ring-[#242424]" />}
                                 </span>
                             )}
                             <span className={`text-[11px] ${isBattleTab ? "mt-0.5" : ""} ${active ? "font-semibold text-indigo-100" : "font-medium text-paper/50"}`}>{label}</span>

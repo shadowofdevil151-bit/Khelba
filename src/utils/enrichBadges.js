@@ -12,7 +12,18 @@ export const attachBadgesToUser = (user, badgeMap) => {
   if (!user) return user;
   const userId = userIdOf(user);
   const badge = userId ? badgeMap?.[String(userId)] : null;
-  return { ...user, badge: badgeDto(badge?.code) };
+  const badgeInfo = badgeDto(badge?.code);
+  return {
+    ...user,
+    avatarDisplay: typeof user.badgeAuraEnabled === "boolean"
+      ? (user.badgeAuraEnabled ? "badge" : "profile")
+      : (user.avatarDisplay || "profile"),
+    badge: badgeInfo,
+    badgeInfo: {
+      badge: badgeInfo.code,
+      auraEnabled: user.badgeAuraEnabled !== false,
+    },
+  };
 };
 
 export const attachBadgesToUsers = async (users) => {

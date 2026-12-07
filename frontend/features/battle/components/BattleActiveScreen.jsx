@@ -3,53 +3,28 @@ import LoadingState from "@/components/LoadingState";
 import { McqPrompt, McqOptionBody } from "@/features/academy/components/McqQuestionContent";
 import { chatMessageKey } from "@/features/battle/utils/chatMessages";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
-import BadgeAura from "@/components/BadgeAura";
-import { getPlayerBadgeInfo } from "@/features/badges/aura/auraTypes";
+import UserAvatar from "@/components/UserAvatar";
+import { getPlayerBadgeInfo } from "@/features/badges/aura/auraTypes"; // ADDED
 
 const ANSWERS = ["ক", "খ", "গ", "ঘ"];
 const QUICK_PHRASES = ["👋 হ্যালো!", "🔥 দারুণ খেলেছ!", "😅 কঠিন প্রশ্ন!", "⚡ দ্রুত উত্তর দাও!", "🤝 গুড গেম!"];
 
 export default function BattleActiveScreen({
-    answerState,
-    chatMessageRef,
-    chatSending,
-    chatText,
-    config,
-    disconnected,
-    error,
-    isChatOpen,
-    isQuitConfirmOpen,
-    isTimeUp,
-    me,
-    messages,
-    opponent,
-    ownPlayer,
-    opponentAnswerTone,
-    opponentAnswerLabel,
-    opponentAvatar,
-    opponentScore,
-    ownAnswerTone,
-    ownAnswerLabel,
-    ownAvatar,
-    ownScore,
-    phaseStatus,
-    question,
-    questionIndex,
-    selected,
-    setChatText,
-    setIsChatOpen,
-    setIsQuitConfirmOpen,
-    setUnreadMessages,
-    sendChat,
-    submitAnswer,
-    timeLimit,
-    timerBarDesktopRef,
-    timerBarMobileRef,
-    timerTextDesktopRef,
-    timerTextMobileRef,
-    unreadMessages,
-    quit
+    answerState, chatMessageRef, chatSending, chatText, config, disconnected, error,
+    isChatOpen, isQuitConfirmOpen, isTimeUp, me, messages, opponent, ownPlayer,
+    opponentAnswerTone, opponentAnswerLabel, opponentAvatar, opponentScore, ownAnswerTone,
+    ownAnswerLabel, ownAvatar, ownScore, phaseStatus, question, questionIndex, selected,
+    setChatText, setIsChatOpen, setIsQuitConfirmOpen, setUnreadMessages, sendChat,
+    submitAnswer, timeLimit, timerBarDesktopRef, timerBarMobileRef, timerTextDesktopRef,
+    timerTextMobileRef, unreadMessages, quit
 }) {
+    // NORMALIZE DATA so UserAvatar knows if the setting is on
+    const ownInfo = getPlayerBadgeInfo(ownPlayer);
+    const oppInfo = getPlayerBadgeInfo(opponent);
+    
+    const normalizedOwnPlayer = { ...ownPlayer, auraEnabled: ownInfo.auraEnabled, badge: ownInfo.badge, avatar: { url: ownAvatar } };
+    const normalizedOpponent = { ...opponent, auraEnabled: oppInfo.auraEnabled, badge: oppInfo.badge, avatar: { url: opponentAvatar } };
+
     return <div className="battle-focus-screen flex min-h-[100dvh] w-full flex-col px-3 pb-[calc(.75rem+env(safe-area-inset-bottom))] pt-[calc(.5rem+env(safe-area-inset-top))] sm:px-8 sm:py-6 lg:px-12">
         <div className="sticky top-0 z-30 -mx-3 mb-2 flex flex-col gap-2 border-b border-white/[.07] bg-[#101219]/95 px-3 pb-2.5 pt-1 backdrop-blur-xl md:hidden">
             <div className="flex items-center justify-between gap-2">
@@ -72,9 +47,12 @@ export default function BattleActiveScreen({
             <div className="grid grid-cols-2 gap-1.5">
                 <div className={`flex min-w-0 items-center justify-between gap-1.5 rounded-xl border px-2 py-1.5 transition-colors duration-200 ${ownAnswerTone}`}>
                     <div className="flex min-w-0 items-center gap-1.5">
-                        <BadgeAura {...getPlayerBadgeInfo(ownPlayer)} size="sm" className="h-6 w-6 shrink-0">
-                            <img src={ownAvatar} alt="" className="h-6 w-6 rounded-full border border-white/20 object-cover"/>
-                        </BadgeAura>
+                        <UserAvatar 
+                            user={normalizedOwnPlayer} 
+                            size="sm" 
+                            variant="figure" 
+                            containerClassName="h-9 w-9 shrink-0" 
+                        />
                         <div className="min-w-0">
                             <span className="block truncate text-[10px] font-semibold text-white">{ownPlayer?.username || "আপনি"}</span>
                             <span className="bangla-digits block text-[9px] font-bold text-cyan-100">{formatBanglaNumber(ownScore)} পয়েন্ট</span>
@@ -84,9 +62,12 @@ export default function BattleActiveScreen({
                 </div>
                 <div className={`flex min-w-0 items-center justify-between gap-1.5 rounded-xl border px-2 py-1.5 transition-colors duration-200 ${opponentAnswerTone}`}>
                     <div className="flex min-w-0 items-center gap-1.5">
-                        <BadgeAura {...getPlayerBadgeInfo(opponent)} size="sm" className="h-6 w-6 shrink-0">
-                            <img src={opponentAvatar} alt="" className="h-6 w-6 rounded-full border border-white/20 object-cover"/>
-                        </BadgeAura>
+                        <UserAvatar 
+                            user={normalizedOpponent} 
+                            size="sm" 
+                            variant="figure" 
+                            containerClassName="h-9 w-9 shrink-0" 
+                        />
                         <div className="min-w-0">
                             <span className="block truncate text-[10px] font-semibold text-white">{opponent?.username || "প্রতিপক্ষ"}</span>
                             <span className="bangla-digits block text-[9px] font-bold text-cyan-100">{formatBanglaNumber(opponentScore)} পয়েন্ট</span>
@@ -119,9 +100,12 @@ export default function BattleActiveScreen({
                 <div className="order-2 hidden w-full items-stretch gap-3 pb-2 md:flex">
                     <div className="grid flex-1 grid-cols-2 gap-3.5">
                         <div className={`flex min-w-0 items-center gap-3 rounded-2xl border px-5 py-4 transition-colors duration-200 ${ownAnswerTone}`}>
-                            <BadgeAura {...getPlayerBadgeInfo(ownPlayer)} size="md" className="h-11 w-11 shrink-0">
-                                <img src={ownAvatar} alt="" className="h-11 w-11 rounded-full border border-white/20 object-cover"/>
-                            </BadgeAura>
+                            <UserAvatar 
+                                user={normalizedOwnPlayer} 
+                                size="md" 
+                                variant="figure" 
+                                containerClassName="h-14 w-14 shrink-0" 
+                            />
                             <div className="min-w-0">
                                 <span className="block max-w-[180px] truncate text-base font-semibold text-zinc-100 sm:text-lg">{ownPlayer?.username || "আপনি"}</span>
                                 <span className="bangla-digits block text-lg font-extrabold text-cyan-100 sm:text-xl">{formatBanglaNumber(ownScore)} <span className="text-xs font-semibold text-cyan-100/60">পয়েন্ট</span></span>
@@ -134,9 +118,12 @@ export default function BattleActiveScreen({
                                 <span className="block max-w-[180px] truncate text-base font-semibold text-zinc-100 sm:text-lg">{opponent?.username || "প্রতিপক্ষ"}</span>
                                 <span className="bangla-digits block text-lg font-extrabold text-cyan-100 sm:text-xl">{formatBanglaNumber(opponentScore)} <span className="text-xs font-semibold text-cyan-100/60">পয়েন্ট</span></span>
                             </div>
-                            <BadgeAura {...getPlayerBadgeInfo(opponent)} size="md" className="h-11 w-11 shrink-0">
-                                <img src={opponentAvatar} alt="" className="h-11 w-11 rounded-full border border-white/20 object-cover"/>
-                            </BadgeAura>
+                            <UserAvatar 
+                                user={normalizedOpponent} 
+                                size="md" 
+                                variant="figure" 
+                                containerClassName="h-14 w-14 shrink-0" 
+                            />
                         </div>
                     </div>
                     <button type="button" onClick={() => { setIsChatOpen((old) => !old); setUnreadMessages(0); }} className="relative shrink-0 rounded-xl border border-white/10 bg-[#111318] px-4 text-zinc-300 transition-colors hover:bg-[#161920]" aria-label="চ্যাট খুলুন">

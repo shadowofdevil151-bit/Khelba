@@ -1,0 +1,273 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 720" width="800" height="720">
+  <defs>
+    
+    <filter id="darkSmokeFilter" x="-45%" y="-45%" width="190%" height="190%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.013" numOctaves="5" seed="9" result="smokeNoise" />
+      <feDisplacementMap in="SourceGraphic" in2="smokeNoise" scale="72" xChannelSelector="R" yChannelSelector="G" result="displacedSmoke" />
+      <feGaussianBlur in="displacedSmoke" stdDeviation="15" />
+    </filter>
+
+    <filter id="heavyCrimsonAura" x="-50%" y="-50%" width="200%" height="200%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.015" numOctaves="4" seed="21" result="auraNoise" />
+      <feDisplacementMap in="SourceGraphic" in2="auraNoise" scale="78" xChannelSelector="R" yChannelSelector="G" result="warpedAura" />
+      <feGaussianBlur in="warpedAura" stdDeviation="19" result="wideGlow" />
+      <feGaussianBlur in="warpedAura" stdDeviation="7" result="midGlow" />
+      <feMerge>
+        <feMergeNode in="wideGlow" />
+        <feMergeNode in="midGlow" />
+        <feMergeNode in="warpedAura" />
+      </feMerge>
+    </filter>
+
+    <filter id="skullFlameForm" x="-35%" y="-35%" width="170%" height="170%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.023" numOctaves="4" seed="14" result="flameTex" />
+      <feDisplacementMap in="SourceGraphic" in2="flameTex" scale="20" xChannelSelector="R" yChannelSelector="G" result="organicSkull" />
+      <feGaussianBlur in="organicSkull" stdDeviation="2.5" result="softGlow" />
+      <feMerge>
+        <feMergeNode in="softGlow" />
+        <feMergeNode in="organicSkull" />
+      </feMerge>
+    </filter>
+
+    <filter id="flameLickTendrils" x="-40%" y="-40%" width="180%" height="180%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.032" numOctaves="3" seed="33" result="lickNoise" />
+      <feDisplacementMap in="SourceGraphic" in2="lickNoise" scale="32" xChannelSelector="R" yChannelSelector="G" result="warpedLicks" />
+      <feGaussianBlur in="warpedLicks" stdDeviation="2.2" result="lickBloom" />
+      <feMerge>
+        <feMergeNode in="lickBloom" />
+        <feMergeNode in="warpedLicks" />
+      </feMerge>
+    </filter>
+
+    <filter id="crimsonCoreBloom" x="-35%" y="-35%" width="170%" height="170%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.036" numOctaves="2" seed="5" result="coreNoise" />
+      <feDisplacementMap in="SourceGraphic" in2="coreNoise" scale="10" xChannelSelector="R" yChannelSelector="G" result="softCore" />
+      <feGaussianBlur in="softCore" stdDeviation="2.5" result="bloom1" />
+      <feGaussianBlur in="softCore" stdDeviation="6.5" result="bloom2" />
+      <feMerge>
+        <feMergeNode in="bloom2" />
+        <feMergeNode in="bloom1" />
+        <feMergeNode in="softCore" />
+      </feMerge>
+    </filter>
+
+    <filter id="softEdgeBlur" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="5.5" />
+    </filter>
+
+    
+    <radialGradient id="deepRedBacklight" cx="50%" cy="50%" r="54%">
+      <stop offset="0%" stop-color="#ff1a28" stop-opacity="0.92" />
+      <stop offset="40%" stop-color="#c90616" stop-opacity="0.72" />
+      <stop offset="72%" stop-color="#69000a" stop-opacity="0.38" />
+      <stop offset="100%" stop-color="#240003" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="risingRedAura" x1="25%" y1="100%" x2="78%" y2="0%">
+      <stop offset="0%" stop-color="#7a020a" stop-opacity="0.08" />
+      <stop offset="22%" stop-color="#d9091c" stop-opacity="0.82" />
+      <stop offset="56%" stop-color="#ff1f33" stop-opacity="0.9" />
+      <stop offset="85%" stop-color="#c40618" stop-opacity="0.68" />
+      <stop offset="100%" stop-color="#590108" stop-opacity="0" />
+    </linearGradient>
+
+    <linearGradient id="skullCrimsonBone" x1="25%" y1="90%" x2="75%" y2="10%">
+      <stop offset="0%" stop-color="#ff3847" stop-opacity="0.92" />
+      <stop offset="38%" stop-color="#e60e20" stop-opacity="0.85" />
+      <stop offset="74%" stop-color="#a80514" stop-opacity="0.68" />
+      <stop offset="100%" stop-color="#4d0108" stop-opacity="0.12" />
+    </linearGradient>
+
+    <radialGradient id="eyeSocketVoid" cx="50%" cy="48%" r="55%">
+      <stop offset="0%" stop-color="#140002" stop-opacity="0.96" />
+      <stop offset="56%" stop-color="#4d0207" stop-opacity="0.85" />
+      <stop offset="88%" stop-color="#b80918" stop-opacity="0.48" />
+      <stop offset="100%" stop-color="#ff1a2c" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="redRidgeGlow" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ff7580" />
+      <stop offset="45%" stop-color="#ff2436" />
+      <stop offset="100%" stop-color="#c90616" />
+    </linearGradient>
+
+    <linearGradient id="upperToothRedGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#a80514" stop-opacity="0.4" />
+      <stop offset="52%" stop-color="#ff293b" stop-opacity="0.9" />
+      <stop offset="88%" stop-color="#ff99a1" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#d9091c" stop-opacity="0.45" />
+    </linearGradient>
+
+    <linearGradient id="lowerToothRedGrad" x1="0%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#a80514" stop-opacity="0.4" />
+      <stop offset="52%" stop-color="#ff293b" stop-opacity="0.9" />
+      <stop offset="88%" stop-color="#ff99a1" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#d9091c" stop-opacity="0.45" />
+    </linearGradient>
+
+    
+    <radialGradient id="canvasFadeMaskGrad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="1" />
+      <stop offset="68%" stop-color="#ffffff" stop-opacity="1" />
+      <stop offset="88%" stop-color="#ffffff" stop-opacity="0.38" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </radialGradient>
+    <mask id="softCanvasMask">
+      <rect x="0" y="0" width="800" height="720" fill="url(#canvasFadeMaskGrad)" />
+    </mask>
+  </defs>
+
+  <g mask="url(#softCanvasMask)">
+    
+    <g id="ambient-smoke" filter="url(#darkSmokeFilter)">
+      <path d="M90,30 Q220,5 335,60 Q415,105 315,165 Q205,195 115,150 Z" fill="#9ca3af" opacity="0.28" />
+      <path d="M140,90 Q260,55 380,115 Q320,185 195,180 Z" fill="#6b7280" opacity="0.22" />
+      <path d="M475,75 Q585,45 675,110 Q635,190 515,165 Z" fill="#9ca3af" opacity="0.18" />
+      <path d="M420,565 Q555,525 655,595 Q675,695 510,715 Q390,685 420,565 Z" fill="#9ca3af" opacity="0.24" />
+      <path d="M275,615 Q405,580 485,670 Q375,720 245,695 Z" fill="#6b7280" opacity="0.2" />
+    </g>
+
+    
+    <g id="crimson-aura" filter="url(#heavyCrimsonAura)">
+      <ellipse cx="400" cy="380" rx="310" ry="285" fill="url(#deepRedBacklight)" />
+      <path d="M210,670 C155,540 145,390 200,270 C250,165 425,105 615,35 C630,135 615,270 575,390 C530,520 425,630 280,705 Z" fill="url(#risingRedAura)" />
+      
+      <path d="M150,430 C95,350 110,245 175,195 C155,275 165,345 205,400 Z" fill="#e60e20" opacity="0.65" />
+      <path d="M645,380 C705,305 715,205 660,150 C675,235 655,310 615,365 Z" fill="#e60e20" opacity="0.65" />
+    </g>
+
+    
+    <g id="flaming-skull-body" filter="url(#skullFlameForm)">
+      
+      <path d="M205,370 
+               C175,305 195,220 285,175 
+               C365,135 485,122 585,70 
+               C605,145 600,240 570,310 
+               C555,348 530,385 505,408 
+               C440,430 305,430 205,370 Z" fill="url(#skullCrimsonBone)" />
+
+      
+      <path d="M202,362 Q235,415 305,430 Q335,405 315,378 Q255,370 202,362 Z" fill="#ff2436" opacity="0.78" />
+      <path d="M565,340 Q545,400 475,422 Q435,400 450,370 Q510,358 565,340 Z" fill="#e60e20" opacity="0.74" />
+
+      
+      <path d="M275,408 Q375,430 465,408 L452,482 Q365,502 285,480 Z" fill="#d9091c" opacity="0.68" />
+
+      
+      <path d="M232,422 
+               L252,548 
+               Q305,615 375,615 
+               Q445,608 495,532 
+               L528,396 
+               L502,400 
+               L465,510 
+               Q420,562 370,565 
+               Q315,562 278,518 
+               L252,422 Z" fill="url(#skullCrimsonBone)" opacity="0.9" />
+
+      
+      <path d="M265,578 Q315,630 305,705 Q355,668 385,710 Q410,642 455,585 Z" fill="url(#risingRedAura)" opacity="0.85" />
+    </g>
+
+    
+    <g id="skull-cavities" filter="url(#softEdgeBlur)">
+      
+      <path d="M228,335 Q285,318 358,358 Q335,390 272,388 Q225,378 228,335 Z" fill="url(#eyeSocketVoid)" />
+      
+      <path d="M402,355 Q475,315 538,332 Q535,376 485,386 Q422,388 402,355 Z" fill="url(#eyeSocketVoid)" />
+
+      
+      <path d="M368,382 Q345,412 348,435 Q366,440 376,430 L378,385 Z" fill="#140002" opacity="0.9" />
+      <path d="M390,385 Q414,412 412,434 Q394,438 384,429 L382,385 Z" fill="#140002" opacity="0.9" />
+
+      
+      <path d="M282,478 Q372,498 458,476 L458,530 Q372,552 285,532 Z" fill="#1a0003" opacity="0.85" />
+    </g>
+
+    
+    <g id="luminous-skull-details" filter="url(#crimsonCoreBloom)">
+      
+      <path d="M222,330 Q288,316 364,358 Q332,365 275,348 Q238,340 222,330 Z" fill="url(#redRidgeGlow)" opacity="0.92" />
+      <path d="M542,326 Q472,312 398,356 Q432,363 488,345 Q525,336 542,326 Z" fill="url(#redRidgeGlow)" opacity="0.92" />
+
+      
+      <path d="M366,356 Q380,350 396,356 L386,432 L374,432 Z" fill="url(#redRidgeGlow)" opacity="0.88" />
+
+      
+      <path d="M226,348 Q228,385 295,390 Q335,390 356,365" fill="none" stroke="#ff3847" stroke-width="3.5" opacity="0.82" />
+      <path d="M538,342 Q534,382 472,388 Q428,388 404,363" fill="none" stroke="#ff3847" stroke-width="3.5" opacity="0.82" />
+
+      
+      <path d="M366,382 Q342,414 348,436 Q372,440 380,430 Q388,440 412,436 Q418,414 392,382" fill="none" stroke="#ff4d5c" stroke-width="2.8" opacity="0.9" />
+
+      
+      <g fill="url(#upperToothRedGrad)" opacity="0.92">
+        <rect x="292" y="462" width="11" height="21" rx="4.5" transform="rotate(6 292 462)" />
+        <rect x="305" y="465" width="12" height="23" rx="5" transform="rotate(4 305 465)" />
+        <rect x="319" y="467" width="13" height="25" rx="5" transform="rotate(2 319 467)" />
+        <rect x="334" y="469" width="14" height="26" rx="5" />
+        <rect x="350" y="470" width="15" height="27" rx="5" />
+        <rect x="367" y="470" width="15" height="27" rx="5" />
+        <rect x="384" y="469" width="14" height="26" rx="5" />
+        <rect x="400" y="467" width="13" height="25" rx="5" transform="rotate(-2 400 467)" />
+        <rect x="415" y="465" width="12" height="23" rx="5" transform="rotate(-4 415 465)" />
+        <rect x="429" y="462" width="11" height="21" rx="4.5" transform="rotate(-6 429 462)" />
+        <rect x="442" y="458" width="10" height="19" rx="4" transform="rotate(-8 442 458)" />
+      </g>
+
+      
+      <g fill="url(#lowerToothRedGrad)" opacity="0.92">
+        <rect x="294" y="528" width="10" height="20" rx="4" transform="rotate(-6 294 528)" />
+        <rect x="306" y="531" width="11" height="22" rx="4.5" transform="rotate(-4 306 531)" />
+        <rect x="319" y="533" width="12" height="23" rx="5" transform="rotate(-2 319 533)" />
+        <rect x="333" y="535" width="13" height="25" rx="5" />
+        <rect x="348" y="536" width="14" height="26" rx="5" />
+        <rect x="364" y="536" width="14" height="26" rx="5" />
+        <rect x="380" y="535" width="13" height="25" rx="5" />
+        <rect x="395" y="533" width="12" height="23" rx="5" transform="rotate(2 395 533)" />
+        <rect x="409" y="531" width="11" height="22" rx="4.5" transform="rotate(4 409 531)" />
+        <rect x="422" y="528" width="10" height="20" rx="4" transform="rotate(6 422 528)" />
+        <rect x="434" y="524" width="9" height="18" rx="4" transform="rotate(8 434 524)" />
+      </g>
+
+      
+      <path d="M258,520 Q305,576 372,578 Q435,576 478,518" fill="none" stroke="#ff3847" stroke-width="4" opacity="0.85" />
+    </g>
+
+    
+    <g id="flame-tendrils" filter="url(#flameLickTendrils)">
+      
+      <path d="M525,160 C545,100 595,55 655,18 C645,70 625,122 585,182 C565,212 545,242 520,254 Z" fill="url(#redRidgeGlow)" opacity="0.9" />
+      <path d="M455,175 C465,115 505,70 545,40 C535,88 520,134 495,182 Z" fill="#ff1f33" opacity="0.76" />
+      <path d="M355,182 C345,130 370,92 405,70 C395,112 395,145 385,182 Z" fill="#d9091c" opacity="0.66" />
+
+      
+      <path d="M208,340 C165,295 175,250 215,220 C200,262 205,295 232,325 Z" fill="#ff2436" opacity="0.8" />
+      <path d="M198,388 C158,355 162,318 192,295 C185,328 195,355 218,378 Z" fill="#c90616" opacity="0.72" />
+
+      
+      <path d="M565,310 C615,272 645,235 665,205 C645,250 620,288 578,325 Z" fill="#ff2436" opacity="0.8" />
+      <path d="M535,422 C585,392 615,355 625,325 C605,366 575,400 535,438 Z" fill="#d9091c" opacity="0.72" />
+
+      
+      <path d="M255,280 Q335,235 425,258 Q485,272 535,220" fill="none" stroke="#ff3847" stroke-width="4.5" opacity="0.7" />
+      <path d="M295,310 Q385,280 465,310" fill="none" stroke="#ff5c69" stroke-width="3" opacity="0.62" />
+      <path d="M245,564 Q295,624 265,690" fill="none" stroke="#ff2436" stroke-width="4.5" opacity="0.78" />
+      <path d="M455,564 Q405,630 425,698" fill="none" stroke="#ff1f33" stroke-width="4" opacity="0.72" />
+    </g>
+
+    
+    <g id="floating-embers" filter="url(#crimsonCoreBloom)">
+      <circle cx="522" cy="572" r="2.4" fill="#ff858f" />
+      <circle cx="535" cy="582" r="1.8" fill="#ff3847" />
+      <circle cx="514" cy="592" r="2.1" fill="#ffb3b9" />
+      <circle cx="546" cy="565" r="1.6" fill="#e60e20" />
+      <circle cx="528" cy="606" r="1.5" fill="#ff858f" />
+      <circle cx="235" cy="505" r="2" fill="#ff4d5c" />
+      <circle cx="222" cy="532" r="1.6" fill="#ff858f" />
+      <circle cx="575" cy="205" r="2.2" fill="#ff3847" />
+      <circle cx="605" cy="145" r="1.8" fill="#ff858f" />
+      <circle cx="335" cy="655" r="2.3" fill="#ff4d5c" />
+    </g>
+  </g>
+</svg>

@@ -1,5 +1,4 @@
 "use client";
-
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
@@ -8,212 +7,246 @@ import LoadingState from "@/components/LoadingState";
 import RequestErrorState from "@/components/RequestErrorState";
 import CqChapterAchievement from "@/features/academy/components/CqChapterAchievement";
 import { useAuth } from "@/hooks/useAuth";
+import { useAnalytics } from "@/contexts/AnalyticsProvider";
 import { api } from "@/lib/api";
+import { cache, cacheKeys } from "@/lib/cache";
 import { academyChapterTitle, academySubjectCodeForPaper } from "@/lib/cqData";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
 
 export default function CqChapterPage() {
-    const { subject, chapter } = useParams();
-    const { user } = useAuth();
-    const level = user?.profile?.education_level || "HSC";
-    const profileStream = user?.profile?.education_stream || "SCIENCE";
+  const { subject, chapter } = useParams();
+  const { user } = useAuth();
+  const { getCqChapterSummary, invalidateAcademic, resumeVersion, cache } = useAnalytics();
+  const level = user?.profile?.education_level || "HSC";
+  const profileStream = user?.profile?.education_stream || "SCIENCE";
+  const [subjectCode, setSubjectCode] = useState(subject);
+  const [summary, setSummary] = useState(null);
+  const [loadingSummary, setLoadingSummary] = useState(true);
+  const [error, setError] = useState(false);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState(false);
+  const chapterTitle = academyChapterTitle(subjectCode, chapter, level);
+
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    setSubjectCode(academySubjectCodeForPaper(subject, query.get("paper"), level, profileStream));
+  }, [subject, level, profileStream]);
+
+  // ✅ Load summary with synchronous cache check
+  useEffect(() => {
+    if (!subjectCode) return;
+    let active = true;
+
+    const cacheKey = cacheKeys.cqChapterSummary(subjectCode, chapter);
     
-    const [subjectCode, setSubjectCode] = useState(subject);
-    const [summary, setSummary] = useState(null);
-    const [loadingSummary, setLoadingSummary] = useState(true);
-    const [error, setError] = useState(false);
-    const [showResetConfirm, setShowResetConfirm] = useState(false);
-    const [resetting, setResetting] = useState(false);
-    const [resetError, setResetError] = useState(false);
-    const chapterTitle = academyChapterTitle(subjectCode, chapter, level);
+    // ✅ SYNCHRONOUS CACHE CHECK: If we have fresh data, render instantly
+    const cachedMeta = cache.getWithMeta(cacheKey);
+    if (cachedMeta && cachedMeta.data) {
+      setSummary(cachedMeta.data);
+      setError(false);
+      
+      // If data is stale, trigger background revalidation
+      if (cachedMeta.isStale) {
+        getCqChapterSummary(subjectCode, chapter, {
+          staleWhileRevalidate: true,
+          onRevalidate: (freshData) => {
+            if (active) setSummary(freshData);
+          }
+        }).catch(() => {
+          // Silently fail background revalidation
+        });
+      }
+      
+      setLoadingSummary(false);
+      return () => { active = false; };
+    }
 
-    useEffect(() => {
-        const query = new URLSearchParams(window.location.search);
-        // ✅ CLEAN: Pass profileStream to filter by user's stream
-        setSubjectCode(academySubjectCodeForPaper(subject, query.get("paper"), level, profileStream));
-    }, [subject, level, profileStream]);
+    // No cache or expired - show loading and fetch
+    setLoadingSummary(true);
+    setError(false);
+    setSummary(null);
 
-    useEffect(() => {
-        const controller = new AbortController();
-        setLoadingSummary(true);
-        setError(false);
-        setSummary(null);
-        api(`/academic/cq/chapter-summary?subject_code=${encodeURIComponent(subjectCode)}&chapter=${encodeURIComponent(chapter)}`, {
-            signal: controller.signal
+    getCqChapterSummary(subjectCode, chapter)
+      .then((data) => {
+        if (active) setSummary(data);
+      })
+      .catch(() => {
+        if (active) setError(true);
+      })
+      .finally(() => {
+        if (active) setLoadingSummary(false);
+      });
+
+    return () => { active = false; };
+  }, [subjectCode, chapter, getCqChapterSummary, resumeVersion, cache]);
+
+  const totalUniqueQuestions = Math.max(0, Number(summary?.total_unique_cqs) || 0);
+  const completedUniqueQuestions = Math.min(
+    totalUniqueQuestions,
+    Math.max(0, Number(summary?.completed_unique_cqs_count) || 0)
+  );
+  const uniqueProgress = totalUniqueQuestions > 0
+    ? Math.round((completedUniqueQuestions / totalUniqueQuestions) * 100)
+    : 0;
+  const hasCqProgress = Boolean(
+    summary?.completed_cqs_count ||
+    summary?.completed_unique_cqs_count || 
+    summary?.topics?.some((topic) => topic.completed_questions_count > 0)
+  );
+
+  const resetProgress = async () => {
+    if (resetting) return;
+    setResetting(true);
+    setResetError(false);
+    try {
+      const body = await api("/academic/cq/reset-progress", {
+        method: "POST",
+        body: JSON.stringify({
+          subject_code: subjectCode,
+          chapter: Number(chapter)
         })
-            .then((body) => {
-                if (controller.signal.aborted) return;
-                setSummary(body.data);
-            })
-            .catch((requestError) => {
-                if (requestError.name !== "AbortError") setError(true);
-            })
-            .finally(() => {
-                if (!controller.signal.aborted) setLoadingSummary(false);
-            });
-        return () => controller.abort();
-    }, [subjectCode, chapter]);
+      });
+      invalidateAcademic(subjectCode);
+      setSummary(body.data);
+      setShowResetConfirm(false);
+    } catch {
+      setResetError(true);
+    } finally {
+      setResetting(false);
+    }
+  };
 
-    const totalUniqueQuestions = Math.max(0, Number(summary?.total_unique_cqs) || 0);
-    const completedUniqueQuestions = Math.min(
-        totalUniqueQuestions,
-        Math.max(0, Number(summary?.completed_unique_cqs_count) || 0)
-    );
-    const uniqueProgress = totalUniqueQuestions > 0
-        ? Math.round((completedUniqueQuestions / totalUniqueQuestions) * 100)
-        : 0;
-    const hasCqProgress = Boolean(
-        summary?.completed_cqs_count ||
-        summary?.completed_unique_cqs_count ||
-        summary?.topics?.some((topic) => topic.completed_questions_count > 0)
-    );
-    const resetProgress = async () => {
-        if (resetting) return;
-        setResetting(true);
-        setResetError(false);
-        try {
-            const body = await api("/academic/cq/reset-progress", {
-                method: "POST",
-                body: JSON.stringify({
-                    subject_code: subjectCode,
-                    chapter: Number(chapter)
-                })
-            });
-            setSummary(body.data);
-            setShowResetConfirm(false);
-        } catch {
-            setResetError(true);
-        } finally {
-            setResetting(false);
-        }
-    };
-    const paper = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search).get("paper") || "1";
-    const subjectHref = `/academy/${subject}?type=cq&paper=${paper}`;
-    const UniqueCard = totalUniqueQuestions > 0 ? Link : "div";
-    const uniqueCardProps = totalUniqueQuestions > 0
-        ? { href: `/academy/${subject}/${chapter}/cq/unique?paper=${paper}` }
-        : {};
+  const paper = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search).get("paper") || "1";
+  const subjectHref = `/academy/${subject}?type=cq&paper=${paper}`;
+  const UniqueCard = totalUniqueQuestions > 0 ? Link : "div";
+  const uniqueCardProps = totalUniqueQuestions > 0
+    ? { href: `/academy/${subject}/${chapter}/cq/unique?paper=${paper}` }
+    : {};
 
-    return <div className="mx-auto max-w-5xl">
-        <header className="mb-6 flex flex-col gap-4 border-b border-white/10 pb-5 sm:flex-row sm:items-end sm:justify-between">
-            <div className="min-w-0">
-                <p className="text-xs font-medium text-zinc-500">{subjectCode} · CQ অনুশীলন</p>
-                <div className="mt-2 flex flex-wrap items-center gap-3">
-                    <span className="bangla-digits rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-sm font-semibold text-sky-400">অধ্যায় {formatBanglaNumber(chapter)}</span>
-                    <h1 className="text-2xl font-bold tracking-tight text-white md:text-3xl">{chapterTitle}</h1>
+  return (
+    <div className="mx-auto max-w-5xl">
+      <header className="mb-6 flex flex-col gap-4 border-b border-white/10 pb-5 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-zinc-500">{subjectCode} · CQ অনুশীলন</p>
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <span className="bangla-digits rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-sm font-semibold text-sky-400">অধ্যায় {formatBanglaNumber(chapter)}</span>
+            <h1 className="text-2xl font-bold tracking-tight text-white md:text-3xl">{chapterTitle}</h1>
+          </div>
+        </div>
+        <Link href={subjectHref} className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-xs text-zinc-300 transition-colors hover:bg-white/10"> <ArrowLeft size={14} /> ফিরে যান</Link>
+      </header>
+
+      {loadingSummary ? <LoadingState title="CQ অধ্যায় প্রস্তুত হচ্ছে" detail="বিষয়ভিত্তিক প্রশ্ন সাজানো হচ্ছে…" />
+        : error ? <RequestErrorState title="CQ অধ্যায় লোড করা যায়নি" detail="সংযোগে সাময়িক সমস্যা হয়েছে। আবার চেষ্টা করুন." onRetry={() => window.location.reload()} />
+        : summary ? <>
+          <section className="mb-6 grid min-w-0 grid-cols-3 gap-2 sm:gap-3">
+            <SummaryCard label="মোট CQ" value={summary.total_cqs} tone="sky" />
+            <SummaryCard label="ইউনিক CQ" value={summary.total_unique_cqs} tone="violet" />
+            <SummaryCard label="সম্পন্ন" value={summary.completed_cqs_count} tone="emerald" />
+          </section>
+          <CqChapterAchievement completed={completedUniqueQuestions} total={totalUniqueQuestions} />
+          <div className="mb-5 flex flex-wrap items-center justify-end gap-3">
+            <button type="button" onClick={() => { setResetError(false); setShowResetConfirm(true); }}
+              disabled={resetting || !hasCqProgress}
+              title={!hasCqProgress ? "এই অধ্যায়ে এখনো কোনো CQ সম্পন্ন হয়নি" : "এই অধ্যায়ের CQ অগ্রগতি রিসেট করুন"}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[.035] px-3 py-1.5 text-xs font-medium text-zinc-400 transition hover:border-rose-300/25 hover:bg-rose-300/[.06] hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-40">
+              <RotateCcw size={13} /> অগ্রগতি রিসেট
+            </button>
+          </div>
+          <UniqueCard {...uniqueCardProps} className={`group mb-7 block rounded-2xl border border-violet-300/25 bg-gradient-to-br from-violet-500/[.13] via-[#14161b] to-fuchsia-500/[.08] p-4 shadow-[0_12px_32px_rgba(76,29,149,.14)] sm:p-5 ${totalUniqueQuestions > 0 ? "transition hover:border-violet-300/45" : "opacity-70"}`}>
+            <div className="flex items-center gap-3">
+              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-violet-300/20 bg-violet-300/10 text-violet-200"> <Layers3 size={20} /> </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="font-semibold text-white">ইউনিক CQ</h2>
+                  {totalUniqueQuestions > 0 && <ArrowRight size={17} className="shrink-0 text-violet-200 transition-transform group-hover:translate-x-1" />}
                 </div>
+                <p className="mt-1 text-xs text-zinc-400">{totalUniqueQuestions > 0 ? "একবার করে আসা সব আলাদা CQ অনুশীলন করুন" : "এই অধ্যায়ে কোনো ইউনিক CQ নেই"}</p>
+              </div>
             </div>
-            <Link href={subjectHref} className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-xs text-zinc-300 transition-colors hover:bg-white/10"><ArrowLeft size={14}/> ফিরে যান</Link>
-        </header>
-
-        {loadingSummary ? <LoadingState title="CQ অধ্যায় প্রস্তুত হচ্ছে" detail="বিষয়ভিত্তিক প্রশ্ন সাজানো হচ্ছে…"/>
-            : error ? <RequestErrorState title="CQ অধ্যায় লোড করা যায়নি" detail="সংযোগে সাময়িক সমস্যা হয়েছে। আবার চেষ্টা করুন." onRetry={() => window.location.reload()}/>
-                : summary ? <>
-                    <section className="mb-6 grid min-w-0 grid-cols-3 gap-2 sm:gap-3">
-                        <SummaryCard label="মোট CQ" value={summary.total_cqs} tone="sky"/>
-                        <SummaryCard label="ইউনিক CQ" value={summary.total_unique_cqs} tone="violet"/>
-                        <SummaryCard label="সম্পন্ন" value={summary.completed_cqs_count} tone="emerald"/>
-                    </section>
-                    <CqChapterAchievement completed={completedUniqueQuestions} total={totalUniqueQuestions}/>
-                    <div className="mb-5 flex flex-wrap items-center justify-end gap-3">
-                        <button type="button" onClick={() => { setResetError(false); setShowResetConfirm(true); }}
-                            disabled={resetting || !hasCqProgress}
-                            title={!hasCqProgress ? "এই অধ্যায়ে এখনো কোনো CQ সম্পন্ন হয়নি" : "এই অধ্যায়ের CQ অগ্রগতি রিসেট করুন"}
-                            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[.035] px-3 py-1.5 text-xs font-medium text-zinc-400 transition hover:border-rose-300/25 hover:bg-rose-300/[.06] hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-40">
-                            <RotateCcw size={13}/> অগ্রগতি রিসেট
-                        </button>
-                    </div>
-                    <UniqueCard {...uniqueCardProps} className={`group mb-7 block rounded-2xl border border-violet-300/25 bg-gradient-to-br from-violet-500/[.13] via-[#14161b] to-fuchsia-500/[.08] p-4 shadow-[0_12px_32px_rgba(76,29,149,.14)] sm:p-5 ${totalUniqueQuestions > 0 ? "transition hover:border-violet-300/45" : "opacity-70"}`}>
-                        <div className="flex items-center gap-3">
-                            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-violet-300/20 bg-violet-300/10 text-violet-200"><Layers3 size={20}/></span>
-                            <div className="min-w-0 flex-1">
-                                <div className="flex items-center justify-between gap-3">
-                                    <h2 className="font-semibold text-white">ইউনিক CQ</h2>
-                                    {totalUniqueQuestions > 0 && <ArrowRight size={17} className="shrink-0 text-violet-200 transition-transform group-hover:translate-x-1"/>}
-                                </div>
-                                <p className="mt-1 text-xs text-zinc-400">{totalUniqueQuestions > 0 ? "একবার করে আসা সব আলাদা CQ অনুশীলন করুন" : "এই অধ্যায়ে কোনো ইউনিক CQ নেই"}</p>
-                            </div>
-                        </div>
-                        <div className="mt-4 flex items-center justify-between gap-3 text-xs">
-                            <span className="text-zinc-400">সম্পন্ন {formatBanglaNumber(completedUniqueQuestions)} / {formatBanglaNumber(totalUniqueQuestions)}</span>
-                            <span className="bangla-digits font-semibold tabular-nums text-violet-100">{formatBanglaNumber(uniqueProgress)}%</span>
-                        </div>
-                        <div className="mt-2 h-2 overflow-hidden rounded-full bg-violet-950/80">
-                            <div className="h-full rounded-full bg-gradient-to-r from-violet-500 via-fuchsia-400 to-pink-300 shadow-[0_0_12px_rgba(217,70,239,.35)] transition-[width] duration-700" style={{ width: `${uniqueProgress}%` }}/>
-                        </div>
-                    </UniqueCard>
-                    <section aria-label="CQ টপিক বেছে নিন" className="mb-6">
-                        <div className="mb-3 flex items-center justify-between gap-3">
-                            <h2 className="font-semibold text-white">টপিক</h2>
-                            <span className="text-xs text-zinc-500">{formatBanglaNumber(summary.topics.length)}টি</span>
-                        </div>
-                        <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-                            {summary.topics.map((topic) => {
-                                const total = Math.max(0, Number(topic.total_questions) || 0);
-                                const completed = Math.min(total, Math.max(0, Number(topic.completed_questions_count) || 0));
-                                const progress = total ? Math.round((completed / total) * 100) : 0;
-                                return <Link key={topic.topic_id} href={`/academy/${subject}/${chapter}/cq/${encodeURIComponent(topic.topic_id)}?paper=${paper}`}
-                                    className="group block w-full min-w-0 rounded-xl border border-white/10 bg-[#14161b] p-4 transition hover:border-sky-400/30 hover:bg-[#191c23]">
-                                    <div className="flex items-start justify-between gap-3">
-                                        <div className="min-w-0 flex-1">
-                                            <h3 className="line-clamp-2 break-words font-semibold text-zinc-100">{topic.topic_name}</h3>
-                                            <p className="mt-1 text-xs text-zinc-500">সম্পন্ন {formatBanglaNumber(completed)} / {formatBanglaNumber(total)}</p>
-                                        </div>
-                                        <span className="shrink-0 text-xs font-semibold tabular-nums text-sky-300">{formatBanglaNumber(progress)}%</span>
-                                    </div>
-                                    <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/10">
-                                        <div className="h-full rounded-full bg-gradient-to-r from-sky-500 to-cyan-300 transition-[width] duration-700" style={{ width: `${progress}%` }}/>
-                                    </div>
-                                    <div className="mt-3 flex items-center justify-end gap-1 text-xs text-zinc-400 group-hover:text-sky-200">টপিক খুলুন <ArrowRight size={14} className="transition-transform group-hover:translate-x-1"/></div>
-                                </Link>;
-                            })}
-                        </div>
-                    </section>
-                </> : null}
-        {showResetConfirm && <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-sm">
-            <section role="alertdialog" aria-modal="true" aria-labelledby="cq-reset-title" aria-describedby="cq-reset-description"
-                className="w-full max-w-md rounded-2xl border border-rose-300/20 bg-[#191a20] p-5 shadow-[0_24px_80px_rgba(0,0,0,.6)] sm:p-6">
-                <div className="flex items-start gap-3">
-                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-rose-300/20 bg-rose-300/[.08] text-rose-200"><AlertTriangle size={19}/></span>
+            <div className="mt-4 flex items-center justify-between gap-3 text-xs">
+              <span className="text-zinc-400">সম্পন্ন {formatBanglaNumber(completedUniqueQuestions)} / {formatBanglaNumber(totalUniqueQuestions)}</span>
+              <span className="bangla-digits font-semibold tabular-nums text-violet-100">{formatBanglaNumber(uniqueProgress)}%</span>
+            </div>
+            <div className="mt-2 h-2 overflow-hidden rounded-full bg-violet-950/80">
+              <div className="h-full rounded-full bg-gradient-to-r from-violet-500 via-fuchsia-400 to-pink-300 shadow-[0_0_12px_rgba(217,70,239,.35)] transition-[width] duration-700" style={{ width: `${uniqueProgress}%` }} />
+            </div>
+          </UniqueCard>
+          <section aria-label="CQ টপিক বেছে নিন" className="mb-6">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="font-semibold text-white">টপিক</h2>
+              <span className="text-xs text-zinc-500">{formatBanglaNumber(summary.topics.length)}টি</span>
+            </div>
+            <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+              {summary.topics.map((topic) => {
+                const total = Math.max(0, Number(topic.total_questions) || 0);
+                const completed = Math.min(total, Math.max(0, Number(topic.completed_questions_count) || 0));
+                const progress = total ? Math.round((completed / total) * 100) : 0;
+                return <Link key={topic.topic_id} href={`/academy/${subject}/${chapter}/cq/${encodeURIComponent(topic.topic_id)}?paper=${paper}`}
+                  className="group block w-full min-w-0 rounded-xl border border-white/10 bg-[#14161b] p-4 transition hover:border-sky-400/30 hover:bg-[#191c23]">
+                  <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
-                        <h2 id="cq-reset-title" className="font-semibold text-white">এই অধ্যায়ের অগ্রগতি রিসেট করবেন?</h2>
-                        <p id="cq-reset-description" className="mt-2 text-sm leading-6 text-zinc-400">এই অধ্যায়ের সম্পন্ন CQ-গুলো আবার বাকি হিসেবে দেখাবে। আপনার MCQ অগ্রগতিতে কোনো পরিবর্তন হবে না।</p>
+                      <h3 className="line-clamp-2 break-words font-semibold text-zinc-100">{topic.topic_name}</h3>
+                      <p className="mt-1 text-xs text-zinc-500">সম্পন্ন {formatBanglaNumber(completed)} / {formatBanglaNumber(total)}</p>
                     </div>
-                    <button type="button" onClick={() => setShowResetConfirm(false)} disabled={resetting} aria-label="বন্ধ করুন"
-                        className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/[.06] hover:text-white disabled:opacity-50"><X size={17}/></button>
-                </div>
-                {resetError && <p role="alert" className="mt-3 text-sm text-rose-300">রিসেট করা যায়নি। আবার চেষ্টা করুন।</p>}
-                <div className="mt-5 flex justify-end gap-2">
-                    <button type="button" onClick={() => setShowResetConfirm(false)} disabled={resetting}
-                        className="min-h-10 rounded-xl border border-white/10 px-4 text-sm font-medium text-zinc-300 transition hover:bg-white/[.05] disabled:opacity-50">বাতিল</button>
-                    <button type="button" onClick={resetProgress} disabled={resetting}
-                        className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-rose-300/25 bg-rose-400/[.12] px-4 text-sm font-semibold text-rose-100 transition hover:bg-rose-400/[.2] disabled:opacity-60">
-                        {resetting && <LoaderCircle size={15} className="animate-spin"/>}হ্যাঁ, রিসেট করো
-                    </button>
-                </div>
-            </section>
-        </div>}
-    </div>;
+                    <span className="shrink-0 text-xs font-semibold tabular-nums text-sky-300">{formatBanglaNumber(progress)}%</span>
+                  </div>
+                  <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/10">
+                    <div className="h-full rounded-full bg-gradient-to-r from-sky-500 to-cyan-300 transition-[width] duration-700" style={{ width: `${progress}%` }} />
+                  </div>
+                  <div className="mt-3 flex items-center justify-end gap-1 text-xs text-zinc-400 group-hover:text-sky-200">টপিক খুলুন <ArrowRight size={14} className="transition-transform group-hover:translate-x-1" /></div>
+                </Link>;
+              })}
+            </div>
+          </section>
+        </> : null}
+
+      {showResetConfirm && <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-sm">
+        <section role="alertdialog" aria-modal="true" aria-labelledby="cq-reset-title" aria-describedby="cq-reset-description"
+          className="w-full max-w-md rounded-2xl border border-rose-300/20 bg-[#191a20] p-5 shadow-[0_24px_80px_rgba(0,0,0,.6)] sm:p-6">
+          <div className="flex items-start gap-3">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-rose-300/20 bg-rose-300/[.08] text-rose-200"> <AlertTriangle size={19} /> </span>
+            <div className="min-w-0 flex-1">
+              <h2 id="cq-reset-title" className="font-semibold text-white">এই অধ্যায়ের অগ্রগতি রিসেট করবেন?</h2>
+              <p id="cq-reset-description" className="mt-2 text-sm leading-6 text-zinc-400">এই অধ্যায়ের সম্পন্ন CQ-গুলো আবার বাকি হিসেবে দেখাবে। আপনার MCQ অগ্রগতিতে কোনো পরিবর্তন হবে না।</p>
+            </div>
+            <button type="button" onClick={() => setShowResetConfirm(false)} disabled={resetting} aria-label="বন্ধ করুন"
+              className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/[.06] hover:text-white disabled:opacity-50"> <X size={17} /> </button>
+          </div>
+          {resetError && <p role="alert" className="mt-3 text-sm text-rose-300">রিসেট করা যায়নি। আবার চেষ্টা করুন।</p>}
+          <div className="mt-5 flex justify-end gap-2">
+            <button type="button" onClick={() => setShowResetConfirm(false)} disabled={resetting}
+              className="min-h-10 rounded-xl border border-white/10 px-4 text-sm font-medium text-zinc-300 transition hover:bg-white/[.05] disabled:opacity-50">বাতিল</button>
+            <button type="button" onClick={resetProgress} disabled={resetting}
+              className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-rose-300/25 bg-rose-400/[.12] px-4 text-sm font-semibold text-rose-100 transition hover:bg-rose-400/[.2] disabled:opacity-60">
+              {resetting && <LoaderCircle size={15} className="animate-spin" />}হ্যাঁ, রিসেট করো
+            </button>
+          </div>
+        </section>
+      </div>}
+    </div>
+  );
 }
 
 function SummaryCard({ label, value, tone }) {
-    const tones = {
-        sky: {
-            card: "border-sky-400/20 from-sky-500/[.16] via-[#14161b] to-cyan-500/[.08]",
-            value: "text-sky-200"
-        },
-        violet: {
-            card: "border-violet-400/20 from-violet-500/[.16] via-[#14161b] to-fuchsia-500/[.08]",
-            value: "text-violet-200"
-        },
-        emerald: {
-            card: "border-emerald-400/20 from-emerald-500/[.16] via-[#14161b] to-teal-500/[.08]",
-            value: "text-emerald-200"
-        }
-    };
-    const styles = tones[tone] || tones.sky;
-    return <div className={`min-w-0 rounded-xl border bg-gradient-to-br p-3 shadow-sm ${styles.card}`}>
-        <p className="truncate text-[10px] text-zinc-300 sm:text-xs">{label}</p>
-        <p className={`bangla-digits mt-1 text-base font-bold tabular-nums sm:text-lg ${styles.value}`}>{formatBanglaNumber(value || 0)}</p>
-    </div>;
+  const tones = {
+    sky: {
+      card: "border-sky-400/20 from-sky-500/[.16] via-[#14161b] to-cyan-500/[.08]",
+      value: "text-sky-200"
+    },
+    violet: {
+      card: "border-violet-400/20 from-violet-500/[.16] via-[#14161b] to-fuchsia-500/[.08]",
+      value: "text-violet-200"
+    },
+    emerald: {
+      card: "border-emerald-400/20 from-emerald-500/[.16] via-[#14161b] to-teal-500/[.08]",
+      value: "text-emerald-200"
+    }
+  };
+  const styles = tones[tone] || tones.sky;
+  return <div className={`min-w-0 rounded-xl border bg-gradient-to-br p-3 shadow-sm ${styles.card}`}>
+    <p className="truncate text-[10px] text-zinc-300 sm:text-xs">{label}</p>
+    <p className={`bangla-digits mt-1 text-base font-bold tabular-nums sm:text-lg ${styles.value}`}>{formatBanglaNumber(value || 0)}</p>
+  </div>;
 }

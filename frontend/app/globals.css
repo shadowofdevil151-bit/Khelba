@@ -45,6 +45,21 @@ select option { background: #242424; color: #e7edf7; }
 .chat-scroll::-webkit-scrollbar-track { background: transparent; }
 .chat-scroll::-webkit-scrollbar-thumb { background: rgba(153,170,200,.25); border: 2px solid transparent; border-radius: 999px; background-clip: padding-box; }
 .chat-scroll::-webkit-scrollbar-thumb:hover { background-color: rgba(153,170,200,.45); }
+.social-mobile-detail {
+    position: fixed;
+    top: var(--social-viewport-top, 0px);
+    right: 0;
+    bottom: auto;
+    left: 0;
+    height: var(--social-viewport-height, 100dvh);
+}
+@media (min-width: 768px) {
+    .social-mobile-detail { position: static; height: auto; }
+}
+@media (max-width: 767px) {
+    .chat-scroll { scrollbar-width: none; }
+    .chat-scroll::-webkit-scrollbar { display: none; }
+}
 @keyframes fire-flicker {
     0%, 100% { transform: translateY(0) rotate(-3deg) scale(1); filter: drop-shadow(0 0 10px rgba(249, 115, 22, .45)); }
     50% { transform: translateY(-4px) rotate(3deg) scale(1.08); filter: drop-shadow(0 0 21px rgba(249, 115, 22, .8)); }
@@ -158,8 +173,18 @@ select option { background: #242424; color: #e7edf7; }
 .dashboard-chart-bar { transform-origin: center bottom; animation: dashboard-bar-rise .8s cubic-bezier(.2,.8,.2,1) both; }
 .dashboard-chart-bar-mine { filter: drop-shadow(0 0 4px rgba(59, 130, 246, .2)); }
 .dashboard-chart-bar-leader { filter: drop-shadow(0 0 4px rgba(245, 158, 11, .12)); }
-.dashboard-leaderboard-row { animation: dashboard-rise-in .4s ease both; }
+.dashboard-leaderboard-row { animation: none; }
 .dashboard-leaderboard-row:hover .dashboard-leaderboard-avatar { transform: scale(1.06); }
+.dashboard-leaderboard-aura { overflow: visible; }
+
+.badge-aura--row[data-aura-row-animated="true"] .dashboard-leaderboard-avatar-shell::before { animation: aura-row-embers 2.8s ease-in-out infinite; }
+.badge-aura--row[data-aura-row-animated="true"] .dashboard-leaderboard-avatar-shell::after { animation: aura-row-embers 3.4s ease-in-out 700ms infinite; }
+
+@keyframes aura-row-embers {
+    0% { opacity: 0; transform: translateY(3px) scale(.8); }
+    35% { opacity: .8; }
+    100% { opacity: 0; transform: translateY(-9px) scale(1.1); }
+}
 .notes-subject-card { isolation: isolate; }
 .badge-aura {
     position: relative;
@@ -170,136 +195,204 @@ select option { background: #242424; color: #e7edf7; }
     border-radius: 9999px;
     vertical-align: middle;
 }
-.badge-aura__content { position: relative; z-index: 3; display: grid; width: 100%; height: 100%; place-items: stretch; }
+.badge-aura__content { 
+    position: relative; 
+    z-index: 20; /* Forces SVG above canvas */
+    display: grid; 
+    width: 100%; 
+    height: 100%; 
+    place-items: stretch; 
+    pointer-events: none; /* Let clicks pass through to the link */
+}
 .badge-aura--card { display: block; width: 100%; height: auto; border-radius: 1.75rem; }
 .badge-aura--card > .badge-aura__content { display: block; height: auto; }
-.badge-aura__glow {
+
+.badge-aura__canvas,
+.badge-aura__card-shape {
     position: absolute;
-    z-index: 0;
-    inset: -44%;
-    overflow: visible;
-    border-radius: 50%;
-    background: radial-gradient(ellipse, color-mix(in srgb, var(--aura-mid) 25%, transparent) 6%, color-mix(in srgb, var(--aura-edge) 24%, transparent) 42%, transparent 72%);
-    filter: drop-shadow(0 0 8px color-mix(in srgb, var(--aura-edge) 68%, transparent));
-    opacity: var(--aura-strength);
     pointer-events: none;
-    animation: aura-breathe var(--aura-pulse-duration) ease-in-out infinite;
 }
-.badge-aura__glow::before,
-.badge-aura__glow::after {
+.badge-aura__canvas {
+    z-index: 1; /* Puts canvas BEHIND the SVG */
+    inset: -72%;
+    width: 244%;
+    height: 244%;
+    pointer-events: none;
+}
+.badge-aura--card .badge-aura__glow { inset: -8%; border-radius: 2rem; }
+.badge-aura--card .badge-aura__canvas { inset: -12%; width: 124%; height: 124%; }
+.badge-aura--card .badge-aura__canvas--card { z-index: 4; }
+.badge-aura--king .badge-aura__glow::before {
     position: absolute;
+    inset: -24%;
+    background: repeating-conic-gradient(from 0deg, color-mix(in srgb, var(--aura-mid) 12%, transparent) 0deg 1deg, transparent 1deg 15deg);
+    opacity: .22;
+    content: "";
+    animation: aura-king-rays 4.8s ease-in-out infinite;
+}
+.badge-aura__rune-ring,
+.badge-aura__ground-ring {
+    position: absolute;
+    z-index: 1;
+    border: 1px solid color-mix(in srgb, var(--aura-mid) 32%, transparent);
+    border-radius: 50%;
+    pointer-events: none;
+}
+.badge-aura__rune-ring {
+    inset: -18%;
+    border-style: dashed;
+    opacity: .62;
+    animation: aura-ring-rotate 36s linear infinite;
+}
+.badge-aura__rune-ring::after {
+    position: absolute;
+    top: 7%;
+    right: 12%;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--aura-core);
+    content: "";
+}
+.badge-aura__ground-ring {
+    inset: -17%;
+    opacity: 0;
+    animation: aura-ground-ring 5s ease-out infinite;
+}
+.badge-aura__eye-effects {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+.badge-aura__eye-effects::before,
+.badge-aura__eye-effects::after {
+    position: absolute;
+    top: var(--aura-figure-eye-line-pct);
+    width: 12%;
+    height: 2%;
+    border-radius: 50%;
+    background: radial-gradient(ellipse, var(--aura-core), transparent 78%);
+    opacity: .24;
+    content: "";
+}
+.badge-aura__eye-effects::before { left: 25%; }
+.badge-aura__eye-effects::after { right: 25%; }
+.badge-aura__scan-line {
+    position: absolute;
+    top: var(--aura-figure-eye-line-pct);
+    left: 18%;
+    width: 64%;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--aura-mid), var(--aura-core), var(--aura-mid), transparent);
+    opacity: .56;
+    animation: aura-eye-scan 3.8s ease-in-out infinite alternate;
+}
+.badge-aura--deadEye[data-aura-bolt-pulse="true"] .badge-aura__eye-effects::before,
+.badge-aura--deadEye[data-aura-bolt-pulse="true"] .badge-aura__eye-effects::after {
+    animation: aura-eye-flash 160ms steps(2, end);
+}
+.badge-aura--deadEye[data-aura-bolt-pulse="true"] .badge-aura__scan-line { animation: aura-eye-flash 160ms steps(2, end); }
+.badge-aura__card-shape {
+    z-index: 5;
+    inset: -1.5%;
+    width: 103%;
+    height: 103%;
+    opacity: .72;
+    animation: aura-card-trace 4.6s ease-in-out infinite alternate;
+}
+.badge-aura--card .badge-aura__content { position: relative; z-index: 3; }
+.badge-aura:not(.badge-aura--row):not(.badge-aura--card)::after {
+    position: absolute;
+    z-index: 4;
+    inset: -4%;
+    border: 1px solid transparent;
+    border-radius: inherit;
+    background: conic-gradient(from 0deg, transparent 0 22%, color-mix(in srgb, var(--aura-edge) 70%, transparent) 34%, var(--aura-core) 42%, color-mix(in srgb, var(--aura-mid) 72%, transparent) 52%, transparent 68% 100%) border-box;
+    mask: linear-gradient(#000 0 0) padding-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    content: "";
+    pointer-events: none;
+    animation: aura-ring-rotate 12s linear infinite;
+}
+.badge-aura--row {
+    display: block;
+    width: 100%;
+    overflow: visible;
+    border-radius: 0;
+}
+.badge-aura--row > .badge-aura__content { display: block; height: auto; }
+.badge-aura--row .badge-aura__glow {
+    inset: -20% auto -20% 2.2rem;
+    width: 4rem;
+    height: 140%;
+}
+.badge-aura--row::before,
+.badge-aura--row::after {
+    position: absolute;
+    z-index: 1;
     content: "";
     pointer-events: none;
 }
-.badge-aura__glow::before {
-    inset: 20%;
-    border-radius: 50%;
-    background: radial-gradient(ellipse, color-mix(in srgb, var(--aura-core) 32%, transparent), color-mix(in srgb, var(--aura-mid) 22%, transparent) 46%, transparent 74%);
-    filter: blur(5px);
+.badge-aura--row::before {
+    inset: 0 auto 0 0;
+    width: 2px;
+    background: linear-gradient(transparent, var(--aura-mid) 35%, var(--aura-core) 50%, var(--aura-mid) 68%, transparent);
+    opacity: .65;
 }
-.badge-aura__glow::after {
-    inset: 5% 12%;
-    border-radius: 48% 52% 38% 62%;
-    background:
-        radial-gradient(ellipse at 18% 72%, color-mix(in srgb, var(--aura-edge) 47%, transparent), transparent 46%),
-        radial-gradient(ellipse at 80% 64%, color-mix(in srgb, var(--aura-mid) 43%, transparent), transparent 49%);
-    filter: blur(2px);
-    opacity: .82;
-    animation: aura-flame-breathe calc(var(--aura-pulse-duration) * .82) ease-in-out infinite alternate;
+.badge-aura--row::after {
+    inset: 0;
+    background: linear-gradient(105deg, transparent 28%, color-mix(in srgb, var(--aura-mid) 15%, transparent) 48%, color-mix(in srgb, var(--aura-core) 10%, transparent) 52%, transparent 70%);
+    opacity: 0;
+    transform: translateX(-110%);
 }
-.badge-aura__canvas,
-.badge-aura__shape {
-    position: absolute;
-    z-index: 1;
-    inset: -42%;
-    width: 184%;
-    height: 184%;
-    overflow: visible;
-    pointer-events: none;
-    mix-blend-mode: screen;
+.badge-aura[data-aura-row-animated="true"]::after { animation: aura-row-shimmer 5.2s ease-in-out var(--aura-row-delay, 0ms) infinite; }
+.badge-aura--row:hover::before { opacity: 1; }
+.badge-aura--row:hover .dashboard-leaderboard-avatar-shell::before,
+.badge-aura--row:hover .dashboard-leaderboard-avatar-shell::after { animation-duration: 1.8s; }
+.badge-aura[data-aura-bolt-pulse="true"] .badge-aura__glow { animation: aura-bolt-glow 240ms ease-out; }
+.badge-aura[data-aura-visible="false"] *,
+.badge-aura[data-aura-visible="false"]::before,
+.badge-aura[data-aura-visible="false"]::after { animation-play-state: paused !important; }
+.badge-aura[data-aura-quality="static"] .badge-aura__canvas { display: none; }
+.badge-aura[data-aura-quality="static"] .badge-aura__glow,
+.badge-aura[data-aura-quality="static"] .badge-aura__rune-ring,
+.badge-aura[data-aura-quality="static"] .badge-aura__ground-ring,
+.badge-aura[data-aura-quality="static"] .badge-aura__scan-line,
+.badge-aura[data-aura-quality="static"] .badge-aura__glow::before,
+.badge-aura[data-aura-quality="static"]::after { animation: none; }
+.badge-aura[data-aura-motion="reduced"] .badge-aura__glow,
+.badge-aura[data-aura-motion="reduced"] .badge-aura__card-shape,
+.badge-aura[data-aura-motion="reduced"] .badge-aura__rune-ring,
+.badge-aura[data-aura-motion="reduced"] .badge-aura__ground-ring,
+.badge-aura[data-aura-motion="reduced"] .badge-aura__scan-line,
+.badge-aura[data-aura-motion="reduced"] .badge-aura__glow::before,
+.badge-aura[data-aura-motion="reduced"]::after,
+.badge-aura[data-aura-motion="reduced"]::before { animation: none; }
+.badge-aura[data-aura-motion="reduced"] .badge-aura__glow { opacity: .82; }
+@keyframes aura-ring-rotate { to { transform: rotate(360deg); } }
+@keyframes aura-eye-scan { from { transform: translateY(-30%); opacity: .2; } to { transform: translateY(30%); opacity: .8; } }
+@keyframes aura-eye-flash { 0%, 100% { opacity: .2; } 35% { opacity: 1; } }
+@keyframes aura-bolt-glow { 0%, 100% { opacity: var(--aura-strength); } 30% { opacity: 1; } }
+@keyframes aura-killer-jitter { 0%, 100% { transform: translateX(0) scale(1); } 25% { transform: translateX(-.35%) scale(1.01); } 75% { transform: translateX(.35%) scale(1.015); } }
+@keyframes aura-king-rays { 0%, 100% { opacity: .14; } 50% { opacity: .34; } }
+@keyframes aura-ground-ring { 0%, 100% { opacity: 0; } 18% { opacity: .68; } 72% { opacity: .12; } }
+@keyframes aura-row-shimmer {
+    0%, 12% { opacity: 0; transform: translateX(-110%); }
+    22% { opacity: .7; }
+    36%, 100% { opacity: 0; transform: translateX(110%); }
 }
-.badge-aura__canvas { display: block; }
-.badge-aura__sparks { z-index: 2; }
-.badge-aura__shape { opacity: .96; }
-.badge-aura__card-shape {
-    position: absolute;
-    z-index: 1;
-    inset: -5%;
-    width: 110%;
-    height: 110%;
-    overflow: visible;
-    pointer-events: none;
-    mix-blend-mode: screen;
-    opacity: .92;
-    animation: aura-card-float 3.6s ease-in-out infinite alternate;
-}
-.badge-aura__card-outline { stroke-dasharray: 2 12; animation: aura-card-outline 14s linear infinite; }
-.badge-aura__card-trace { stroke-dasharray: 80 20; animation: aura-card-trace 12s linear infinite; }
-.badge-aura__card-detail { transform-box: fill-box; transform-origin: center; animation: aura-card-detail 3.2s ease-in-out infinite alternate; }
-.badge-aura--card .badge-aura__glow { inset: -9%; border-radius: 2rem; }
-.badge-aura--card .badge-aura__canvas { inset: -12%; width: 124%; height: 124%; }
-.badge-aura__shape-rotor { transform-box: fill-box; transform-origin: center; }
-.badge-aura__shape-fragments { animation: aura-fragments 4s ease-in-out infinite alternate; }
-.badge-aura__shape--architect .badge-aura__shape-rotor { animation: aura-rotate 48s linear infinite; }
-.badge-aura--king .badge-aura__glow::after { inset: -4% 12% 18%; }
-.badge-aura__king-crown { animation: aura-crown-pulse 3.2s ease-in-out infinite; }
-.badge-aura--killer .badge-aura__dragon-outline {
-    stroke-dasharray: 220;
-    stroke-dashoffset: 220;
-    animation: aura-dragon-draw 5.2s ease-in-out infinite, aura-aggressive-flicker 1.5s steps(2, end) infinite;
-}
-.badge-aura__dragon-ribbon { stroke-dasharray: 110 18; animation: aura-ribbon 7s linear infinite; }
-.badge-aura--deadEye .badge-aura__eagle-eyes { animation: aura-eye-blink 7.5s ease-in-out infinite; }
-.badge-aura__scan-line { animation: aura-scan 3.8s ease-in-out infinite alternate; }
-.badge-aura__cracked-ground { animation: aura-ground-pulse 3.6s ease-in-out infinite; }
-.badge-aura[data-aura-visible="false"] .badge-aura__glow,
-.badge-aura[data-aura-visible="false"] .badge-aura__glow::after,
-.badge-aura[data-aura-visible="false"] .badge-aura__shape,
-.badge-aura[data-aura-visible="false"] .badge-aura__shape *,
-.badge-aura[data-aura-visible="false"] .badge-aura__card-shape {
-    animation-play-state: paused;
-}
-.badge-aura[data-aura-quality="0"] .badge-aura__canvas,
-.badge-aura[data-aura-quality="0"] .badge-aura__shape,
-.badge-aura[data-aura-quality="0"] .badge-aura__card-shape { display: none; }
-@keyframes aura-breathe {
-    0%, 100% { transform: scale(.93); }
-    50% { transform: scale(1.09); }
-}
-@keyframes aura-flame-breathe {
-    from { transform: scale(.91) skewX(-2deg); }
-    to { transform: scale(1.08) skewX(2deg); }
-}
-@keyframes aura-rotate { to { transform: rotate(360deg); } }
-@keyframes aura-fragments { from { transform: translateY(3px); opacity: .68; } to { transform: translateY(-4px); opacity: 1; } }
-@keyframes aura-crown-pulse { 50% { filter: brightness(1.3) drop-shadow(0 0 7px var(--aura-mid)); } }
-@keyframes aura-dragon-draw { 0%, 10%, 100% { stroke-dashoffset: 220; } 48%, 62% { stroke-dashoffset: 0; } }
-@keyframes aura-aggressive-flicker { 50% { opacity: .56; } }
-@keyframes aura-ribbon { to { stroke-dashoffset: -256; } }
-@keyframes aura-scan { from { transform: translateY(-7px); opacity: .25; } to { transform: translateY(8px); opacity: .9; } }
-@keyframes aura-eye-blink { 0%, 40%, 44%, 100% { transform: scaleY(1); } 42% { transform: scaleY(.1); } }
-@keyframes aura-ground-pulse { 50% { filter: brightness(1.4) drop-shadow(0 0 5px var(--aura-mid)); } }
-@keyframes aura-card-float { from { transform: translateY(2px); opacity: .72; } to { transform: translateY(-2px); opacity: 1; } }
-@keyframes aura-card-detail { from { transform: translateY(1px); opacity: .72; } to { transform: translateY(-2px); opacity: 1; } }
-@keyframes aura-card-outline { to { stroke-dashoffset: -1680px; } }
-@keyframes aura-card-trace { to { stroke-dashoffset: -1000px; } }
+@keyframes aura-card-trace { from { opacity: .48; } to { opacity: .92; } }
 @media (prefers-reduced-motion: reduce) {
     .badge-aura__glow,
-    .badge-aura__glow::after { animation: none; }
-    .badge-aura__canvas,
-    .badge-aura__shape,
-    .badge-aura__card-shape { display: none; }
-    .badge-aura__shape-rotor,
-    .badge-aura__shape-fragments,
-    .badge-aura__king-crown,
-    .badge-aura__dragon-outline,
-    .badge-aura__dragon-ribbon,
-    .badge-aura__eagle-eyes,
+    .badge-aura__rune-ring,
+    .badge-aura__ground-ring,
     .badge-aura__scan-line,
-    .badge-aura__cracked-ground,
-    .badge-aura__card-outline,
-    .badge-aura__card-trace,
-    .badge-aura__card-detail { animation: none; }
+    .badge-aura__glow::before,
+    .badge-aura__card-shape,
+    .badge-aura:not(.badge-aura--row):not(.badge-aura--card)::after,
+    .badge-aura--row::after { animation: none !important; }
+    .badge-aura__glow { opacity: .82; }
+    .badge-aura__canvas { display: none; }
 }
 .aura-settings-card {
     position: relative;
@@ -648,7 +741,7 @@ select option { background: #242424; color: #e7edf7; }
            shadow-[inset_3px_0_0_0_rgb(56_189_248_/_0.85)];
 }
 .social-tab {
-    @apply flex-1 rounded-lg px-2 py-2 text-xs font-semibold
+    @apply relative flex-1 rounded-lg px-2 py-2 text-xs font-semibold
            transition-all duration-150
            focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2;
 }
@@ -816,4 +909,79 @@ body[data-battle-focus="true"] .app-main > div {
     .academy-subject-card .lucide-book-open {
         display: none !important;
     }
+}
+
+/* Makes the badge SVG look like it's glowing from the inside out */
+.badge-aura__content img {
+    filter: drop-shadow(0 0 12px var(--aura-mid)) drop-shadow(0 8px 12px rgba(0,0,0,0.8));
+    transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1); /* Bouncy hover effect */
+}
+
+.badge-aura:hover .badge-aura__content img {
+    transform: scale(1.45); /* Popping out even more on hover */
+}
+
+/* ══════════════════════════════════════════════════════════════
+   PLASMA AURA (Goku / Susanoo Style)
+   ══════════════════════════════════════════════════════════════ */
+
+/* 1. The massive CSS Base Glow (Layer 1) */
+.badge-aura::before {
+    content: "";
+    position: absolute;
+    /* Covers a massive area around the badge */
+    inset: -60%;
+    border-radius: 50%;
+    /* Uses the core and mid colors for a blinding center */
+    background: radial-gradient(circle, var(--aura-core) 0%, var(--aura-mid) 30%, transparent 70%);
+    filter: blur(24px);
+    opacity: 0.6;
+    z-index: 0;
+    pointer-events: none;
+    animation: plasma-pulse 1.5s ease-in-out infinite alternate;
+}
+
+/* Aggressive breathing/pulsing */
+@keyframes plasma-pulse {
+    0% { transform: scale(0.8); opacity: 0.4; filter: blur(20px); }
+    100% { transform: scale(1.15); opacity: 0.8; filter: blur(30px); }
+}
+
+/* 1. The massive CSS Base Glow (Layer 1) */
+.badge-aura::before {
+    content: "";
+    position: absolute;
+    /* TIGHTENED: Was -60% */
+    inset: -35%; 
+    border-radius: 50%;
+    background: radial-gradient(circle, var(--aura-core) 0%, var(--aura-mid) 30%, transparent 70%);
+    /* TIGHTENED: Was blur(24px) */
+    filter: blur(16px); 
+    opacity: 0.6;
+    z-index: 0;
+    pointer-events: none;
+    animation: plasma-pulse 1.5s ease-in-out infinite alternate;
+}
+
+/* Aggressive breathing/pulsing */
+@keyframes plasma-pulse {
+    0% { transform: scale(0.85); opacity: 0.4; filter: blur(14px); }
+    100% { transform: scale(1.05); opacity: 0.8; filter: blur(20px); }
+}
+
+/* Ensure the canvas is behind the SVG and TIGHTENED */
+/* Ensure the canvas is behind the SVG and TIGHTENED */
+/* Ensure the canvas is behind the SVG and TIGHTENED */
+.badge-aura__canvas {
+    z-index: 1; 
+    pointer-events: none;
+    /* Make the canvas larger to give the fire more room to fade */
+    inset: -50%;
+    width: 200%;
+    height: 200%;
+    mix-blend-mode: plus-lighter; 
+    
+    /* THE MAGIC FIX: Fades the edges of the canvas to transparent, killing the box */
+    -webkit-mask-image: radial-gradient(circle, black 30%, transparent 70%);
+    mask-image: radial-gradient(circle, black 30%, transparent 70%);
 }

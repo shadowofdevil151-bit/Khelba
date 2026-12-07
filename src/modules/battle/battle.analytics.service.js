@@ -30,7 +30,7 @@ export const BattleAnalyticsService = {
                     .filter((id) => id && id !== userKey))];
                 const opponents = opponentIds.length
                     ? await User.find({ _id: { $in: opponentIds }, status: "ACTIVE" })
-                        .select("_id username avatar")
+                        .select("_id username avatar avatarDisplay badgeAuraEnabled")
                         .lean()
                     : [];
                 const opponentsWithBadges = await attachBadgesToUsers(opponents);

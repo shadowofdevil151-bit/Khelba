@@ -89,20 +89,21 @@ const removeFriendRelation = async (ownerId, otherId, session) => {
 
 const ensureUser = async (id) => {
     if (!mongoose.isValidObjectId(id)) throw new ApiError(400, "User id is invalid.");
-    const user = await User.findById(id).select("_id username usernameChangedAt email avatar profile friends");
+    const user = await User.findById(id).select("_id username usernameChangedAt email avatar avatarDisplay badgeAuraEnabled profile friends");
     if (!user) throw new ApiError(404, "User not found.");
     return user;
 };
 
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-const validProfile = ({ institution, bio, gender, education_level, education_year, education_stream }, currentLevel = "HSC") => {
+const validProfile = ({ institution, bio, gender, education_level, education_year, education_stream, avatarDisplay }, currentLevel = "HSC") => {
     if (education_level !== undefined && !["SSC", "HSC", "SCHOOL"].includes(education_level)) throw new ApiError(400, "Invalid education level.");
     if (education_stream !== undefined && !["SCIENCE", "ARTS", "COMMERCE"].includes(education_stream)) throw new ApiError(400, "Invalid education stream.");
+    if (avatarDisplay !== undefined && !["profile", "badge"].includes(avatarDisplay)) throw new ApiError(400, "Invalid avatar display preference.");
     const year = education_year === undefined ? undefined : Number(education_year);
     const max = (education_level || currentLevel) === "SCHOOL" ? 8 : 2;
     if (year !== undefined && (!Number.isInteger(year) || year < 1 || year > max)) throw new ApiError(400, "Invalid education year.");
-    return Object.fromEntries(Object.entries({ institution, bio, gender, education_level, education_year: year, education_stream })
+    return Object.fromEntries(Object.entries({ institution, bio, gender, education_level, education_year: year, education_stream, avatarDisplay })
         .filter(([, value]) => value !== undefined));
 };
 
@@ -114,7 +115,7 @@ export const UserService = {
             async () => {
                 if (!mongoose.isValidObjectId(userId)) throw new ApiError(400, "User id is invalid.");
                 const user = await User.findById(userId)
-                    .select("_id username usernameChangedAt email avatar profile role tier")
+                    .select("_id username usernameChangedAt email avatar avatarDisplay badgeAuraEnabled profile role tier")
                     .lean();
                 if (!user) throw new ApiError(404, "User not found.");
                 const [badgeMap, report] = await Promise.all([
@@ -147,7 +148,7 @@ export const UserService = {
     async publicProfile(userId, viewerId = null) {
         if (!mongoose.isValidObjectId(userId)) throw new ApiError(400, "User id is invalid.");
         const user = await User.findOne({ _id: userId, status: "ACTIVE" })
-            .select("_id username avatar profile createdAt friends")
+            .select("_id username avatar avatarDisplay badgeAuraEnabled profile createdAt friends")
             .lean();
         if (!user) throw new ApiError(404, "User not found.");
         const { friends: targetFriends = [], ...publicUser } = user;
@@ -195,7 +196,7 @@ export const UserService = {
         const user = await ensureUser(userId);
         const ids = uniqueFriendIds(user.friends).filter((id) => mongoose.isValidObjectId(id));
         const profiles = await User.find({ _id: { $in: ids }, status: "ACTIVE" })
-            .select("_id username avatar profile")
+            .select("_id username avatar avatarDisplay badgeAuraEnabled profile")
             .lean();
         const byId = new Map(profiles.map((item) => [String(item._id), item]));
         const reverseRelations = await User.find(
@@ -212,6 +213,8 @@ export const UserService = {
                 ...item.toObject(),
                 _id: otherId,
                 user: otherId,
+                avatarDisplay: profile?.avatarDisplay || "profile",
+                badgeAuraEnabled: profile?.badgeAuraEnabled !== false,
                 status: status.relationStatus === "accepted"
                     ? "accepted"
                     : status.relationStatus === "requested"
@@ -226,7 +229,14 @@ export const UserService = {
                         : item.requestedBy,
                 updatedAt: status.requestSentAt || item.updatedAt,
                 profile: profile
-                    ? { _id: profile._id, username: profile.username, avatar: profile.avatar, profile: profile.profile }
+                    ? {
+                        _id: profile._id,
+                        username: profile.username,
+                        avatar: profile.avatar,
+                        avatarDisplay: profile.avatarDisplay || "profile",
+                        badgeAuraEnabled: profile.badgeAuraEnabled !== false,
+                        profile: profile.profile
+                    }
                     : null
             };
         });
@@ -244,7 +254,7 @@ export const UserService = {
             status: "ACTIVE",
             username: { $regex: `^${escapeRegex(search)}` }
         })
-            .select("_id username avatar profile")
+            .select("_id username avatar avatarDisplay badgeAuraEnabled profile")
             .sort({ username: 1 })
             .limit(20)
             .lean();
@@ -314,7 +324,11 @@ export const UserService = {
         const previousAvatar = avatar ? user.avatar?.publicId : null;
         if (avatar) user.set("avatar", avatar);
         for (const [key, value] of Object.entries(updates)) {
-            if (key !== "avatar") user.set(`profile.${key}`, value);
+            if (key === "avatarDisplay") {
+                user.set(key, value);
+                user.set("badgeAuraEnabled", value === "badge");
+            }
+            else user.set(`profile.${key}`, value);
         }
         try {
             await user.save();
@@ -328,8 +342,30 @@ export const UserService = {
         
         // 🚀 INVALIDATION
         await safeDel(CACHE_KEYS.USER_PROFILE(userId));
+        await safeDel(CACHE_KEYS.AUTH_USER(userId));
         
         return user;
+    },
+    async updateAura(userId, auraEnabled) {
+        if (typeof auraEnabled !== "boolean") {
+            throw new ApiError(400, "Aura preference must be a boolean.");
+        }
+        const user = await ensureUser(userId);
+        user.set("badgeAuraEnabled", auraEnabled);
+        user.set("avatarDisplay", auraEnabled ? "badge" : "profile");
+        await user.save();
+        await Promise.all([
+            safeDel(CACHE_KEYS.USER_PROFILE(userId)),
+            safeDel(CACHE_KEYS.AUTH_USER(userId)),
+            safeDel(CACHE_KEYS.BATTLE_ANALYTICS(userId)),
+            ...Array.from({ length: 10 }, (_, index) =>
+                safeDel(CACHE_KEYS.LEADERBOARD_TOP(index + 1))
+            )
+        ]);
+        return {
+            badgeAuraEnabled: user.badgeAuraEnabled,
+            avatarDisplay: user.avatarDisplay
+        };
     },
     async requestFriend(userId, targetId) {
         if (String(userId) === String(targetId)) throw new ApiError(400, "You cannot add yourself.");

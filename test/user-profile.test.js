@@ -21,3 +21,16 @@ test("education stream accepts only supported values", async () => {
 
     await assert.rejects(user.validate(), (error) => Boolean(error.errors["profile.education_stream"]));
 });
+
+test("badge avatar preferences default safely and accept only supported modes", async () => {
+    const user = new User({
+        username: "badge-avatar-preference-test",
+        email: "badge-avatar-preference-test@example.test"
+    });
+
+    assert.equal(user.avatarDisplay, "profile");
+    assert.equal(user.badgeAuraEnabled, true);
+
+    user.avatarDisplay = "external-url";
+    await assert.rejects(user.validate(), (error) => Boolean(error.errors.avatarDisplay));
+});

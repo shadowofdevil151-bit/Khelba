@@ -7,5 +7,6 @@ export const connectSocket = (namespace, options = {}) => io(`${API_ORIGIN}${nam
         const extraAuth = typeof options.auth === "function" ? options.auth() : options.auth;
         callback({ accessToken: tokenStore.get(), ...(extraAuth || {}) });
     },
+    tryAllTransports: true,
     transports: ["websocket", "polling"],
 });

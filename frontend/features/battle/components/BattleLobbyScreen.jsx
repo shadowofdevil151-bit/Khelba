@@ -3,7 +3,7 @@ import { ArrowLeft, BookOpen, Check, Coins, Crown, History, LoaderCircle, Refres
 import SubjectArtwork from "@/features/academy/components/SubjectArtwork";
 import BadgeAura from "@/components/BadgeAura";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
-import { getPlayerBadgeInfo } from "@/features/badges/aura/auraTypes";
+import { getBadgePortraitUrl, getPlayerBadgeInfo } from "@/features/badges/aura/auraTypes";
 
 const BANGLA_SECTIONS = [
     { id: "prose", name: "গদ্য" },
@@ -19,8 +19,8 @@ function formatBattleHistoryDate(value) {
 }
 
 function LobbyPlayerAvatar({ player }) {
-    const avatar = player?.avatar_url || player?.avatar?.url || player?.avatar || player?.avatarUrl || player?.profileImage || player?.image?.url || "/avatar-placeholder.png";
-    return <BadgeAura {...getPlayerBadgeInfo(player)} size="sm" className="h-7 w-7 shrink-0">
+    const avatar = getBadgePortraitUrl(player) || player?.avatar_url || player?.avatar?.url || player?.avatar || player?.avatarUrl || player?.profileImage || player?.image?.url || "/avatar-placeholder.png";
+    return <BadgeAura {...getPlayerBadgeInfo(player)} size="sm" variant="figure" className="h-7 w-7 shrink-0">
         <img src={avatar} alt="" className="h-7 w-7 rounded-full border border-white/20 object-cover"/>
     </BadgeAura>;
 }

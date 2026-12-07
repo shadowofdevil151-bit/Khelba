@@ -1,97 +1,111 @@
 export const AURA_SIZES = Object.freeze({
-    sm: Object.freeze({ particleScale: 0.42, maxParticles: 28 }),
-    md: Object.freeze({ particleScale: 0.72, maxParticles: 58 }),
-    lg: Object.freeze({ particleScale: 1, maxParticles: 92 })
+    sm: Object.freeze({ particleScale: 0.38, maxParticles: 22 }),
+    md: Object.freeze({ particleScale: 0.68, maxParticles: 48 }),
+    lg: Object.freeze({ particleScale: 1, maxParticles: 76 })
 });
 
 export const AURA_PROFILES = Object.freeze({
     architect: Object.freeze({
         id: "architect",
         tier: 5,
-        colors: Object.freeze({ core: "#fffbe9", mid: "#f5dda0", edge: "#a784ff", smoke: "#514072" }),
+        colors: Object.freeze({ core: "#ead4ff", mid: "#a855f7", edge: "#702dae", smoke: "#32194a" }),
         spread: 0.82,
-        particleCount: 112,
+        particleCount: 90,
         riseSpeed: 0.48,
         flicker: 0.34,
-        pulseSpeed: 0.72,
-        blendMode: "screen",
-        smokeRatio: 0.08,
-        sparkCount: 38,
-        sparkDirection: "rise",
-        glowStrength: 1,
-        shape: "architect",
-        layers: Object.freeze({ flames: true, glow: true, shape: true, sparks: true })
-    }),
-    king: Object.freeze({
-        id: "king",
-        tier: 4,
-        colors: Object.freeze({ core: "#fff5c3", mid: "#f4bd45", edge: "#bb2639", smoke: "#171015" }),
-        spread: 0.69,
-        particleCount: 94,
-        riseSpeed: 0.57,
-        flicker: 0.58,
-        pulseSpeed: 0.64,
-        blendMode: "screen",
-        smokeRatio: 0.24,
-        sparkCount: 31,
-        sparkDirection: "rise",
-        glowStrength: 0.9,
-        shape: "king",
-        layers: Object.freeze({ flames: true, glow: true, shape: true, sparks: true })
-    }),
-    killer: Object.freeze({
-        id: "killer",
-        tier: 3,
-        colors: Object.freeze({ core: "#fff0ed", mid: "#ef334e", edge: "#690e20", smoke: "#0b090d" }),
-        spread: 0.66,
-        particleCount: 82,
-        riseSpeed: 0.92,
-        flicker: 1,
-        pulseSpeed: 1.18,
-        blendMode: "screen",
-        smokeRatio: 0.14,
-        sparkCount: 30,
-        sparkDirection: "both",
-        glowStrength: 0.84,
-        shape: "killer",
-        layers: Object.freeze({ flames: true, glow: true, shape: true, sparks: true })
+        pulseSpeed: 0.58,
+        smokeRatio: 0.06,
+        sparkCount: 26,
+        sparkDirection: "orbit",
+        glowStrength: 0.76,
+        boltInterval: [2600, 4800],
+        boltStyle: "arc",
+        layers: Object.freeze({ flames: true, glow: true, sparks: true, bolts: true })
     }),
     deadEye: Object.freeze({
         id: "deadEye",
         tier: 2,
-        colors: Object.freeze({ core: "#f0ffff", mid: "#69f1e7", edge: "#087f9b", smoke: "#073b48" }),
+        // CHANGED: Now matches the green toxic theme of the SVG
+        colors: Object.freeze({ core: "#d9ffd9", mid: "#22c55e", edge: "#15803d", smoke: "#144e1b" }),
         spread: 0.48,
-        particleCount: 58,
+        particleCount: 48,
         riseSpeed: 0.46,
-        flicker: 0.22,
-        pulseSpeed: 0.48,
-        blendMode: "screen",
+        flicker: 0.18,
+        pulseSpeed: 0.42,
         smokeRatio: 0,
-        sparkCount: 24,
+        sparkCount: 16,
         sparkDirection: "inward",
-        glowStrength: 0.72,
-        shape: "deadEye",
-        layers: Object.freeze({ flames: true, glow: true, shape: true, sparks: true })
+        glowStrength: 0.62,
+        boltInterval: [1900, 3600],
+        boltStyle: "converge",
+        layers: Object.freeze({ flames: true, glow: true, sparks: true, bolts: true })
+    }),
+    killer: Object.freeze({
+        id: "killer",
+        tier: 3,
+        colors: Object.freeze({ core: "#ffb9c0", mid: "#ff2436", edge: "#a91b2b", smoke: "#45151d" }),
+        spread: 0.66,
+        particleCount: 70,
+        riseSpeed: 0.92,
+        flicker: 0.9,
+        pulseSpeed: 1.08,
+        smokeRatio: 0.12,
+        sparkCount: 22,
+        sparkDirection: "both",
+        glowStrength: 0.7,
+        boltInterval: [1200, 2300],
+        boltStyle: "slash",
+        layers: Object.freeze({ flames: true, glow: true, sparks: true, bolts: true })
+    }),
+    king: Object.freeze({
+        id: "king",
+        tier: 4,
+        colors: Object.freeze({ core: "#fff1a8", mid: "#facc15", edge: "#a8840c", smoke: "#45370e" }),
+        spread: 0.69,
+        particleCount: 76,
+        riseSpeed: 0.57,
+        flicker: 0.48,
+        pulseSpeed: 0.56,
+        smokeRatio: 0.18,
+        sparkCount: 24,
+        sparkDirection: "rise",
+        glowStrength: 0.74,
+        boltInterval: [2500, 4200],
+        boltStyle: "rising",
+        layers: Object.freeze({ flames: true, glow: true, sparks: true, bolts: true })
     }),
     titan: Object.freeze({
         id: "titan",
         tier: 1,
-        colors: Object.freeze({ core: "#fff0ae", mid: "#ef812e", edge: "#633018", smoke: "#26170e" }),
+        colors: Object.freeze({ core: "#ffd0a6", mid: "#f97316", edge: "#a84d13", smoke: "#44270f" }),
         spread: 0.4,
-        particleCount: 48,
+        particleCount: 40,
         riseSpeed: 0.3,
-        flicker: 0.3,
-        pulseSpeed: 0.42,
-        blendMode: "screen",
-        smokeRatio: 0.18,
-        sparkCount: 17,
+        flicker: 0.24,
+        pulseSpeed: 0.36,
+        smokeRatio: 0.16,
+        sparkCount: 14,
         sparkDirection: "rise",
-        glowStrength: 0.62,
-        shape: "titan",
-        layers: Object.freeze({ flames: true, glow: true, shape: true, sparks: true })
+        glowStrength: 0.55,
+        boltInterval: [4200, 7000],
+        boltStyle: "heavy",
+        layers: Object.freeze({ flames: true, glow: true, sparks: true, bolts: true })
     })
 });
 
 export function getAuraProfile(badge) {
     return AURA_PROFILES[badge] || null;
+}
+
+export function getAuraLayerProfile(profile, element) {
+    const styles = getComputedStyle(element);
+    return {
+        ...profile,
+        colors: {
+            core: styles.getPropertyValue("--aura-core").trim() || profile.colors.core,
+            mid: styles.getPropertyValue("--aura-mid").trim() || profile.colors.mid,
+            edge: styles.getPropertyValue("--aura-edge").trim() || profile.colors.edge,
+            smoke: styles.getPropertyValue("--aura-smoke").trim() || profile.colors.smoke
+        }
+    };
 }

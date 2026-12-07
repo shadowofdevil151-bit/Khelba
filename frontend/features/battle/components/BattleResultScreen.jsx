@@ -1,7 +1,7 @@
 import { ArrowLeft, Check, Coins, Crown, Sparkles, Swords, Target, Trophy, UserPlus, X } from "lucide-react";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
 import BadgeAura from "@/components/BadgeAura";
-import { getPlayerBadgeInfo } from "@/features/badges/aura/auraTypes";
+import { getBadgePortraitUrl, getPlayerBadgeInfo } from "@/features/badges/aura/auraTypes";
 
 export default function BattleResultScreen({
     error,
@@ -50,14 +50,14 @@ export default function BattleResultScreen({
 
             <div className="relative mt-3 grid grid-cols-2 gap-2 sm:mt-5 sm:gap-4">
                 {[{ player: ownPlayer, score: myScore, own: true, winner: won }, { player: opponent, score: rivalScore, own: false, winner: !draw && !won }].map(({ player, score, own, winner }) => {
-                    const avatar = player?.avatar_url || player?.avatar?.url || player?.avatar || "";
+                    const avatar = getBadgePortraitUrl(player) || player?.avatar_url || player?.avatar?.url || player?.avatar || "";
                     const updatedPoints = totalBattlePoints?.[own ? me : player?.userId];
                     const hasUpdatedPoints = updatedPoints !== undefined
                         && updatedPoints !== null
                         && Number.isFinite(Number(updatedPoints));
                     return <div key={own ? "own" : "opponent"} className={`flex flex-col items-center gap-1.5 rounded-2xl border p-3 text-center shadow-[0_14px_32px_rgba(0,0,0,.18)] sm:gap-2 sm:p-5 ${winner ? "border-amber-400/45 bg-gradient-to-br from-amber-400/[.13] via-[#17181e] to-[#15181e] shadow-[0_0_24px_rgba(245,158,11,0.12)]" : own ? "border-cyan-300/20 bg-gradient-to-br from-cyan-400/[.10] via-[#15181e] to-[#15181e]" : "border-rose-300/20 bg-gradient-to-br from-rose-400/[.10] via-[#15181e] to-[#15181e]"}`}>
                         <div className="relative">
-                            <BadgeAura {...getPlayerBadgeInfo(player)} size="md" className="h-12 w-12 sm:h-16 sm:w-16">
+                            <BadgeAura {...getPlayerBadgeInfo(player)} size="md" variant="figure" className="h-12 w-12 sm:h-16 sm:w-16">
                                 <img src={avatar || "/avatar-placeholder.png"} alt="" className={`h-12 w-12 rounded-full border object-cover sm:h-16 sm:w-16 ${winner ? "border-amber-400/60 ring-2 ring-amber-400/30" : "border-white/15"}`}/>
                             </BadgeAura>
                             {winner && <Crown size={14} className="absolute -right-1 -top-1 text-amber-400 drop-shadow-[0_0_4px_rgba(245,158,11,0.7)]"/>}

@@ -11,6 +11,7 @@
     "start:worker": "node --import ./src/telemetry-preload.js src/workers/start.js",
     "dev:api": "nodemon -L --exec \"node --import ./src/telemetry-preload.js\" server.js",
     "dev:worker": "nodemon -L --exec \"node --import ./src/telemetry-preload.js\" src/workers/start.js",
+    "pm2:start": "node scripts/start-pm2.cjs",
     "battle:test-client": "node dev/battle-client/server.js",
     "train:bot-chat": "node scripts/train-battle-chat-model.js",
     "migrate:chat-indexes": "node scripts/migrate-chat-indexes.js",

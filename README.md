@@ -21,6 +21,10 @@ Frontend:
   cd frontend && cp .env.example .env.local
   npm install && npm run dev
 
+### Backend with PM2 on Windows
+
+Install PM2 globally and start Docker Desktop, then set `REDIS_URL=redis://127.0.0.1:6379` in the root `.env`. Run `npm run pm2:start`; PM2 starts the existing Compose Redis service, waits for Redis to answer `PING`, then starts the API and worker. Redis data stays in the Compose `redis-data` volume. Use `pm2 status` and `pm2 logs` to inspect services.
+
 ## Design docs
 See `/docs` for API endpoints, battle state model, and report schema.
 

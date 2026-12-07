@@ -56,7 +56,7 @@ export const authenticateAccessToken = async (accessToken) => {
 
     if (!user) {
         const [dbUser, session] = await Promise.all([
-            User.findById(userId).select("_id username avatar role tier tokenVersion status profile.education_level profile.education_year profile.education_stream"),
+            User.findById(userId).select("_id username avatar avatarDisplay badgeAuraEnabled role tier tokenVersion status profile.education_level profile.education_year profile.education_stream"),
             Session.findOne({
                 _id: sessionId,
                 user: userId,
@@ -77,6 +77,8 @@ export const authenticateAccessToken = async (accessToken) => {
                 _id: user._id.toString(),
                 username: user.username,
                 avatar: user.avatar,
+                avatarDisplay: user.avatarDisplay,
+                badgeAuraEnabled: user.badgeAuraEnabled,
                 role: user.role,
                 tier: user.tier,
                 tokenVersion: user.tokenVersion,
@@ -95,6 +97,8 @@ export const authenticateAccessToken = async (accessToken) => {
             _id: user._id.toString(),
             username: user.username,
             avatar_url: user.avatar?.url || null,
+            avatarDisplay: user.avatarDisplay || "profile",
+            badgeAuraEnabled: user.badgeAuraEnabled !== false,
             role: user.role,
             tier: user.tier,
             tokenVersion: user.tokenVersion,

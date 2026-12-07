@@ -4,6 +4,7 @@ import { battleRouter } from "../modules/battle/battle.routes.js";
 import { academicRouter } from "../modules/academic/academic.routes.js";
 import { notificationRouter } from "../modules/notification/notification.routes.js";
 import { userRouter } from "../modules/user/user.routes.js";
+import { chatRouter } from "../modules/chat/chat.routes.js";
 import { friendBattleRouter } from "../modules/battle-friend/battle-friend.routes.js";
 import { leaderboardRouter } from "../modules/leaderboard/leaderboard.routes.js";
 import adminRouter from "../modules/admin/admin.routes.js";
@@ -15,6 +16,7 @@ mainRouter.use('/battle', battleRouter);
 mainRouter.use('/academic', academicRouter);
 mainRouter.use('/notifications', notificationRouter);
 mainRouter.use('/users', userRouter);
+mainRouter.use('/chat', chatRouter);
 mainRouter.use('/friend-battles', friendBattleRouter);
 mainRouter.use('/leaderboard', leaderboardRouter);
 mainRouter.use('/admin', adminRouter); // Add this line

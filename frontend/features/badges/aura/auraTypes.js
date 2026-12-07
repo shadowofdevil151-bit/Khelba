@@ -39,14 +39,21 @@ export function getPlayerBadgeInfo(player) {
             ? rawBadge
             : account;
 
-    let badge;
-    if (Object.prototype.hasOwnProperty.call(info, "badge")) badge = info.badge;
-    else if (info.hasBadge === true) badge = info.code;
-    else badge = null;
-
-    const preference = [info.auraEnabled, account.auraEnabled, account.profile?.auraEnabled]
+    const preference = [
+        account.badgeAuraEnabled,
+        account.profile?.badgeAuraEnabled,
+        info.auraEnabled,
+        account.auraEnabled,
+        account.profile?.auraEnabled
+    ]
         .find((value) => typeof value === "boolean");
-    const normalizedBadge = normalizeBadgeId(badge);
+    const badgeCandidates = [
+        Object.prototype.hasOwnProperty.call(info, "badge") ? info.badge : null,
+        info.hasBadge === true ? info.code : null,
+        rawBadge?.hasBadge === true ? rawBadge.code : rawBadge,
+        account.code
+    ];
+    const normalizedBadge = badgeCandidates.map(normalizeBadgeId).find(Boolean) || null;
     const enabled = preference ?? Boolean(normalizedBadge);
 
     return { badge: normalizedBadge, auraEnabled: enabled };
@@ -61,6 +68,25 @@ export function withAuraEnabled(player, auraEnabled) {
     const currentInfo = getPlayerBadgeInfo(player);
     return {
         ...player,
+        badgeAuraEnabled: auraEnabled,
+        avatarDisplay: auraEnabled ? "badge" : "profile",
         badgeInfo: { ...currentInfo, auraEnabled }
     };
+}
+
+export function getBadgePortraitUrl(player) {
+    if (!player || typeof player !== "object") return null;
+
+    const preference = [
+        player.badgeAuraEnabled,
+        player.profile?.badgeAuraEnabled,
+        player.badgeInfo?.auraEnabled,
+        player.badge_info?.auraEnabled,
+        player.auraEnabled,
+        player.profile?.auraEnabled
+    ].find((value) => typeof value === "boolean");
+    const avatarDisplay = player.avatarDisplay ?? player.profile?.avatarDisplay;
+    const { badge } = getPlayerBadgeInfo(player);
+    const showBadge = avatarDisplay === "badge" || preference === true;
+    return showBadge && badge ? `/badge-avatars/${badge}.svg` : null;
 }

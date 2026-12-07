@@ -27,6 +27,8 @@ export const createBattleState = ({
                 username: player.username,
                 tier: player.tier,
                 avatar_url: player.avatar_url || null,
+                avatarDisplay: player.avatarDisplay || "profile",
+                badgeAuraEnabled: player.badgeAuraEnabled !== false,
                 badge: player.badge || { hasBadge: false, code: null }
             }])
         ),

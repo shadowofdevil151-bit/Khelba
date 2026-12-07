@@ -11,9 +11,9 @@ import {
     UserPlus,
     X
 } from "lucide-react";
-import UserAvatar from "@/features/social/components/UserAvatar";
-import BadgeAura from "@/components/BadgeAura";
-import { getPlayerBadgeInfo } from "@/features/badges/aura/auraTypes";
+// CHANGED: Import from the universal component location
+import UserAvatar from "@/components/UserAvatar";
+import { getPlayerBadgeInfo } from "@/features/badges/aura/auraTypes"; // ADDED
 import {
     classForEducationYear,
     educationLevelLabel,
@@ -38,7 +38,7 @@ function joinedDate(value) {
 function FriendRequestStatus({ pending, children }) {
     return (
         <div role="status" className={`flex min-h-11 items-center gap-2.5 rounded-xl border px-3.5 py-2 text-sm font-semibold ${pending ? "border-amber-300/20 bg-amber-300/[.08] text-amber-100" : "border-emerald-300/20 bg-emerald-300/[.08] text-emerald-100"}`}>
-            {pending ? <Clock3 size={17} aria-hidden="true"/> : <Check size={17} aria-hidden="true"/>}
+            {pending ? <Clock3 size={17} aria-hidden="true" /> : <Check size={17} aria-hidden="true" />}
             <span>{children}</span>
         </div>
     );
@@ -62,20 +62,32 @@ export default function PublicProfileHero({
     const isIncomingRequest = friendStatus === "pending_received";
     const isOutgoingRequest = friendStatus === "pending_sent";
 
+    // NORMALIZE DATA so the universal UserAvatar knows what to render
+    const badgeInfo = getPlayerBadgeInfo(profile);
+    const normalizedProfile = {
+        ...profile,
+        auraEnabled: badgeInfo.auraEnabled,
+        badge: badgeInfo.badge,
+        avatar: { url: profile.avatar?.url }
+    };
+
     return (
-        <BadgeAura {...getPlayerBadgeInfo(profile)} size="md" variant="card" className="profile-card-aura">
-        <section className="relative isolate overflow-hidden rounded-[1.75rem] border border-white/[.08] bg-[#191c23] shadow-[0_20px_55px_rgba(0,0,0,.28)]">
-            <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-0 h-48 bg-[radial-gradient(ellipse_at_82%_0%,rgba(56,189,248,.22),transparent_65%),radial-gradient(ellipse_at_5%_10%,rgba(139,92,246,.16),transparent_55%)]"
-            />
-            <div aria-hidden="true" className="pointer-events-none absolute -right-20 top-24 h-56 w-56 rounded-full bg-sky-400/[.06] blur-3xl"/>
+        <section className="relative isolate rounded-[1.75rem] border border-white/[.08] bg-[#191c23] shadow-[0_20px_55px_rgba(0,0,0,.28)]">
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-[1.75rem]">
+                <div className="absolute inset-x-0 top-0 h-48 bg-[radial-gradient(ellipse_at_82%_0%,rgba(56,189,248,.22),transparent_65%),radial-gradient(ellipse_at_5%_10%,rgba(139,92,246,.16),transparent_55%)]" />
+                <div className="absolute -right-20 top-24 h-56 w-56 rounded-full bg-sky-400/[.06] blur-3xl" />
+            </div>
 
             <div className="relative p-4 sm:p-7">
                 <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
-                    <div className="rounded-full ring-4 ring-[#191c23] shadow-[0_0_30px_rgba(56,189,248,.15)]">
-                        <UserAvatar user={profile} size="xl" className="h-24 w-24"/>
-                    </div>
+
+                    {/* CHANGED: Use our universal component with containerClassName */}
+                    <UserAvatar
+                        user={normalizedProfile}
+                        size="lg"
+                        containerClassName="h-20 w-20 sm:h-24 sm:w-24 shrink-0"
+                        variant="figure"
+                    />
 
                     <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -84,7 +96,7 @@ export default function PublicProfileHero({
                             </h1>
                             {isFriend && (
                                 <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/20 bg-emerald-300/[.08] px-2.5 py-1 text-xs font-semibold text-emerald-200">
-                                    <Check size={13} aria-hidden="true"/>বন্ধু
+                                    <Check size={13} aria-hidden="true" />বন্ধু
                                 </span>
                             )}
                         </div>
@@ -94,7 +106,7 @@ export default function PublicProfileHero({
                         <div className="mt-3 flex flex-wrap gap-2">
                             {educationLevel && (
                                 <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-300/20 bg-sky-300/[.08] px-3 py-1.5 text-xs font-semibold text-sky-100">
-                                    <GraduationCap size={14} aria-hidden="true"/>
+                                    <GraduationCap size={14} aria-hidden="true" />
                                     {educationLevelLabel(educationLevel)}
                                     {classLevel ? ` · ${classLevel} শ্রেণি` : ""}
                                 </span>
@@ -106,14 +118,14 @@ export default function PublicProfileHero({
                             )}
                             {joined && (
                                 <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[.08] bg-white/[.035] px-3 py-1.5 text-xs text-zinc-300">
-                                    <CalendarDays size={13} aria-hidden="true"/>যোগ দিয়েছেন {joined}
+                                    <CalendarDays size={13} aria-hidden="true" />যোগ দিয়েছেন {joined}
                                 </span>
                             )}
                         </div>
 
                         {details.institution && (
                             <p className="mt-4 inline-flex max-w-full items-center gap-2 rounded-xl border border-white/[.07] bg-white/[.035] px-3 py-2 text-sm text-zinc-200">
-                                <Building2 size={16} className="shrink-0 text-violet-300" aria-hidden="true"/>
+                                <Building2 size={16} className="shrink-0 text-violet-300" aria-hidden="true" />
                                 <span className="break-words">{details.institution}</span>
                             </p>
                         )}
@@ -150,7 +162,7 @@ export default function PublicProfileHero({
                                     disabled={actionPending}
                                     className={`${baseButton} bg-gradient-to-r from-sky-500 to-blue-500 text-white shadow-[0_8px_24px_rgba(14,165,233,.2)] hover:from-sky-400 hover:to-blue-400`}
                                 >
-                                    <UserPlus size={16} aria-hidden="true"/>
+                                    <UserPlus size={16} aria-hidden="true" />
                                     {actionPending ? "অনুরোধ পাঠানো হচ্ছে…" : "বন্ধু যোগ করুন"}
                                 </button>
                             )}
@@ -166,7 +178,7 @@ export default function PublicProfileHero({
                                         disabled={actionPending}
                                         className={`${baseButton} bg-emerald-500 text-white hover:bg-emerald-400`}
                                     >
-                                        <Check size={16} aria-hidden="true"/>
+                                        <Check size={16} aria-hidden="true" />
                                         {actionPending ? "গ্রহণ হচ্ছে…" : "গ্রহণ করুন"}
                                     </button>
                                     <button
@@ -175,7 +187,7 @@ export default function PublicProfileHero({
                                         disabled={actionPending}
                                         className={`${baseButton} border border-white/10 bg-white/[.04] text-zinc-300 hover:bg-white/[.08]`}
                                     >
-                                        <X size={15} aria-hidden="true"/>
+                                        <X size={15} aria-hidden="true" />
                                         {actionPending ? "অপেক্ষা করুন…" : "প্রত্যাখ্যান"}
                                     </button>
                                 </>
@@ -190,7 +202,7 @@ export default function PublicProfileHero({
                                 title={!isFriend ? "মেসেজ করতে আগে বন্ধু হতে হবে" : undefined}
                                 className={`${baseButton} border border-violet-300/20 bg-violet-300/[.08] text-violet-100 hover:bg-violet-300/[.14]`}
                             >
-                                <MessageCircle size={16} aria-hidden="true"/>মেসেজ
+                                <MessageCircle size={16} aria-hidden="true" />মেসেজ
                             </button>
                             <button
                                 type="button"
@@ -199,7 +211,7 @@ export default function PublicProfileHero({
                                 title={!isFriend ? "ব্যাটল করতে আগে বন্ধু হতে হবে" : undefined}
                                 className={`${baseButton} border border-amber-300/20 bg-amber-300/[.08] text-amber-100 hover:bg-amber-300/[.14]`}
                             >
-                                <Swords size={16} aria-hidden="true"/>ব্যাটল
+                                <Swords size={16} aria-hidden="true" />ব্যাটল
                             </button>
 
                             {isFriend && (
@@ -209,7 +221,7 @@ export default function PublicProfileHero({
                                     disabled={actionPending}
                                     className={`${baseButton} border border-rose-300/15 bg-rose-300/[.04] text-rose-200/80 hover:bg-rose-300/[.1]`}
                                 >
-                                    <X size={15} aria-hidden="true"/>বন্ধু সরান
+                                    <X size={15} aria-hidden="true" />বন্ধু সরান
                                 </button>
                             )}
                         </div>
@@ -217,6 +229,5 @@ export default function PublicProfileHero({
                 </div>
             </div>
         </section>
-        </BadgeAura>
     );
 }

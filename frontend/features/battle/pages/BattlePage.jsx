@@ -15,21 +15,23 @@ import useBattleAnalytics from "@/features/battle/hooks/useBattleAnalytics";
 import useBattleMatchmaking from "@/features/battle/hooks/useBattleMatchmaking";
 import useBattleSocket from "@/features/battle/hooks/useBattleSocket";
 import useBattleTimer from "@/features/battle/hooks/useBattleTimer";
+import { useAnalytics } from "@/contexts/AnalyticsProvider";
 
 const DEFAULT_CONFIG = { timeout: 45, maxMessageLength: 500, messagesPerMinute: 40 };
 
 export default function BattlePage({ routeView = "hub", routeSubjectCode = null, routeBattleId = null }) {
     const { user } = useAuth(); // ✅ Get user data
+    const { invalidateBattle, invalidateAcademic } = useAnalytics();
     const searchParams = useSearchParams();
     const router = useRouter();
     const friendId = searchParams.get("friendId");
     const battleRequestId = searchParams.get("battleRequestId");
     const battleId = routeBattleId || searchParams.get("battleId");
-    
+
     // ✅ Dynamically get user's level and stream
     const level = user?.profile?.education_level || "HSC";
     const profileStream = user?.profile?.education_stream || "SCIENCE";
-    
+
     const [phase, setPhase] = useState(() => battleRequestId || battleId ? "starting" : "idle");
     const [status, setStatus] = useState("");
     const [showBattleHistory, setShowBattleHistory] = useState(false);
@@ -43,10 +45,10 @@ export default function BattlePage({ routeView = "hub", routeSubjectCode = null,
     const [subject, setSubject] = useState("");
     const [chapter, setChapter] = useState("1");
     const [selectedChapterSection, setSelectedChapterSection] = useState("prose");
-    
+
     // ✅ Use unified library that handles both SSC and HSC seamlessly
     const streamSubjects = useMemo(() => academySubjectsForLevel(level, profileStream), [level, profileStream]);
-    
+
     const [battle, setBattle] = useState(null);
     const [question, setQuestion] = useState(null);
     const [questionIndex, setQuestionIndex] = useState(0);
@@ -54,7 +56,7 @@ export default function BattlePage({ routeView = "hub", routeSubjectCode = null,
     const [answerState, setAnswerState] = useState(null);
     const [answeredUsers, setAnsweredUsers] = useState({});
     const [answerResults, setAnswerResults] = useState({});
-    
+
     // OPTIMIZED TIMER STATE & REFS
     const [timeLimit, setTimeLimit] = useState(DEFAULT_CONFIG.timeout);
     const timerTextMobileRef = useRef(null);
@@ -88,13 +90,13 @@ export default function BattlePage({ routeView = "hub", routeSubjectCode = null,
     const [friendInvite, setFriendInvite] = useState(null);
     const [friendInviteRemaining, setFriendInviteRemaining] = useState(0);
     const friendContextRef = useRef(false);
-    
+
     const me = battle?.yourUserId;
     const opponent = useMemo(() => battle?.players?.find((item) => item.userId !== me), [battle, me]);
     const ownPlayer = useMemo(() => battle?.players?.find((item) => item.userId === me), [battle, me]);
     const ownScore = final?.scores?.[me] ?? battle?.scores?.[me] ?? 0;
     const opponentScore = final?.scores?.[opponent?.userId] ?? battle?.scores?.[opponent?.userId] ?? 0;
-    
+
     const routeSelection = useMemo(() => {
         if (routeView !== "chapters" || !routeSubjectCode) return null;
         const owner = streamSubjects.find((item) => item.papers.some((paper) => paper.code === routeSubjectCode));
@@ -115,7 +117,7 @@ export default function BattlePage({ routeView = "hub", routeSubjectCode = null,
 
     const selectedPaper = selectedSubject?.papers.find((paper) => paper.code === subject) || selectedSubject?.papers[0] || null;
     const isBanglaFirstPaper = selectedPaper?.shortCode === "BNG" && selectedPaper.paper === 1;
-    
+
     const visibleChapters = useMemo(() => {
         if (!selectedPaper) return [];
         if (!isBanglaFirstPaper) return selectedPaper.chapters.map((name, index) => ({
@@ -202,6 +204,11 @@ export default function BattlePage({ routeView = "hub", routeSubjectCode = null,
     useEffect(() => { phaseRef.current = phase; }, [phase]);
     useEffect(() => { meRef.current = me; }, [me]);
     useEffect(() => { configRef.current = config; }, [config]);
+    useEffect(() => {
+        if (phase !== "finished" || !final) return;
+        invalidateBattle();
+        invalidateAcademic();
+    }, [phase, final, invalidateBattle, invalidateAcademic]);
 
     const isBattleFocused = Boolean(
         (routeView === "match" && phase !== "finished") ||
@@ -410,9 +417,9 @@ export default function BattlePage({ routeView = "hub", routeSubjectCode = null,
         const submittedIndex = questionIndex;
         const submittedBattleId = battle?.battleId;
         answerPendingRef.current = true;
-        setSelected(answer); 
+        setSelected(answer);
         setAnswerState({ pending: true });
-        
+
         socket.timeout(10000).emit("SUBMIT_ANSWER", { question_index: submittedIndex, answer }, (timeoutError, response) => {
             if (battleIdRef.current !== submittedBattleId || questionIndexRef.current !== submittedIndex) {
                 answerPendingRef.current = false;
@@ -506,14 +513,14 @@ export default function BattlePage({ routeView = "hub", routeSubjectCode = null,
 
     if ((routeView === "chapters" && !selectedSubject && phase === "idle") ||
         (routeView === "match" && phase === "starting" && !battle)) {
-        return <BattlePreparingScreen/>;
+        return <BattlePreparingScreen />;
     }
 
     if (phase === "intro" && battle) {
-        return <BattleIntroScreen ownPlayer={ownPlayer} ownAvatar={ownAvatar} opponent={opponent} opponentAvatar={opponentAvatar} selectedSubject={selectedSubject} chapter={chapter}/>;
+        return <BattleIntroScreen ownPlayer={ownPlayer} ownAvatar={ownAvatar} opponent={opponent} opponentAvatar={opponentAvatar} selectedSubject={selectedSubject} chapter={chapter} />;
     }
 
-    if (phase === "starting" && battle) return <BattlePreparingScreen/>;
+    if (phase === "starting" && battle) return <BattlePreparingScreen />;
 
     if (phase === "idle" || phase === "searching" || phase === "starting") {
         return <BattleLobbyScreen

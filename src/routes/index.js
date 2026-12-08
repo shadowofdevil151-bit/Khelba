@@ -8,6 +8,7 @@ import { chatRouter } from "../modules/chat/chat.routes.js";
 import { friendBattleRouter } from "../modules/battle-friend/battle-friend.routes.js";
 import { leaderboardRouter } from "../modules/leaderboard/leaderboard.routes.js";
 import adminRouter from "../modules/admin/admin.routes.js";
+import badgeRouter from "../modules/profile/badges/badge.routes.js";
 
 export const mainRouter = express.Router();
 
@@ -19,4 +20,5 @@ mainRouter.use('/users', userRouter);
 mainRouter.use('/chat', chatRouter);
 mainRouter.use('/friend-battles', friendBattleRouter);
 mainRouter.use('/leaderboard', leaderboardRouter);
+mainRouter.use('/badges', badgeRouter);
 mainRouter.use('/admin', adminRouter); // Add this line

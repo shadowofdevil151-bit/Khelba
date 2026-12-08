@@ -6,9 +6,11 @@
       "paper": 1,
       "code": "HSC-129",
       "streams": ["SCIENCE", "ARTS", "COMMERCE"],
-      "notesFolder": "/hsc-notes/stat-1st",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/stat-1st" }
+      ],
       "chapters": [
         { "number": 1, "title": "পরিসংখ্যান, চলক ও বিভিন্ন প্রতীকের ধারণা" },
         { "number": 2, "title": "তথ্য সংগ্রহ, সংক্ষিপ্তকরণ ও উপস্থাপন" },
@@ -24,9 +26,11 @@
       "paper": 2,
       "code": "HSC-130",
       "streams": ["SCIENCE", "ARTS", "COMMERCE"],
-      "notesFolder": "/hsc-notes/stat-2nd",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/stat-2nd" }
+      ],
       "chapters": [
         { "number": 1, "title": "সম্ভাবনা" },
         { "number": 2, "title": "দৈব চলক ও সম্ভাবনা বিন্যাস" },

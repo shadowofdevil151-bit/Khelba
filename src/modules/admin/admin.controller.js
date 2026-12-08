@@ -117,7 +117,10 @@ export const AdminController = {
     }),
 
     getUnverifiedQuestions: asyncHandler(async (req, res) => {
-        const result = await AdminContentService.getUnverifiedQuestions(req.query);
+        const result = await AdminContentService.getUnverifiedQuestions({
+            ...req.query,
+            subjectCode: req.query.subject_code
+        });
         return res.status(200).json(new ApiResponse(200, result, "Unverified questions retrieved."));
     }),
 

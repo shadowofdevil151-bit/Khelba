@@ -8,7 +8,8 @@
     "build": "next build",
     "start": "next start -p 3003",
     "lint": "next lint",
-    "catalog:notes": "node scripts/generateNotesCatalog.mjs"
+    "catalog:notes": "node scripts/generateNotesCatalog.mjs",
+    "catalog:validate": "node scripts/validateAcademicCatalog.mjs"
   },
   "type": "module",
   "dependencies": {

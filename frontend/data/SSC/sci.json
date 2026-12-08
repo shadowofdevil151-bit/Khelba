@@ -9,9 +9,11 @@
         "ARTS",
         "COMMERCE"
       ],
-      "notesFolder": "/ssc-notes/sci",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/ssc-notes/sci" }
+      ],
       "chapters": [
         {
           "number": 1,

@@ -10,9 +10,11 @@
         "ARTS",
         "COMMERCE"
       ],
-      "notesFolder": "/hsc-notes/ICT",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/ICT" }
+      ],
       "chapters": [
         {
           "number": 1,

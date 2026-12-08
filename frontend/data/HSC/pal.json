@@ -8,9 +8,9 @@
       "streams": [
         "ARTS"
       ],
-      "notesFolder": "/hsc-notes/PAL-1st",
-      "hasMCQ": false,
-      "hasCQ": false,
+      "resources": [
+        { "type": "notes", "folder": "/hsc-notes/PAL-1st" }
+      ],
       "chapters": []
     },
     {
@@ -19,9 +19,9 @@
       "streams": [
         "ARTS"
       ],
-      "notesFolder": "/hsc-notes/PAL-2nd",
-      "hasMCQ": false,
-      "hasCQ": false,
+      "resources": [
+        { "type": "notes", "folder": "/hsc-notes/PAL-2nd" }
+      ],
       "chapters": []
     }
   ]

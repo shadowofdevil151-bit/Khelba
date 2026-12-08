@@ -6,9 +6,11 @@
       "paper": 1,
       "code": "HSC-286",
       "streams": ["COMMERCE"],
-      "notesFolder": "/hsc-notes/pmm-1st",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/pmm-1st" }
+      ],
       "chapters": [
         { "number": 1, "title": "উৎপাদন" },
         { "number": 2, "title": "উৎপাদনের উপকরণ" },
@@ -26,9 +28,11 @@
       "paper": 2,
       "code": "HSC-287",
       "streams": ["COMMERCE"],
-      "notesFolder": "/hsc-notes/pmm-2nd",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/pmm-2nd" }
+      ],
       "chapters": [
         { "number": 1, "title": "বিপণন পরিচিতি" },
         { "number": 2, "title": "বিপণন পরিবেশ" },

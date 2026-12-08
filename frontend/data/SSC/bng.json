@@ -6,9 +6,11 @@
       "paper": 1,
       "code": "SSC-101",
       "streams": ["SCIENCE", "ARTS", "COMMERCE"],
-      "notesFolder": "/ssc-notes/bng-1st",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/ssc-notes/bng-1st" }
+      ],
       "chapters": [
         { "number": 1, "title": "প্রত্যুপকার", "section": "prose" },
         { "number": 2, "title": "ফুলের বিবাহ", "section": "prose" },
@@ -72,9 +74,10 @@
       "paper": 2,
       "code": "SSC-102",
       "streams": ["SCIENCE", "ARTS", "COMMERCE"],
-      "notesFolder": "/ssc-notes/bng-2nd",
-      "hasMCQ": false,
-      "hasCQ": false,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "notes", "folder": "/ssc-notes/bng-2nd" }
+      ],
       "chapters": [
         { "number": 1, "title": "ভাষা ও বাংলা ভাষা" },
         { "number": 2, "title": "বাংলা ব্যাকরণ" },

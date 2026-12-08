@@ -92,7 +92,7 @@ export default function DatabaseHealthPage() {
         </section>;
     }
 
-    return <main className="mx-auto max-w-5xl space-y-6 pb-24 text-paper">
+    return <section className="space-y-6 text-paper">
         <header className="flex flex-wrap items-end justify-between gap-4">
             <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.18em] text-indigo-200/70">System operations</p>
@@ -178,5 +178,5 @@ export default function DatabaseHealthPage() {
         <p className="text-right text-xs text-paper/40">
             {lastUpdated ? `Last checked ${lastUpdated.toLocaleTimeString()}` : "Health status refreshes every 30 seconds."}
         </p>
-    </main>;
+    </section>;
 }

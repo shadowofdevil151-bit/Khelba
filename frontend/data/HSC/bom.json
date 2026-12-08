@@ -8,9 +8,11 @@
       "streams": [
         "COMMERCE"
       ],
-      "notesFolder": "/hsc-notes/BOM-1st",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/BOM-1st" }
+      ],
       "chapters": [
         {
           "number": 1,
@@ -68,9 +70,11 @@
       "streams": [
         "COMMERCE"
       ],
-      "notesFolder": "/hsc-notes/BOM-2nd",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/BOM-2nd" }
+      ],
       "chapters": [
         {
           "number": 1,

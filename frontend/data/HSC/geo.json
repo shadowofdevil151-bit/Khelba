@@ -8,9 +8,11 @@
       "streams": [
         "ARTS"
       ],
-      "notesFolder": "/hsc-notes/GEO-1st",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/GEO-1st" }
+      ],
       "chapters": [
         {
           "number": 1,
@@ -44,9 +46,11 @@
       "streams": [
         "ARTS"
       ],
-      "notesFolder": "/hsc-notes/GEO-2nd",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/GEO-2nd" }
+      ],
       "chapters": []
     }
   ]

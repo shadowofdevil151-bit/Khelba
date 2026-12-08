@@ -10,9 +10,11 @@
         "ARTS",
         "COMMERCE"
       ],
-      "notesFolder": "/ssc-notes/mat",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/ssc-notes/mat" }
+      ],
       "chapters": [
         {
           "number": 1,

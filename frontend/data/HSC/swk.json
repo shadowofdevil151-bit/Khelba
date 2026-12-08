@@ -8,9 +8,11 @@
       "streams": [
         "ARTS"
       ],
-      "notesFolder": "/hsc-notes/SWK-1st",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/SWK-1st" }
+      ],
       "chapters": [
         {
           "number": 1,
@@ -52,9 +54,11 @@
       "streams": [
         "ARTS"
       ],
-      "notesFolder": "/hsc-notes/SWK-2nd",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/SWK-2nd" }
+      ],
       "chapters": [
         {
           "number": 1,

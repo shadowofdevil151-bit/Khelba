@@ -8,9 +8,11 @@
       "streams": [
         "ARTS"
       ],
-      "notesFolder": "/ssc-notes/civ",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/ssc-notes/civ" }
+      ],
       "chapters": [
         {
           "number": 1,

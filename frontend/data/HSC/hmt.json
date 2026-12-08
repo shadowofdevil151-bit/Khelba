@@ -8,9 +8,11 @@
       "streams": [
         "SCIENCE"
       ],
-      "notesFolder": "/hsc-notes/HMT-1st",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/HMT-1st" }
+      ],
       "chapters": [
         {
           "number": 1,
@@ -56,9 +58,11 @@
       "streams": [
         "SCIENCE"
       ],
-      "notesFolder": "/hsc-notes/HMT-2nd",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/HMT-2nd" }
+      ],
       "chapters": [
         {
           "number": 1,

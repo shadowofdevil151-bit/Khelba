@@ -1,5 +1,6 @@
 import { sscSubjects } from '@/data/SSC';
 import { hscSubjects } from '@/data/HSC';
+import { ACADEMIC_RESOURCE_TYPES, getAcademicResource } from '@/data/academicResources';
 
 export const noteStreams = [
     { id: 'SCIENCE', name: 'বিজ্ঞান' },
@@ -47,7 +48,7 @@ export function notesSubjectsForStream(stream, level = 'HSC') {
 
     for (const subject of subjects) {
         const matchingPapers = subject.papers.filter(paper =>
-            paper.streams?.includes(normalizedStream)
+            hasAcademicNotes(paper) && paper.streams?.includes(normalizedStream)
         );
 
         if (matchingPapers.length > 0 && !seen.has(subject.shortCode)) {
@@ -68,7 +69,7 @@ export function notesPapersForSubject(shortCode, level = 'HSC', stream = null) {
     const subject = subjects.find(s => s.shortCode === normalized);
     if (!subject) return [];
 
-    let papers = subject.papers;
+    let papers = subject.papers.filter(hasAcademicNotes);
 
     if (stream) {
         const normalizedStream = String(stream).toUpperCase();
@@ -87,12 +88,12 @@ export function findNotesSubject(code, level = 'HSC', stream = null) {
         s.papers.some(p => p.code === normalized)
     );
 
-    if (!subject) return null;
+    if (!subject || !subject.papers.some(hasAcademicNotes)) return null;
 
     if (stream) {
         const normalizedStream = String(stream).toUpperCase();
         const hasMatchingPaper = subject.papers.some(p =>
-            p.streams?.includes(normalizedStream)
+            hasAcademicNotes(p) && p.streams?.includes(normalizedStream)
         );
         if (!hasMatchingPaper) return null;
     }
@@ -101,9 +102,10 @@ export function findNotesSubject(code, level = 'HSC', stream = null) {
 }
 
 function getNotesFileCandidates(subjectCode, paper, chapter, level) {
-    if (!paper.notesFolder) return [];
+    const notesResource = getAcademicResource(paper, ACADEMIC_RESOURCE_TYPES.NOTES);
+    if (!notesResource?.folder) return [];
 
-    const folders = paper.notesFolder.replace(/^\/+/, '').split('/');
+    const folders = notesResource.folder.replace(/^\/+/, '').split('/');
     const alias = noteFolderAliases[level]?.[subjectCode];
 
     if (alias) {
@@ -136,12 +138,18 @@ function getNotesFileCandidates(subjectCode, paper, chapter, level) {
     return [...new Set(candidates)];
 }
 
+function hasAcademicNotes(paper) {
+    return Boolean(getAcademicResource(paper, ACADEMIC_RESOURCE_TYPES.NOTES));
+}
+
 export function findNotesChapter(subject, slug, paperNumber = null, level = 'HSC') {
     if (!subject) return null;
     const normalized = String(slug ?? "").trim().toLowerCase();
     const papers = paperNumber == null
-        ? subject.papers
-        : subject.papers.filter(paper => paper.paper === Number(paperNumber));
+        ? subject.papers.filter(hasAcademicNotes)
+        : subject.papers.filter(paper =>
+            paper.paper === Number(paperNumber) && hasAcademicNotes(paper)
+        );
 
     for (const paper of papers) {
         const chapter = paper.chapters.find(ch =>

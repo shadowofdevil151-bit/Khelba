@@ -8,9 +8,11 @@
       "streams": [
         "COMMERCE"
       ],
-      "notesFolder": "/hsc-notes/ACC-1st",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/ACC-1st" }
+      ],
       "chapters": [
         {
           "number": 1,
@@ -60,9 +62,11 @@
       "streams": [
         "COMMERCE"
       ],
-      "notesFolder": "/hsc-notes/ACC-2nd",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/ACC-2nd" }
+      ],
       "chapters": [
         {
           "number": 1,

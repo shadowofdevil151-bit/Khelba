@@ -6,9 +6,11 @@
       "paper": 1,
       "code": "HSC-239",
       "streams": ["SCIENCE", "ARTS"],
-      "notesFolder": "/hsc-notes/agr-1st",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/agr-1st" }
+      ],
       "chapters": [
         {
           "number": 1,
@@ -40,9 +42,11 @@
       "paper": 2,
       "code": "HSC-240",
       "streams": ["SCIENCE", "ARTS"],
-      "notesFolder": "/hsc-notes/agr-2nd",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/agr-2nd" }
+      ],
       "chapters": [
         {
           "number": 1,

@@ -10,9 +10,9 @@
         "ARTS",
         "COMMERCE"
       ],
-      "notesFolder": "/hsc-notes/HIN-1st",
-      "hasMCQ": false,
-      "hasCQ": false,
+      "resources": [
+        { "type": "notes", "folder": "/hsc-notes/HIN-1st" }
+      ],
       "chapters": []
     },
     {
@@ -23,9 +23,9 @@
         "ARTS",
         "COMMERCE"
       ],
-      "notesFolder": "/hsc-notes/HIN-2nd",
-      "hasMCQ": false,
-      "hasCQ": false,
+      "resources": [
+        { "type": "notes", "folder": "/hsc-notes/HIN-2nd" }
+      ],
       "chapters": []
     }
   ]

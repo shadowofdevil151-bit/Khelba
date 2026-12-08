@@ -1,5 +1,6 @@
 import { sscSubjects } from '@/data/SSC';
 import { hscSubjects } from '@/data/HSC';
+import { ACADEMIC_RESOURCE_TYPES, hasAcademicResource } from '@/data/academicResources';
 
 function getSubjectsForLevel(level) {
   if (level === 'SSC') return sscSubjects;
@@ -14,7 +15,8 @@ export function academySubjectsForLevel(level, stream) {
   
   for (const subject of subjects) {
     const cqPapers = subject.papers.filter(paper => 
-      paper.hasCQ && paper.streams?.includes(normalizedStream)
+      hasAcademicResource(paper, ACADEMIC_RESOURCE_TYPES.CQ) &&
+      paper.streams?.includes(normalizedStream)
     );
     
     if (cqPapers.length > 0) {
@@ -58,7 +60,7 @@ export function academyPapersForLevelSubject(code, level, stream = null) {
   
   if (!subject) return [];
   
-  let papers = subject.papers.filter(p => p.hasCQ);
+  let papers = subject.papers.filter(p => hasAcademicResource(p, ACADEMIC_RESOURCE_TYPES.CQ));
   
   if (stream) {
     const normalizedStream = String(stream).toUpperCase();
@@ -90,7 +92,8 @@ export function academySubjectByCode(code, level, stream = null) {
   if (stream) {
     const normalizedStream = String(stream).toUpperCase();
     const hasCQPaper = subject.papers.some(p => 
-      p.hasCQ && p.streams?.includes(normalizedStream)
+      hasAcademicResource(p, ACADEMIC_RESOURCE_TYPES.CQ) &&
+      p.streams?.includes(normalizedStream)
     );
     if (!hasCQPaper) return null;
   }

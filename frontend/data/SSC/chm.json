@@ -8,9 +8,11 @@
       "streams": [
         "SCIENCE"
       ],
-      "notesFolder": "/ssc-notes/chm",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/ssc-notes/chm" }
+      ],
       "chapters": [
         {
           "number": 1,

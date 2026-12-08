@@ -8,9 +8,9 @@
       "streams": [
         "ARTS"
       ],
-      "notesFolder": "/hsc-notes/SAN-1st",
-      "hasMCQ": false,
-      "hasCQ": false,
+      "resources": [
+        { "type": "notes", "folder": "/hsc-notes/SAN-1st" }
+      ],
       "chapters": []
     },
     {
@@ -19,9 +19,9 @@
       "streams": [
         "ARTS"
       ],
-      "notesFolder": "/hsc-notes/SAN-2nd",
-      "hasMCQ": false,
-      "hasCQ": false,
+      "resources": [
+        { "type": "notes", "folder": "/hsc-notes/SAN-2nd" }
+      ],
       "chapters": []
     }
   ]

@@ -1,3 +1,3 @@
-import DatabaseHealthPage from "@/features/admin/pages/DatabaseHealthPage";
+import AdminPage from "@/features/admin/pages/AdminPage";
 
-export default DatabaseHealthPage;
+export default AdminPage;

@@ -8,9 +8,11 @@
       "streams": [
         "SCIENCE"
       ],
-      "notesFolder": "/hsc-notes/BIO-1st",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/BIO-1st" }
+      ],
       "chapters": [
         {
           "number": 1,
@@ -68,9 +70,11 @@
       "streams": [
         "SCIENCE"
       ],
-      "notesFolder": "/hsc-notes/BIO-2nd",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/BIO-2nd" }
+      ],
       "chapters": [
         {
           "number": 1,

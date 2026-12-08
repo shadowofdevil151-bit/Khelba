@@ -9,9 +9,11 @@
         "SCIENCE",
         "ARTS"
       ],
-      "notesFolder": "/ssc-notes/bgs",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/ssc-notes/bgs" }
+      ],
       "chapters": [
         {
           "number": 1,

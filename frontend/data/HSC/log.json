@@ -8,9 +8,11 @@
       "streams": [
         "ARTS"
       ],
-      "notesFolder": "/hsc-notes/LOG-1st",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/LOG-1st" }
+      ],
       "chapters": [
         {
           "number": 1,
@@ -40,9 +42,11 @@
       "streams": [
         "ARTS"
       ],
-      "notesFolder": "/hsc-notes/LOG-2nd",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/hsc-notes/LOG-2nd" }
+      ],
       "chapters": []
     }
   ]

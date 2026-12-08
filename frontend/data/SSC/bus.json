@@ -8,9 +8,11 @@
       "streams": [
         "COMMERCE"
       ],
-      "notesFolder": "/ssc-notes/bus",
-      "hasMCQ": true,
-      "hasCQ": true,
+      "resources": [
+        { "type": "mcq" },
+        { "type": "cq" },
+        { "type": "notes", "folder": "/ssc-notes/bus" }
+      ],
       "chapters": [
         {
           "number": 1,

@@ -9,10 +9,13 @@ export const AdminContentService = {
         const filter = { "verification.status": "unverified" };
         if (subjectCode) filter.subject_code = subjectCode;
         if (chapter) filter.chapter = Number(chapter);
+        const projection = type === "cq"
+            ? "subject_code chapter context question_number questions verification createdAt"
+            : "subject_code chapter context question question_number options sub_statements sub_question verification createdAt";
 
         const [items, total] = await Promise.all([
             Model.find(filter)
-                .select("subject_code chapter question question_number verification createdAt")
+                .select(projection)
                 .sort({ createdAt: 1 })
                 .skip((page - 1) * limit)
                 .limit(limit)

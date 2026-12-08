@@ -11,138 +11,145 @@
         "COMMERCE"
       ],
       "resources": [
-        { "type": "mcq" },
-        { "type": "cq" },
-        { "type": "notes", "folder": "/hsc-notes/BNG-1st" }
+        {
+          "type": "mcq"
+        },
+        {
+          "type": "cq"
+        },
+        {
+          "type": "notes",
+          "folder": "/hsc-notes/BNG-1st"
+        }
       ],
       "chapters": [
         {
-          "number": 1,
+          "number": 17,
           "title": "বাংলার নব লেখকদিগের প্রতি নিবেদন",
           "section": "prose"
         },
         {
-          "number": 2,
+          "number": 18,
           "title": "অপরিচিতা",
           "section": "prose"
         },
         {
-          "number": 3,
+          "number": 19,
           "title": "সাহিত্যে খেলা",
           "section": "prose"
         },
         {
-          "number": 4,
+          "number": 20,
           "title": "বিলাসী",
           "section": "prose"
         },
         {
-          "number": 5,
+          "number": 21,
           "title": "অর্ধাঙ্গী",
           "section": "prose"
         },
         {
-          "number": 6,
+          "number": 23,
           "title": "যৌবনের গান",
           "section": "prose"
         },
         {
-          "number": 7,
+          "number": 24,
           "title": "জীবন ও বৃক্ষ",
           "section": "prose"
         },
         {
-          "number": 8,
+          "number": 26,
           "title": "গন্তব্য কাবুল",
           "section": "prose"
         },
         {
-          "number": 9,
+          "number": 27,
           "title": "মাসি-পিসি",
           "section": "prose"
         },
         {
-          "number": 10,
+          "number": 28,
           "title": "কপিলদাস মুমুর শেষ কাজ",
           "section": "prose"
         },
         {
-          "number": 11,
+          "number": 30,
           "title": "নেকলেস",
           "section": "prose"
         },
         {
-          "number": 12,
+          "number": 31,
           "title": "রেইনকোট",
           "section": "prose"
         },
         {
-          "number": 13,
+          "number": 1,
           "title": "ঋতু বর্ণন",
           "section": "poem"
         },
         {
-          "number": 14,
+          "number": 2,
           "title": "বিভীষণের প্রতি মেঘনাদ",
           "section": "poem"
         },
         {
-          "number": 15,
+          "number": 3,
           "title": "সোনার তরী",
           "section": "poem"
         },
         {
-          "number": 16,
+          "number": 5,
           "title": "বিদ্রোহী",
           "section": "poem"
         },
         {
-          "number": 17,
+          "number": 7,
           "title": "সুচেতনা",
           "section": "poem"
         },
         {
-          "number": 18,
+          "number": 8,
           "title": "প্রতিদান",
           "section": "poem"
         },
         {
-          "number": 19,
+          "number": 9,
           "title": "তাহারেই পড়ে মনে",
           "section": "poem"
         },
         {
-          "number": 20,
+          "number": 11,
           "title": "পদ্মা",
           "section": "poem"
         },
         {
-          "number": 21,
+          "number": 12,
           "title": "আঠারো বছর বয়স",
           "section": "poem"
         },
         {
-          "number": 22,
+          "number": 13,
           "title": "ফেব্রুয়ারি ১৯৬৯",
           "section": "poem"
         },
         {
-          "number": 23,
+          "number": 14,
           "title": "আমি কিংবদন্তির কথা বলছি",
           "section": "poem"
         },
         {
-          "number": 24,
+          "number": 16,
           "title": "প্রত্যাবর্তনের লজ্জা",
           "section": "poem"
         },
         {
-          "number": 25,
+          "number": 32,
           "title": "লালসালু (উপন্যাস)",
           "section": "extra"
         },
         {
-          "number": 26,
+          "number": 33,
           "title": "সিরাজ-উদ্-দৌলা (নাটক)",
           "section": "extra"
         }
@@ -157,7 +164,10 @@
         "COMMERCE"
       ],
       "resources": [
-        { "type": "notes", "folder": "/hsc-notes/BNG-2nd" }
+        {
+          "type": "notes",
+          "folder": "/hsc-notes/BNG-2nd"
+        }
       ],
       "chapters": [
         {

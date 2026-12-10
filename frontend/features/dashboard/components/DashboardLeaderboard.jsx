@@ -72,10 +72,10 @@ export default function DashboardLeaderboard({
         }));
 
     return (
-        <section className="dashboard-leaderboard panel flex w-full min-w-0 max-w-full min-h-0 flex-1 flex-col overflow-hidden p-0">
+        <section className="dashboard-leaderboard panel flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden p-0">
 
             {/* Header */}
-            <header className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-4 border-b border-white/10 px-4 py-4 sm:px-5 sm:py-5">
+            <header className="flex shrink-0 flex-wrap items-center justify-between gap-4 border-b border-white/10 px-4 py-4 sm:px-5 sm:py-5">
                 <div className="flex min-w-0 items-center gap-3">
                     <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/[.06] text-blue-300">
                         <Trophy size={20} />
@@ -93,26 +93,22 @@ export default function DashboardLeaderboard({
                 </div>
             </header>
 
-            {/* Leaderboard rows */}
-            <div className="w-full min-w-0 max-w-full min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
-
+            {/* Leaderboard */}
+            <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
                 {loading ? (
                     <div className="grid min-h-40 place-items-center text-sm text-paper/55">
                         লিডারবোর্ড লোড হচ্ছে…
                     </div>
                 ) : rows.length ? (
                     <div className="w-full min-w-0 divide-y divide-white/[.07]">
-
                         {rows.map((entry, index) => {
-                            const award = !entry.isMine
-                                ? podium[index]
-                                : null;
+                            const award = !entry.isMine ? podium[index] : null;
 
                             return (
                                 <Link
                                     key={`${entry.userId}-${entry.isMine ? "mine" : "leader"}`}
                                     href={`/profile/${encodeURIComponent(entry.userId)}`}
-                                    className={`dashboard-leaderboard-row group flex w-full min-w-0 max-w-full items-center gap-2.5 overflow-hidden border-b border-white/[.07] px-3 py-2.5 transition-[background-color,transform] duration-200 sm:gap-3 sm:px-5 sm:py-3.5 sm:hover:translate-x-1 ${
+                                    className={`dashboard-leaderboard-row group grid w-full min-w-0 grid-cols-[2rem_2rem_minmax(0,1fr)_auto] items-center gap-2.5 overflow-hidden border-b border-white/[.07] px-3 py-2.5 transition-[background-color,transform] duration-200 sm:grid-cols-[2.25rem_2.25rem_minmax(0,1fr)_auto] sm:gap-3 sm:px-5 sm:py-3.5 sm:hover:translate-x-1 ${
                                         entry.isMine
                                             ? "bg-emerald-300/[.09] ring-1 ring-inset ring-emerald-200/20"
                                             : "hover:bg-white/[.04]"
@@ -123,10 +119,9 @@ export default function DashboardLeaderboard({
                                             : `${entry.username}-এর প্রোফাইল দেখুন`
                                     }
                                 >
-
                                     {/* Rank */}
                                     <span
-                                        className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg text-xs font-bold sm:h-9 sm:w-9 sm:rounded-xl sm:text-sm ${
+                                        className={`grid h-8 w-8 place-items-center rounded-lg text-xs font-bold sm:h-9 sm:w-9 sm:rounded-xl sm:text-sm ${
                                             award
                                                 ? award.tone
                                                 : entry.isMine
@@ -148,13 +143,13 @@ export default function DashboardLeaderboard({
                                     </span>
 
                                     {/* Avatar */}
-                                    <div className="shrink-0">
+                                    <div className="flex min-w-0 items-center justify-center">
                                         <Avatar entry={entry} />
                                     </div>
 
                                     {/* Username and badges */}
                                     <div
-                                        className={`flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-sm font-medium transition-colors group-hover:text-white sm:text-base ${
+                                        className={`flex min-w-0 items-center gap-1.5 overflow-hidden text-sm font-medium transition-colors group-hover:text-white sm:text-base ${
                                             entry.isMine
                                                 ? "text-emerald-50"
                                                 : index === 0
@@ -162,29 +157,29 @@ export default function DashboardLeaderboard({
                                                     : "text-paper/85"
                                         }`}
                                     >
-                                        {/* Username gets remaining width and truncates */}
-                                        <span className="block min-w-0 flex-1 truncate">
+                                        <span
+                                            className="block min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap"
+                                            title={entry.username}
+                                        >
                                             {entry.username}
                                         </span>
 
-                                        {/* Award badge */}
                                         {award && (
                                             <span
-                                                className={`inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[9px] font-bold tracking-wide sm:ml-0.5 sm:text-[10px] ${award.tone}`}
+                                                className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold tracking-wide sm:text-[10px] ${award.tone}`}
                                             >
                                                 {award.label}
                                             </span>
                                         )}
 
-                                        {/* Current user badge */}
                                         {entry.isMine && (
-                                            <span className="inline-flex shrink-0 items-center rounded-full bg-emerald-300/10 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-100/85 sm:ml-0.5 sm:text-[10px]">
+                                            <span className="shrink-0 rounded-full bg-emerald-300/10 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-100/85 sm:text-[10px]">
                                                 তুমি
                                             </span>
                                         )}
                                     </div>
 
-                                    {/* Battle score */}
+                                    {/* Score */}
                                     <span className="flex shrink-0 items-baseline gap-1 whitespace-nowrap text-right font-semibold text-white/85">
                                         <span className="bangla-digits text-sm sm:text-base">
                                             {formatBanglaNumber(entry.battleScore)}
@@ -197,11 +192,10 @@ export default function DashboardLeaderboard({
                                 </Link>
                             );
                         })}
-
                     </div>
                 ) : (
                     <div className="grid min-h-40 place-items-center px-6 py-10 text-center">
-                        <div className="min-w-0">
+                        <div>
                             <Trophy
                                 size={32}
                                 className="mx-auto mb-3 text-paper/35"
@@ -210,7 +204,7 @@ export default function DashboardLeaderboard({
                             <p className="text-sm font-medium text-paper/65">
                                 {error
                                     ? "লিডারবোর্ডের তথ্য পাওয়া যাচ্ছে না।"
-                                    : "এই মুহূর্তে লিডারবোর্ডের তথ্য পাওয়া যাচ্ছে না।"}
+                                    : "এই মুহূর্তে লিডারবোর্ডের তথ্য পাওয়া যাচ্ছে না."}
                             </p>
 
                             {error && (

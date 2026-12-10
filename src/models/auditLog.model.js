@@ -10,7 +10,7 @@ const auditLogSchema = new mongoose.Schema(
       enum: [
         "USER_BANNED", "USER_ACTIVATED", "USER_RESTRICTED", 
         "ROLE_PROMOTED", "ROLE_DEMOTED", 
-        "BADGE_MANUAL_SET", "BADGE_EVALUATION_TRIGGERED",
+        "BADGE_MANUAL_SET", "BADGE_MANUAL_REMOVED", "BADGE_EVALUATION_TRIGGERED",
         "BADGE_CACHE_REVOKED", "DATABASE_CONNECTION_RETRY"
       ],
       index: true 

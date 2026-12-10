@@ -2,7 +2,7 @@ import { asyncHandler } from "../../middlewares/asyncHandler.middleware.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { AdminService } from "./admin.service.js";
 import { AuditLog } from "../../models/auditLog.model.js";
-import { setManualBadgeHolders } from "../profile/badges/badge.service.js";
+import { removeManualBadgeHolder, setManualBadgeHolders } from "../profile/badges/badge.service.js";
 import { runDailyBadgeEvaluation } from "../profile/badges/badge.cron.js";
 
 import { AdminHealthService } from "./admin.health.service.js";
@@ -43,6 +43,22 @@ export const AdminController = {
         });
 
         return res.status(200).json(new ApiResponse(200, result, `Badge '${badgeSlug}' manually updated.`));
+    }),
+
+    removeManualBadgeHolder: asyncHandler(async (req, res) => {
+        const { badgeSlug, userId } = req.params;
+        const result = await removeManualBadgeHolder(userId);
+
+        await AuditLog.create({
+            adminId: req.user._id,
+            action: "BADGE_MANUAL_REMOVED",
+            targetUserId: userId,
+            metadata: { badgeSlug, removed: result.removed },
+            ipAddress: req.ip || req.socket?.remoteAddress,
+            userAgent: req.headers["user-agent"]
+        });
+
+        return res.status(200).json(new ApiResponse(200, result, `Badge '${badgeSlug}' removed from user.`));
     }),
 
     triggerBadgeEvaluation: asyncHandler(async (req, res) => {

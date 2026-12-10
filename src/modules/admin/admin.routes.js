@@ -16,6 +16,7 @@ router.get("/users/:userId/support", validate(AdminValidator.getUserSupportData)
 
 // --- Pillar B: Badge & Economy Control ---
 router.put("/badges/:badgeSlug", validate(AdminValidator.setManualBadge), AdminController.setManualBadge);
+router.delete("/badges/:badgeSlug/holders/:userId", validate(AdminValidator.removeManualBadgeHolder), AdminController.removeManualBadgeHolder);
 router.post("/badges/evaluate", AdminController.triggerBadgeEvaluation);
 
 // --- Pillar C: Content Moderation (TIER 1) ---

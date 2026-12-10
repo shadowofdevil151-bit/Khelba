@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { VALID_USER_ROLES, VALID_USER_STATUSES } from "../../constants/user.constants.js";
-import { BADGE_SLUGS } from "../profile/badges/badge.config.js";
+import { ARCHITECT_MAX_HOLDERS, BADGE_SLUGS } from "../profile/badges/badge.config.js";
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i, "Invalid MongoDB ObjectId");
 const subjectCode = z.string().trim().min(1).max(32);
@@ -30,12 +30,20 @@ export const AdminValidator = {
   }),
   setManualBadge: z.object({
     body: z.object({
-      userIds: z.array(objectId).max(10),
-      maxHolders: z.coerce.number().int().positive().optional(),
+      userIds: z.array(objectId).max(ARCHITECT_MAX_HOLDERS),
+      maxHolders: z.coerce.number().int().positive().max(ARCHITECT_MAX_HOLDERS).optional(),
       metricValue: z.coerce.number().optional()
     }),
     query: z.object({}),
     params: z.object({ badgeSlug: z.literal(BADGE_SLUGS.ARCHITECT) })
+  }),
+  removeManualBadgeHolder: z.object({
+    body: z.object({}),
+    query: z.object({}),
+    params: z.object({
+      badgeSlug: z.literal(BADGE_SLUGS.ARCHITECT),
+      userId: objectId
+    })
   }),
   // UPDATED: Added advanced filters for audit logs
   listAuditLogs: z.object({

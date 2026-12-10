@@ -42,6 +42,7 @@ export const BADGE_HISTORY_EVENTS = Object.freeze({
   DETHRONED: "DETHRONED",
   VACATED: "VACATED",
   MANUAL_SET: "MANUAL_SET",
+  MANUAL_REMOVED: "MANUAL_REMOVED",
 });
 
 export const BADGE_TIMEZONE = "Asia/Dhaka";
@@ -49,11 +50,12 @@ export const BATTLE_RETENTION_LIMIT = 100;
 export const BUTCHER_WINDOW_DAYS = 7;
 export const DEADEYE_MIN_BATTLES = 50;
 export const PREVIOUS_HOLDERS_LIMIT = 20;
+export const ARCHITECT_MAX_HOLDERS = 5;
 
 export const DEFAULT_BADGE_DEFINITIONS = Object.freeze([
   {
     badgeSlug: BADGE_SLUGS.ARCHITECT,
-    maxHolders: 1,
+    maxHolders: ARCHITECT_MAX_HOLDERS,
     evaluationMetric: EVALUATION_METRICS.SYSTEM,
     evaluationProcess:
       "Manually set and managed by the creator/system. Does not auto-change during daily cron evaluation.",

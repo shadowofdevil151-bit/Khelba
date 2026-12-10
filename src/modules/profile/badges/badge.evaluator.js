@@ -60,23 +60,31 @@ const safeCandidateLimit = (limit) => Math.max(1, Number(limit) || 1);
 export async function ensureDefaultBadgeStates() {
   try {
     await BadgeState.bulkWrite(
-      DEFAULT_BADGE_DEFINITIONS.map((definition) => ({
-        updateOne: {
-          filter: { badgeSlug: definition.badgeSlug },
-          update: {
-            $setOnInsert: {
-              badgeSlug: definition.badgeSlug,
-              maxHolders: definition.maxHolders,
-              evaluationMetric: definition.evaluationMetric,
-              evaluationProcess: definition.evaluationProcess,
-              holders: [],
-              previousHolders: [],
-              lastEvaluatedDateKey: null,
-            },
+      DEFAULT_BADGE_DEFINITIONS.map((definition) => {
+        const update = {
+          $setOnInsert: {
+            badgeSlug: definition.badgeSlug,
+            maxHolders: definition.maxHolders,
+            evaluationMetric: definition.evaluationMetric,
+            evaluationProcess: definition.evaluationProcess,
+            holders: [],
+            previousHolders: [],
+            lastEvaluatedDateKey: null,
           },
-          upsert: true,
-        },
-      })),
+        };
+        if (definition.badgeSlug === BADGE_SLUGS.ARCHITECT) {
+          update.$set = { maxHolders: definition.maxHolders };
+          delete update.$setOnInsert.maxHolders;
+        }
+
+        return {
+          updateOne: {
+            filter: { badgeSlug: definition.badgeSlug },
+            update,
+            upsert: true,
+          },
+        };
+      }),
       { ordered: false }
     );
   } catch (error) {

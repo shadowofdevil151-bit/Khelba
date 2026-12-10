@@ -9,6 +9,7 @@ import {
   BADGE_SLUGS,
   BADGE_HISTORY_EVENTS,
   COMPETITIVE_BADGE_PRIORITY,
+  ARCHITECT_MAX_HOLDERS,
   PREVIOUS_HOLDERS_LIMIT,
   getDhakaDateKey,
 } from "./badge.config.js";
@@ -41,6 +42,7 @@ export async function setManualBadgeHolders({
   userIds = [],
   maxHolders,
   metricValue = 0,
+  removeUserId = null,
 }) {
   if (badgeSlug !== BADGE_SLUGS.ARCHITECT) {
     throw new ApiError(400, "Only the Architect badge can be assigned manually.");
@@ -57,14 +59,43 @@ export async function setManualBadgeHolders({
     if (!architectState) throw new ApiError(404, "Architect badge state was not found.");
 
     const parsedMax = maxHolders === undefined || maxHolders === null
-      ? architectState.maxHolders
+      ? ARCHITECT_MAX_HOLDERS
       : Number(maxHolders);
-    if (!Number.isInteger(parsedMax) || parsedMax < 1) {
-      throw new ApiError(400, "maxHolders must be an integer >= 1.");
+    if (!Number.isInteger(parsedMax) || parsedMax < 1 || parsedMax > ARCHITECT_MAX_HOLDERS) {
+      throw new ApiError(400, `maxHolders must be an integer from 1 to ${ARCHITECT_MAX_HOLDERS}.`);
     }
 
-    const uniqueIds = Array.from(new Set((userIds || []).filter(Boolean).map(String)));
-    if (uniqueIds.length > 10 || uniqueIds.length > parsedMax) {
+    if (removeUserId && !mongoose.Types.ObjectId.isValid(String(removeUserId))) {
+      throw new ApiError(400, "Invalid userId.");
+    }
+
+    const previousArchitectHolders = architectState.holders || [];
+    const targetWasHolder = removeUserId && previousArchitectHolders.some(
+      (holder) => String(holder.userId) === String(removeUserId)
+    );
+    if (removeUserId && !targetWasHolder) {
+      return {
+        badgeSlug: BADGE_SLUGS.ARCHITECT,
+        maxHolders: parsedMax,
+        holders: previousArchitectHolders,
+        removed: false,
+      };
+    }
+
+    let requestedIds = userIds || [];
+    if (removeUserId) {
+      const currentIds = previousArchitectHolders.map((holder) => String(holder.userId));
+      const activeUsers = await User.find({ _id: { $in: currentIds }, status: "ACTIVE" })
+        .select("_id")
+        .lean();
+      const activeIds = new Set(activeUsers.map((user) => String(user._id)));
+      requestedIds = currentIds.filter((currentId) =>
+        currentId !== String(removeUserId) && activeIds.has(currentId)
+      );
+    }
+
+    const uniqueIds = Array.from(new Set(requestedIds.filter(Boolean).map(String)));
+    if (uniqueIds.length > ARCHITECT_MAX_HOLDERS || uniqueIds.length > parsedMax) {
       throw new ApiError(400, "The Architect holder list exceeds its configured capacity.");
     }
     for (const userId of uniqueIds) {
@@ -84,7 +115,6 @@ export async function setManualBadgeHolders({
 
     const now = new Date();
     const dateKey = getDhakaDateKey(now);
-    const previousArchitectHolders = architectState.holders || [];
     const existingArchitectById = new Map(
       previousArchitectHolders.map((holder) => [String(holder.userId), holder])
     );
@@ -117,7 +147,15 @@ export async function setManualBadgeHolders({
 
       const diff = buildBadgeStateDiff(state, nextHolders, dateKey, now);
       if (state.badgeSlug === BADGE_SLUGS.ARCHITECT && diff.history) {
-        diff.history.eventType = BADGE_HISTORY_EVENTS.MANUAL_SET;
+        diff.history.eventType = removeUserId
+          ? BADGE_HISTORY_EVENTS.MANUAL_REMOVED
+          : BADGE_HISTORY_EVENTS.MANUAL_SET;
+        if (removeUserId) {
+          const removedIds = new Set(diff.history.fromUserIds.map(String));
+          diff.previousHolders = diff.previousHolders.map((holder) =>
+            removedIds.has(String(holder.userId)) ? { ...holder, dethronedBy: null } : holder
+          );
+        }
       }
       if (state.badgeSlug === BADGE_SLUGS.ARCHITECT) {
         responseHolders = diff.holders;
@@ -164,6 +202,7 @@ export async function setManualBadgeHolders({
       holders: responseHolders,
       lastEvaluatedDateKey: dateKey,
       cacheSynced,
+      ...(removeUserId ? { removed: Boolean(targetWasHolder) } : {}),
     };
   });
 
@@ -171,6 +210,10 @@ export async function setManualBadgeHolders({
     throw new ApiError(409, "Badge allocation is currently running; retry shortly.");
   }
   return lock.result;
+}
+
+export async function removeManualBadgeHolder(userId) {
+  return setManualBadgeHolders({ removeUserId: userId });
 }
 
 export { PREVIOUS_HOLDERS_LIMIT };

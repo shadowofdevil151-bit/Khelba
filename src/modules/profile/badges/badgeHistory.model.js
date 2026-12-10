@@ -15,7 +15,7 @@ const badgeHistorySchema = new mongoose.Schema(
     eventType: {
       type: String,
       required: true,
-      enum: ["AWARDED", "DETHRONED", "VACATED", "MANUAL_SET"],
+      enum: ["AWARDED", "DETHRONED", "VACATED", "MANUAL_SET", "MANUAL_REMOVED"],
     },
     toUserIds: [
       {

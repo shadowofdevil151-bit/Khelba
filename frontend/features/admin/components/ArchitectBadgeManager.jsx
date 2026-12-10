@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Check, Crown, LoaderCircle, RefreshCw, Search, ShieldCheck, UserRound } from "lucide-react";
+import { AlertTriangle, Check, Crown, LoaderCircle, RefreshCw, Search, ShieldCheck, Trash2, UserRound } from "lucide-react";
 import { api } from "@/lib/api";
 import { getPlayerBadgeInfo } from "@/features/badges/aura/auraTypes";
 
@@ -209,6 +209,43 @@ export default function ArchitectBadgeManager() {
         }
     };
 
+    const removeArchitect = async (holder) => {
+        const holderId = String(holder.userId);
+        const holderName = holder.user.username || holder.user.name || holderId;
+        if (saving || !window.confirm(`Remove the Architect badge from ${holderName}?`)) return;
+
+        setSaving(true);
+        setActionError("");
+        setSuccess("");
+        try {
+            const response = await api(
+                `/admin/badges/${encodeURIComponent(ARCHITECT_SLUG)}/holders/${encodeURIComponent(holderId)}`,
+                { method: "DELETE" }
+            );
+            setSuccess(response.data?.removed
+                ? `Architect badge removed from ${holderName}.`
+                : `${holderName} no longer holds the Architect badge.`);
+            if (selectedId === holderId) {
+                setSelectedUser(null);
+                setSelectedBadge(null);
+                setSelectedBadgeLoaded(false);
+            }
+            await loadBadgeState();
+        } catch (error) {
+            const refreshedState = await loadBadgeState();
+            const stillAssigned = refreshedState?.holders?.some(
+                (current) => String(current.userId) === holderId
+            );
+            if (refreshedState && !stillAssigned) {
+                setSuccess(`Architect badge removed from ${holderName}.`);
+            } else {
+                setActionError(error.message || "Architect badge could not be removed.");
+            }
+        } finally {
+            setSaving(false);
+        }
+    };
+
     const runEvaluation = async () => {
         const warning = forceEvaluation
             ? "Force a badge evaluation now? This may reassign all automatic competitive badges."
@@ -240,7 +277,7 @@ export default function ArchitectBadgeManager() {
                     <div>
                         <h2 className="text-xl font-semibold text-white">Architect badge</h2>
                         <p className="mt-1 text-sm leading-6 text-paper/60">
-                            Assign or replace an Architect holder. The server enforces the holder limit and records the change in badge history.
+                            Assign, remove, or replace holders. Up to five users can hold Architect; all changes are recorded.
                         </p>
                     </div>
                 </div>
@@ -274,7 +311,19 @@ export default function ArchitectBadgeManager() {
                                         <span className="truncate text-sm text-paper">{holder.user.username || holder.user.name || holder.userId}</span>
                                         <span className="truncate text-xs text-paper/40">{holder.userId}</span>
                                     </div>
-                                    <span className="shrink-0 text-xs text-amber-100/70">Architect</span>
+                                    <div className="flex shrink-0 items-center gap-3">
+                                        <span className="hidden text-xs text-amber-100/70 sm:inline">Architect</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => removeArchitect(holder)}
+                                            disabled={saving || loadingBadgeState}
+                                            aria-label={`Remove Architect badge from ${holder.user.username || holder.user.name || holder.userId}`}
+                                            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-rose-200/15 px-2.5 text-xs font-medium text-rose-100/80 hover:bg-rose-200/[0.08] disabled:cursor-not-allowed disabled:opacity-50"
+                                        >
+                                            {saving ? <LoaderCircle size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                                            Remove
+                                        </button>
+                                    </div>
                                 </li>
                             ))}
                         </ul>

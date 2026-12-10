@@ -5,9 +5,6 @@ const withPWA = withPWAInit({
     register: true,
     skipWaiting: true,
     disable: process.env.NODE_ENV === "development", // Crucial: Prevents caching headaches in dev
-    fallbacks: {
-        Document: "/offline", // ✅ Routes offline navigation to /offline
-    },
     runtimeCaching: [
         {
             urlPattern: /^https?.*/,

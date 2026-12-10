@@ -9,7 +9,7 @@
       "resources": [
         { "type": "mcq" },
         { "type": "cq" },
-        { "type": "notes", "folder": "/hsc-notes/pmm-1st" }
+        { "type": "notes", "folder": "/hsc-notes/PMM-1st" }
       ],
       "chapters": [
         { "number": 1, "title": "উৎপাদন" },
@@ -31,7 +31,7 @@
       "resources": [
         { "type": "mcq" },
         { "type": "cq" },
-        { "type": "notes", "folder": "/hsc-notes/pmm-2nd" }
+        { "type": "notes", "folder": "/hsc-notes/PMM-2nd" }
       ],
       "chapters": [
         { "number": 1, "title": "বিপণন পরিচিতি" },

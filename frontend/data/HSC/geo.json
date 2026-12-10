@@ -51,7 +51,48 @@
         { "type": "cq" },
         { "type": "notes", "folder": "/hsc-notes/GEO-2nd" }
       ],
-      "chapters": []
+      "chapters": [
+        {
+          "number": 1,
+          "title": "অধ্যায় ১: মানব ভূগোল (Human Geography)"
+        },
+        {
+          "number": 2,
+          "title": "অধ্যায় ২: জনসংখ্যা (Population)"
+        },
+        {
+          "number": 3,
+          "title": "অধ্যায় ৩: মানব বসতি (Human Settlement)"
+        },
+        {
+          "number": 4,
+          "title": "অধ্যায় ৪: কৃষি (Agriculture)"
+        },
+        {
+          "number": 5,
+          "title": "অধ্যায় ৫: খনিজ ও শক্তি সম্পদ (Mineral & Energy Resources)"
+        },
+        {
+          "number": 6,
+          "title": "অধ্যায় ৬: শিল্প (Industry)"
+        },
+        {
+          "number": 7,
+          "title": "অধ্যায় ৭: পরিবহন ও যোগাযোগ 🚆🚢✈️"
+        },
+        {
+          "number": 8,
+          "title": "অধ্যায় ৮: বাণিজ্য (Trade)"
+        },
+        {
+          "number": 9,
+          "title": "অধ্যায় ৯: দূষণ ও দুর্যোগ (Pollution and Disaster)"
+        },
+        {
+          "number": 10,
+          "title": "অধ্যায় ১০: মানচিত্র অভিক্ষেপ (Map Projection)"
+        }
+      ]
     }
   ]
 }

@@ -47,7 +47,40 @@
         { "type": "cq" },
         { "type": "notes", "folder": "/hsc-notes/LOG-2nd" }
       ],
-      "chapters": []
+      "chapters": [
+        {
+          "number": 1,
+          "title": "অধ্যায় ১: যৌক্তিক সংজ্ঞা (Logical Definition)"
+        },
+        {
+          "number": 2,
+          "title": "অধ্যায় ২: যৌক্তিক বিভাগ (Logical Division)"
+        },
+        {
+          "number": 3,
+          "title": "অধ্যায় ৩: আরোহের প্রকারভেদ (Classification of Induction)"
+        },
+        {
+          "number": 4,
+          "title": "অধ্যায় ৪: প্রকল্প (Hypothesis)"
+        },
+        {
+          "number": 5,
+          "title": "অধ্যায় ৫: কার্যকারণ সম্পর্ক প্রমাণ পদ্ধতি (Method of Causation Relation Proof)"
+        },
+        {
+          "number": 6,
+          "title": "অধ্যায় ৬: ব্যাখ্যা (Explanation)"
+        },
+        {
+          "number": 7,
+          "title": "অধ্যায় ৭: শ্রেণিকরণ (Classification)"
+        },
+        {
+          "number": 8,
+          "title": "অধ্যায় ৮: সম্ভাবনা (Probability)"
+        }
+      ]
     }
   ]
 }

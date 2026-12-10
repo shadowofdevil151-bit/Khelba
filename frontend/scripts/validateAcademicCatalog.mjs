@@ -1,9 +1,35 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const dataDirectory = fileURLToPath(new URL("../data/", import.meta.url));
+const publicDirectory = fileURLToPath(new URL("../public/", import.meta.url));
 const levels = ["SSC", "HSC"];
+const noteFolderAliases = {
+  HSC: {
+    AGR: "AS",
+    BIO: "BLG",
+    CCG: "CGG",
+    ECO: "ECN",
+    FBI: "FIB",
+    HIS: "HST",
+    HMT: "MAT",
+    LOG: "LGC",
+    SWK: "SW"
+  },
+  SSC: {
+    BUS: "ent",
+    CIV: "cvc",
+    HIN: "hnd",
+    HMS: "hom",
+    HMT: "him"
+  }
+};
+const hscSectionFolders = {
+  extra: "sohopath",
+  poem: "poetry",
+  prose: "prose"
+};
 const banglaResourceExpectations = {
   SSC: {
     1: ["mcq", "cq", "notes"],
@@ -11,13 +37,71 @@ const banglaResourceExpectations = {
   },
   HSC: {
     1: ["mcq", "cq", "notes"],
-    2: ["notes"]
+    2: []
   }
 };
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
+
+function exactFileExists(relativePath) {
+  let currentPath = publicDirectory;
+
+  for (const segment of relativePath.split("/")) {
+    let entries;
+    try {
+      entries = readdirSync(currentPath);
+    } catch {
+      return false;
+    }
+
+    if (!entries.includes(segment)) return false;
+    currentPath = join(currentPath, segment);
+  }
+
+  try {
+    return statSync(currentPath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function notesFileCandidates(level, subject, paper, chapter) {
+  const resource = paper.resources.find((item) => item.type === "notes");
+  if (!resource) return [];
+
+  const folders = resource.folder.replace(/^\/+/, "").split("/");
+  const alias = noteFolderAliases[level]?.[subject.shortCode];
+  if (alias) {
+    folders[folders.length - 1] = level === "HSC"
+      ? `${alias}-${paper.paper === 1 ? "1st" : "2nd"}`
+      : alias;
+  }
+
+  const folder = folders.join("/");
+  const candidates = [`${folder}/${chapter.number}.md`];
+  if (level !== "HSC") return candidates;
+
+  const resolvedFolderName = folders[folders.length - 1];
+  const subjectPrefix = resolvedFolderName.replace(/-(?:1st|2nd)$/i, "").toLowerCase();
+  const filename = `${subjectPrefix}-${chapter.number}.md`;
+  const sectionFolder = hscSectionFolders[chapter.section];
+
+  if (sectionFolder) {
+    const sectionNumber = paper.chapters
+      .filter((item) => item.section === chapter.section)
+      .findIndex((item) => item.number === chapter.number) + 1;
+    candidates.push(
+      `${folder}/${sectionFolder}/${subjectPrefix}-${sectionNumber}.md`,
+      `${folder}/${sectionFolder}/${filename}`
+    );
+  }
+  candidates.push(`${folder}/${filename}`);
+  return [...new Set(candidates)];
+}
+
+let validatedNotesChapterCount = 0;
 
 for (const level of levels) {
   const directory = join(dataDirectory, level);
@@ -63,6 +147,35 @@ for (const level of levels) {
         ),
         `${location}: chapters require a number and title`
       );
+
+      const notesResource = paper.resources.find((resource) => resource.type === "notes");
+      if (notesResource) {
+        if (notesResource.chapterNumbers !== undefined) {
+          assert(
+            Array.isArray(notesResource.chapterNumbers) &&
+              new Set(notesResource.chapterNumbers).size === notesResource.chapterNumbers.length &&
+              notesResource.chapterNumbers.every((number) =>
+                paper.chapters.some((chapter) => Number(chapter.number) === Number(number))
+              ),
+            `${location}: notes chapterNumbers must uniquely reference existing chapters`
+          );
+        }
+
+        const availableChapters = paper.chapters.filter((chapter) =>
+          !Array.isArray(notesResource.chapterNumbers) ||
+          notesResource.chapterNumbers.some((number) => Number(number) === Number(chapter.number))
+        );
+        assert(availableChapters.length > 0, `${location}: notes resource has no available chapters`);
+
+        for (const chapter of availableChapters) {
+          const candidates = notesFileCandidates(level, subject, paper, chapter);
+          assert(
+            candidates.some(exactFileExists),
+            `${location} chapter ${chapter.number}: no notes file found (${candidates.join(", ")})`
+          );
+          validatedNotesChapterCount++;
+        }
+      }
     }
   }
 
@@ -78,4 +191,4 @@ for (const level of levels) {
   }
 }
 
-console.log("Academic catalogs are valid.");
+console.log(`Academic catalogs are valid; verified ${validatedNotesChapterCount} notes chapter paths.`);

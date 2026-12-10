@@ -8,9 +8,7 @@
       "streams": [
         "ARTS"
       ],
-      "resources": [
-        { "type": "notes", "folder": "/hsc-notes/SAN-1st" }
-      ],
+      "resources": [],
       "chapters": []
     },
     {
@@ -19,9 +17,7 @@
       "streams": [
         "ARTS"
       ],
-      "resources": [
-        { "type": "notes", "folder": "/hsc-notes/SAN-2nd" }
-      ],
+      "resources": [],
       "chapters": []
     }
   ]

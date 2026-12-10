@@ -10,9 +10,7 @@
         "ARTS",
         "COMMERCE"
       ],
-      "resources": [
-        { "type": "notes", "folder": "/hsc-notes/HIN-1st" }
-      ],
+      "resources": [],
       "chapters": []
     },
     {
@@ -23,9 +21,7 @@
         "ARTS",
         "COMMERCE"
       ],
-      "resources": [
-        { "type": "notes", "folder": "/hsc-notes/HIN-2nd" }
-      ],
+      "resources": [],
       "chapters": []
     }
   ]

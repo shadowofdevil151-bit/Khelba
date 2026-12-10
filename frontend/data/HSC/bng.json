@@ -163,12 +163,7 @@
         "ARTS",
         "COMMERCE"
       ],
-      "resources": [
-        {
-          "type": "notes",
-          "folder": "/hsc-notes/BNG-2nd"
-        }
-      ],
+      "resources": [],
       "chapters": [
         {
           "number": 1,

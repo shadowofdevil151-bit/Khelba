@@ -13,7 +13,40 @@
         { "type": "cq" },
         { "type": "notes", "folder": "/hsc-notes/PSY-1st" }
       ],
-      "chapters": []
+      "chapters": [
+        {
+          "number": 1,
+          "title": "অধ্যায় ১: মনোবিজ্ঞান পরিচিতি (Introduction to Psychology)"
+        },
+        {
+          "number": 2,
+          "title": "অধ্যায় ২: আচরণের ধারণা ও প্রভাববিস্তারকারী উপাদান 🧠"
+        },
+        {
+          "number": 3,
+          "title": "অধ্যায় ৩: আচরণের জৈবিক ভিত্তি (Biological Bases of Behaviour)"
+        },
+        {
+          "number": 4,
+          "title": "অধ্যায় ৪: প্রেষণা ও আবেগ (Motivation and Emotion)"
+        },
+        {
+          "number": 5,
+          "title": "অধ্যায় ৫: শিক্ষণ ও স্মৃতি (Learning and Memory)"
+        },
+        {
+          "number": 6,
+          "title": "অধ্যায় ৬: সংবেদন ও প্রত্যক্ষণ (Sensation and Perception)"
+        },
+        {
+          "number": 7,
+          "title": "অধ্যায় ৭: বয়ঃসন্ধিকাল ও মানসিক স্বাস্থ্য (Puberty and Mental Health)"
+        },
+        {
+          "number": 8,
+          "title": "অধ্যায় ৮: পরিসংখ্যান পরিচিতি (Introduction to Statistics)"
+        }
+      ]
     },
     {
       "paper": 2,
@@ -26,7 +59,40 @@
         { "type": "cq" },
         { "type": "notes", "folder": "/hsc-notes/PSY-2nd" }
       ],
-      "chapters": []
+      "chapters": [
+        {
+          "number": 1,
+          "title": "অধ্যায় ১: বুদ্ধি (Intelligence)"
+        },
+        {
+          "number": 2,
+          "title": "অধ্যায় ২: ব্যক্তিত্ব (Personality)"
+        },
+        {
+          "number": 3,
+          "title": "অধ্যায় ৩: মনোভাব (Attitude)"
+        },
+        {
+          "number": 4,
+          "title": "অধ্যায় ৪: আচরণের উপর পরিবেশের প্রভাব"
+        },
+        {
+          "number": 5,
+          "title": "অধ্যায় ৫: মানসিক চাপ এবং চাপ মোকাবেলা (Mental Stress and Reaction to Stress)"
+        },
+        {
+          "number": 6,
+          "title": "অধ্যায় ৬: মূল্যবোধ (Value)"
+        },
+        {
+          "number": 7,
+          "title": "অধ্যায় ৭: মনোবিজ্ঞানে গবেষণার পদ্ধতিসমূহ (Research Methods in Psychology)"
+        },
+        {
+          "number": 8,
+          "title": "অধ্যায় ৮: পরিসংখ্যান (Statistics)"
+        }
+      ]
     }
   ]
 }

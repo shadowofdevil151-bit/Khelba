@@ -13,7 +13,48 @@
         { "type": "cq" },
         { "type": "notes", "folder": "/hsc-notes/SOC-1st" }
       ],
-      "chapters": []
+      "chapters": [
+        {
+          "number": 1,
+          "title": "অধ্যায় ১: সমাজবিজ্ঞানের উৎপত্তি ও বিকাশ"
+        },
+        {
+          "number": 2,
+          "title": "অধ্যায় ২: সমাজবিজ্ঞানের বৈজ্ঞানিক মর্যাদা"
+        },
+        {
+          "number": 3,
+          "title": "অধ্যায় ৩: সমাজবিজ্ঞানীদের মতবাদ ও অবদান"
+        },
+        {
+          "number": 4,
+          "title": "অধ্যায় ৪: সমাজবিজ্ঞানের মৌল প্রত্যয় (Basic Concepts of Sociology)"
+        },
+        {
+          "number": 5,
+          "title": "অধ্যায় ৫: সামাজিক প্রতিষ্ঠান (Social Institutions)"
+        },
+        {
+          "number": 6,
+          "title": "অধ্যায় ৬: সমাজজীবনে প্রভাব বিস্তারকারী উপাদান (Factors Influencing Social Life)"
+        },
+        {
+          "number": 7,
+          "title": "Chapter 7: সামাজিকীকরণ প্রক্রিয়া (Socialization Process)"
+        },
+        {
+          "number": 8,
+          "title": "অধ্যায় ৮: সামাজিক স্তরবিন্যাস ও অসমতা (Social Stratification and Inequality)"
+        },
+        {
+          "number": 9,
+          "title": "অধ্যায় ৯: সামাজিক ব্যবস্থা - অর্থনৈতিক ব্যবস্থা ও সম্পত্তি"
+        },
+        {
+          "number": 10,
+          "title": "অধ্যায় ১০: বিচ্যুতিমূলক আচরণ এবং অপরাধ (Deviant Behaviour and Crime)"
+        }
+      ]
     },
     {
       "paper": 2,
@@ -26,7 +67,48 @@
         { "type": "cq" },
         { "type": "notes", "folder": "/hsc-notes/SOC-2nd" }
       ],
-      "chapters": []
+      "chapters": [
+        {
+          "number": 1,
+          "title": "বাংলাদেশে সমাজবিজ্ঞান চর্চার বিকাশ (Manifestation of Sociology Practice in Bangladesh)"
+        },
+        {
+          "number": 2,
+          "title": "অধ্যায় ২: বাংলাদেশের সমাজ ও সংস্কৃতি"
+        },
+        {
+          "number": 3,
+          "title": "অধ্যায় ৩: প্রত্নতত্ত্বের ভিত্তিতে বাংলাদেশের সমাজ ও সভ্যতা"
+        },
+        {
+          "number": 4,
+          "title": "অধ্যায় ৪: বাংলাদেশের নৃগোষ্ঠীর জীবনধারা"
+        },
+        {
+          "number": 5,
+          "title": "অধ্যায় ৫: বাংলাদেশের অভ্যুদয়ের সামাজিক প্রেক্ষাপট"
+        },
+        {
+          "number": 6,
+          "title": "অধ্যায় ৬: বাংলাদেশের গ্রামীণ ও শহুরে সমাজ"
+        },
+        {
+          "number": 7,
+          "title": "অধ্যায় ৭: বাংলাদেশে বিবাহ, পরিবার এবং জ্ঞাতিসম্পর্ক 🇧🇩"
+        },
+        {
+          "number": 8,
+          "title": "অধ্যায় ৮: বাংলাদেশের সামাজিক পরিবর্তন"
+        },
+        {
+          "number": 9,
+          "title": "অধ্যায় ৯: বাংলাদেশের সামাজিক সমস্যা ও প্রতিকারের উপায় 🇧🇩"
+        },
+        {
+          "number": 10,
+          "title": "অধ্যায় ১০: বাংলাদেশের সামাজিক উন্নয়ন 🇧🇩 *(Social Development of Bangladesh)*"
+        }
+      ]
     }
   ]
 }

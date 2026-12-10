@@ -1,3 +1,4 @@
+// components/UserAvatar.jsx
 "use client";
 import BadgeAura from "@/features/badges/aura/BadgeAura";
 import { getPlayerBadgeInfo } from "@/features/badges/aura/auraTypes";
@@ -10,7 +11,7 @@ function getAvatarUrl(user) {
     if (user.picture) return user.picture;
     if (user.profileImage) return user.profileImage;
     if (user.avatar?.url) return user.avatar.url;
-    
+
     const profile = user.profile;
     if (profile) {
         if (typeof profile.avatar === "string") return profile.avatar;
@@ -19,16 +20,15 @@ function getAvatarUrl(user) {
         if (profile.picture) return profile.picture;
         if (profile.profileImage) return profile.profileImage;
     }
-    
     return null;
 }
 
-export default function UserAvatar({ 
-    user, 
-    size = "md", 
-    variant = "avatar", 
+export default function UserAvatar({
+    user,
+    size = "md",
+    variant = "avatar",
     className = "",
-    containerClassName = "", 
+    containerClassName = "",
     fallbackIcon = null,
     showStatus = false,
     online = false,
@@ -39,7 +39,6 @@ export default function UserAvatar({
     const badgeInfo = getPlayerBadgeInfo(user);
     const auraEnabled = forceProfileImage ? false : badgeInfo.auraEnabled;
     const activeBadge = forceProfileImage ? null : badgeInfo.badge;
-    
     const portraitUrl = getAvatarUrl(user);
     const username = user.username || user.profile?.username || "শিক্ষার্থী";
 
@@ -52,9 +51,16 @@ export default function UserAvatar({
     };
 
     const wrapperClass = containerClassName || sizeClasses[size] || sizeClasses.md;
-    const scaleClass = size === "xl" || size === "lg" ? "scale-[1.6]" : size === "md" ? "scale-[1.4]" : "scale-[1.25]";
+
+    // ✅ REDUCED SCALE: More reasonable scaling to prevent overflow
+    const scaleClass = size === "xl" || size === "lg"
+        ? "scale-[1.25]"
+        : size === "md"
+            ? "scale-[1.15]"
+            : "scale-[1.08]";
 
     let content;
+
     if (auraEnabled && activeBadge) {
         content = (
             <div className={`relative flex items-center justify-center bg-transparent border-none ${wrapperClass}`}>
@@ -105,7 +111,11 @@ export default function UserAvatar({
         <div className={`relative shrink-0 ${containerClassName}`}>
             {content}
             {showStatus && (
-                <span aria-hidden="true" className={`absolute -bottom-0.5 -right-0.5 z-30 h-2.5 w-2.5 rounded-full border-2 border-[#14161b] ${online ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,.7)]" : "bg-zinc-500"}`}/>
+                <span
+                    aria-hidden="true"
+                    className={`absolute -bottom-0.5 -right-0.5 z-30 h-2.5 w-2.5 rounded-full border-2 border-[#14161b] ${online ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,.7)]" : "bg-zinc-500"
+                        }`}
+                />
             )}
         </div>
     );

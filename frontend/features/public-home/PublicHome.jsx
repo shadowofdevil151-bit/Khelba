@@ -1,7 +1,7 @@
 import { sscSubjects } from "@/data/SSC";
 import { hscSubjects } from "@/data/HSC";
 import academicInteractions from "@/data/academic-interaction.json";
-import AuthenticatedHomeRedirect from "@/features/public-home/components/AuthenticatedHomeRedirect";
+import PublicHomeAuthGate from "@/features/public-home/components/PublicHomeAuthGate";
 import HomeHero from "@/features/public-home/components/HomeHero";
 import {
     FeaturesSection,
@@ -28,18 +28,21 @@ export default function PublicHome() {
             .map((dialogue) => ({ imageUrl: character.imageUrl, dialogue }));
     });
 
-    return <>
-        <AuthenticatedHomeRedirect/>
-        <a href="#main-content" className="sr-only z-50 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-black focus:not-sr-only focus:fixed focus:left-4 focus:top-4">মূল কনটেন্টে যান</a>
-        <PublicNavbar/>
-        <main id="main-content">
-            <HomeHero subject={featuredSubject} chapter={featuredChapter} companionChoices={companionChoices}/>
-            <FeaturesSection/>
-            <SubjectExplorerSection sscSubjects={sscSubjects} hscSubjects={hscSubjects}/>
-            <HowItWorksSection/>
-            <ProductPreviewSection subject={featuredSubject} chapter={featuredChapter}/>
-            <FinalCTASection/>
-        </main>
-        <PublicFooter/>
-    </>;
+    return (
+        <PublicHomeAuthGate>
+            <a href="#main-content" className="sr-only z-50 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-black focus:not-sr-only focus:fixed focus:left-4 focus:top-4">
+                মূল কনটেন্টে যান
+            </a>
+            <PublicNavbar />
+            <main id="main-content">
+                <HomeHero subject={featuredSubject} chapter={featuredChapter} companionChoices={companionChoices} />
+                <FeaturesSection />
+                <SubjectExplorerSection sscSubjects={sscSubjects} hscSubjects={hscSubjects} />
+                <HowItWorksSection />
+                <ProductPreviewSection subject={featuredSubject} chapter={featuredChapter} />
+                <FinalCTASection />
+            </main>
+            <PublicFooter />
+        </PublicHomeAuthGate>
+    );
 }

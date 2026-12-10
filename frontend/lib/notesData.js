@@ -54,7 +54,7 @@ export function notesSubjectsForStream(stream, level = 'HSC') {
         if (matchingPapers.length > 0 && !seen.has(subject.shortCode)) {
             seen.set(subject.shortCode, {
                 ...subject,
-                papers: matchingPapers
+                papers: matchingPapers.map(withAvailableNoteChapters)
             });
         }
     }
@@ -69,7 +69,7 @@ export function notesPapersForSubject(shortCode, level = 'HSC', stream = null) {
     const subject = subjects.find(s => s.shortCode === normalized);
     if (!subject) return [];
 
-    let papers = subject.papers.filter(hasAcademicNotes);
+    let papers = subject.papers.filter(hasAcademicNotes).map(withAvailableNoteChapters);
 
     if (stream) {
         const normalizedStream = String(stream).toUpperCase();
@@ -139,7 +139,25 @@ function getNotesFileCandidates(subjectCode, paper, chapter, level) {
 }
 
 function hasAcademicNotes(paper) {
-    return Boolean(getAcademicResource(paper, ACADEMIC_RESOURCE_TYPES.NOTES));
+    return notesChaptersForPaper(paper).length > 0;
+}
+
+function notesChaptersForPaper(paper) {
+    const resource = getAcademicResource(paper, ACADEMIC_RESOURCE_TYPES.NOTES);
+    if (!resource) return [];
+
+    const chapters = paper.chapters || [];
+    if (!Array.isArray(resource.chapterNumbers)) return chapters;
+
+    const availableChapterNumbers = new Set(resource.chapterNumbers.map(Number));
+    return chapters.filter(chapter => availableChapterNumbers.has(Number(chapter.number)));
+}
+
+function withAvailableNoteChapters(paper) {
+    return {
+        ...paper,
+        chapters: notesChaptersForPaper(paper)
+    };
 }
 
 export function findNotesChapter(subject, slug, paperNumber = null, level = 'HSC') {
@@ -152,7 +170,7 @@ export function findNotesChapter(subject, slug, paperNumber = null, level = 'HSC
         );
 
     for (const paper of papers) {
-        const chapter = paper.chapters.find(ch =>
+        const chapter = notesChaptersForPaper(paper).find(ch =>
             String(ch.number).toLowerCase() === normalized ||
             ch.title.toLowerCase().includes(normalized)
         );

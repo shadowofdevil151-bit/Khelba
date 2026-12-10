@@ -48,69 +48,39 @@ export default function InstallButton({ variant = "icon", className = "" }) {
 function IOSModal({ onClose }) {
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-end justify-center overflow-x-hidden overflow-y-auto bg-black/70 p-3 backdrop-blur-sm sm:items-center sm:p-4"
+      className="fixed inset-0 z-[100] flex items-end justify-center bg-black/70 p-4 backdrop-blur-sm sm:items-center"
       onClick={onClose}
     >
       <div
-        className="my-auto w-full min-w-0 max-w-sm max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-2xl border border-white/10 bg-[#2a2a2a] p-5 shadow-2xl sm:p-6"
+        className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#2a2a2a] p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex min-w-0 items-start justify-between gap-3">
-          <h2 className="min-w-0 break-words text-lg font-bold text-white">
-            অ্যাপ ইনস্টল করুন
-          </h2>
-
+        <div className="flex items-start justify-between gap-3">
+          <h2 className="text-lg font-bold text-white">অ্যাপ ইনস্টল করুন</h2>
           <button
-            type="button"
             onClick={onClose}
-            className="shrink-0 rounded-lg p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
-            aria-label="বন্ধ করুন"
+            className="rounded-lg p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
           >
             <X size={18} />
           </button>
         </div>
-
-        <p className="mt-3 break-words text-sm leading-6 text-zinc-300">
+        <p className="mt-3 text-sm leading-6 text-zinc-300">
           আপনার iPhone বা iPad-এ Khelba অ্যাপ হিসেবে ব্যবহার করতে নিচের ধাপগুলো অনুসরণ করুন:
         </p>
-
-        <ol className="mt-4 min-w-0 space-y-3 text-sm text-zinc-200">
-          <li className="flex min-w-0 items-start gap-3">
-            <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-sky-500/20 text-sky-300">
-              ১
-            </span>
-
-            <span className="min-w-0 break-words">
-              ব্রাউজারের নিচের{" "}
-              <Share2 size={14} className="mx-1 inline-block text-sky-300" />
-              (Share) বাটনে ট্যাপ করুন।
-            </span>
+        <ol className="mt-4 space-y-3 text-sm text-zinc-200">
+          <li className="flex items-start gap-3">
+            <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-sky-500/20 text-sky-300">১</span>
+            <span>ব্রাউজারের নিচের <Share2 size={14} className="inline-block mx-1 text-sky-300" /> (Share) বাটনে ট্যাপ করুন।</span>
           </li>
-
-          <li className="flex min-w-0 items-start gap-3">
-            <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-sky-500/20 text-sky-300">
-              ২
-            </span>
-
-            <span className="min-w-0 break-words">
-              নিচে স্ক্রল করে{" "}
-              <PlusSquare size={14} className="mx-1 inline-block text-sky-300" />
-              (Add to Home Screen) অপশনে ট্যাপ করুন।
-            </span>
+          <li className="flex items-start gap-3">
+            <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-sky-500/20 text-sky-300">২</span>
+            <span>নিচে স্ক্রল করে <PlusSquare size={14} className="inline-block mx-1 text-sky-300" /> (Add to Home Screen) অপশনে ট্যাপ করুন।</span>
           </li>
-
-          <li className="flex min-w-0 items-start gap-3">
-            <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-sky-500/20 text-sky-300">
-              ৩
-            </span>
-
-            <span className="min-w-0 break-words">
-              ডান দিকের কোণায়{" "}
-              <span className="font-bold text-white">Add</span> বাটনে ট্যাপ করে নিশ্চিত করুন।
-            </span>
+          <li className="flex items-start gap-3">
+            <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-sky-500/20 text-sky-300">৩</span>
+            <span>ডান দিকের কোণায় <span className="font-bold text-white">Add</span> বাটনে ট্যাপ করে নিশ্চিত করুন।</span>
           </li>
         </ol>
-
         <button
           type="button"
           onClick={onClose}

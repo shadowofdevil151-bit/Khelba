@@ -1,3 +1,4 @@
+// app/robots.js — make sure these are blocked
 export default function robots() {
     return {
         rules: [
@@ -13,11 +14,6 @@ export default function robots() {
                     "/profile",
                     "/admin",
                     "/auth",
-                    "/forgot-password",
-                    "/reset-password",
-                    "/set-password",
-                    "/verify-email",
-                    "/aura-demo",
                     "/api/"
                 ]
             }

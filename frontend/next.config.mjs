@@ -20,10 +20,29 @@ const withPWA = withPWAInit({
     ],
 });
 
+// next.config.mjs — add this to ensure chunks are cacheable long-term
 const nextConfig = {
     distDir: process.env.NODE_ENV === "development" ? ".next-dev" : ".next",
     reactStrictMode: true,
-    images: { remotePatterns: [{ protocol: "https", hostname: "**" }] }
+    images: { remotePatterns: [{ protocol: "https", hostname: "**" }] },
+    // ✅ Add this:
+    experimental: {
+        optimizeCss: true, // if you have critters installed
+    },
+    // ✅ Ensure static assets have long cache headers
+    async headers() {
+        return [
+            {
+                source: "/_next/static/:path*",
+                headers: [
+                    {
+                        key: "Cache-Control",
+                        value: "public, max-age=31536000, immutable",
+                    },
+                ],
+            },
+        ];
+    },
 };
 
 export default withPWA(nextConfig);

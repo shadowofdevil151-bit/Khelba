@@ -20,7 +20,11 @@
 @theme {
   --font-hindu: var(--font-inter), var(--font-bengali-numbers), sans-serif;
 }
-
+.academic-level-glow {
+  box-sizing: content-box;
+  padding: 16px;
+  margin: -16px;
+}
 
 :root { color-scheme: dark; }
 * { box-sizing: border-box; }

@@ -111,7 +111,7 @@ export default function DashboardLeaderboard({
                                 <Link
                                     key={`${entry.userId}-${entry.isMine ? "mine" : "leader"}`}
                                     href={`/profile/${encodeURIComponent(entry.userId)}`}
-                                    className={`dashboard-leaderboard-row group grid w-full min-w-0 grid-cols-[2rem_2rem_minmax(0,1fr)_auto] items-center gap-2.5 overflow-hidden border-b border-white/[.07] px-3 py-2.5 transition-[background-color,transform] duration-200 sm:grid-cols-[2.25rem_2.25rem_minmax(0,1fr)_auto] sm:gap-3 sm:px-5 sm:py-3.5 sm:hover:translate-x-1 ${
+                                    className={`dashboard-leaderboard-row group grid w-full min-w-0 grid-cols-[2rem_2rem_minmax(0,1fr)_auto] items-center gap-2.5 border-b border-white/[.07] px-3 py-2.5 transition-[background-color,transform] duration-200 sm:grid-cols-[2.25rem_2.25rem_minmax(0,1fr)_auto] sm:gap-3 sm:px-5 sm:py-3.5 sm:hover:translate-x-1 ${
                                         entry.isMine
                                             ? "bg-emerald-300/[.09] ring-1 ring-inset ring-emerald-200/20"
                                             : "hover:bg-white/[.04]"

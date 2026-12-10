@@ -5,7 +5,7 @@ import {
     ACADEMIC_LEVELS,
     ACADEMIC_LEVEL_THRESHOLDS
 } from "./academic.constants.js";
-import { getCurriculumTotalChapters } from "../../constants/curriculum.constants.js";
+import { getCurriculumTotalChapters } from "./curriculum.constants.js";
 
 /**
  * Evaluates the academic level based on the completed chapters count 

@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import { Mcq } from "../../models/mcq.model.js";
 import { Cq } from "../../models/cq.model.js";
 import { ApiError } from "../../utils/ApiError.js";
-import { CURRICULUM_TOTALS } from "../../constants/curriculum.constants.js";
+import { CURRICULUM_TOTALS } from "../academic/curriculum.constants.js";
 
 export const AdminContentService = {
     async getUnverifiedQuestions({ type = "mcq", page = 1, limit = 20, subjectCode, chapter }) {

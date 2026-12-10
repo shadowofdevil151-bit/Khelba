@@ -1,5 +1,17 @@
 export const ACADEMIC_LEVELS = ["ROOKIE", "VIPER", "WOLF", "DRAGON", "IMMORTAL"];
 
+const ACADEMIC_LEVEL_GLOW_COLORS = {
+    ROOKIE: "#cbd5e1",
+    VIPER: "#ef4444",
+    WOLF: "#f59e0b",
+    DRAGON: "#38bdf8",
+    IMMORTAL: "#c084fc"
+};
+
+export function getAcademicLevelGlowColor(level) {
+    return ACADEMIC_LEVEL_GLOW_COLORS[level] || ACADEMIC_LEVEL_GLOW_COLORS.ROOKIE;
+}
+
 export function getAcademicLevelProgress(user, thresholds) {
     const level = ACADEMIC_LEVELS.includes(user?.academicLevel) ? user.academicLevel : "ROOKIE";
     const rawCompleted = Number(user?.completedChaptersCount);

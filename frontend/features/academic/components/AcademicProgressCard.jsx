@@ -1,6 +1,6 @@
 "use client";
 
-import { getAcademicLevelProgress, getAcademicLevelIconPath } from "../lib/academicLevel";
+import { getAcademicLevelProgress, getAcademicLevelIconPath, getAcademicLevelGlowColor } from "../lib/academicLevel";
 import { useAcademicLevelConfig } from "../hooks/useAcademicLevelConfig";
 
 const levelNames = {
@@ -34,7 +34,8 @@ export default function AcademicProgressCard({ user }) {
                     src={getAcademicLevelIconPath(progress.level)}
                     alt={`${levelNames[progress.level]} academic level`}
                     title={`Current level: ${levelNames[progress.level]}`}
-                    className="academic-level-float h-11 w-11 object-contain sm:h-20 sm:w-20"
+                    className="academic-level-float academic-level-glow h-11 w-11 object-contain sm:h-20 sm:w-20"
+                    style={{ "--academic-level-glow": getAcademicLevelGlowColor(progress.level) }}
                 />
                 <div className="min-w-0">
                     <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
@@ -68,7 +69,8 @@ export default function AcademicProgressCard({ user }) {
                         src={getAcademicLevelIconPath(displayedNextLevel)}
                         alt={isMaxLevel ? `${levelNames[displayedNextLevel]} academic level` : `Next level: ${levelNames[displayedNextLevel]}`}
                         title={isMaxLevel ? levelNames[displayedNextLevel] : `Next level: ${levelNames[displayedNextLevel]}`}
-                        className="academic-level-float h-11 w-11 object-contain sm:h-20 sm:w-20"
+                        className="academic-level-float academic-level-glow h-11 w-11 object-contain sm:h-20 sm:w-20"
+                        style={{ "--academic-level-glow": getAcademicLevelGlowColor(displayedNextLevel) }}
                     />
                     <span className="text-[9px] font-medium text-white/45 sm:text-[10px]">{isMaxLevel ? "MAX" : "NEXT"}</span>
                 </div>

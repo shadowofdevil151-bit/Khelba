@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 // CHANGED: Import from the universal component location
 import UserAvatar from "@/components/UserAvatar";
+import AcademicLevelIcon from "@/features/academic/components/AcademicLevelIcon";
 import { getPlayerBadgeInfo } from "@/features/badges/aura/auraTypes"; // ADDED
 import {
     classForEducationYear,
@@ -92,6 +93,7 @@ export default function PublicProfileHero({
                     <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                             <h1 className="max-w-full truncate text-2xl font-bold tracking-tight text-white sm:text-3xl">
+                                <AcademicLevelIcon user={profile} />
                                 {profile?.username || "শিক্ষার্থী"}
                             </h1>
                             {isFriend && (

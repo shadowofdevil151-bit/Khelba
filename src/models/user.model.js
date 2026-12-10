@@ -90,6 +90,19 @@ const userSchema = new mongoose.Schema(
             default: true,
             required: true
         },
+        // 🚀 NEW: Academic Level System (PvE Progression)
+        academicLevel: {
+            type: String,
+            enum: ["ROOKIE", "VIPER", "WOLF", "DRAGON", "IMMORTAL"],
+            default: "ROOKIE",
+            required: true
+        },
+        completedChaptersCount: {
+            type: Number,
+            default: 0,
+            min: 0,
+            required: true
+        },
         passwordResetToken: { type: String, select: false },
         passwordResetExpires: { type: Date, select: false },
         tokenVersion: { type: Number, default: 1, required: true },

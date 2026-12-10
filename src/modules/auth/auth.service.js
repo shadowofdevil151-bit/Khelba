@@ -63,6 +63,8 @@ const authUserProfile = (user, badge = { hasBadge: false, code: null }) => ({
         badge: badge.code || null,
         auraEnabled: user.badgeAuraEnabled !== false
     },
+    academicLevel: user.academicLevel || "ROOKIE",
+    completedChaptersCount: user.completedChaptersCount || 0,
     profile: educationProfile(user)
 });
 
@@ -119,7 +121,7 @@ export const AuthService = {
         const isPasswordMatch = await user.isPasswordCorrect(password);
         if (!isPasswordMatch) throw new ApiError(401, "Invalid email or password credentials provided.");
         const badge = await getUserBadges(user._id);
-        
+
         let loginResult;
         await runInTransaction(async (dbSession) => {
             await enforceSessionCap(user._id, dbSession);
@@ -222,7 +224,7 @@ export const AuthService = {
     async rotateTokens(rawRefreshToken) {
         const decodedToken = await isValidRefreshToken(rawRefreshToken);
         const { userId, sessionId } = decodedToken;
-        const user = await User.findById(userId).select("_id username email role tier tokenVersion status avatar avatarDisplay badgeAuraEnabled profile.education_level profile.education_year profile.education_stream");
+        const user = await User.findById(userId).select("_id username email role tier tokenVersion status avatar avatarDisplay badgeAuraEnabled profile.education_level profile.education_year profile.education_stream academicLevel completedChaptersCount");
         if (!user || user.status !== "ACTIVE") throw new ApiError(401, "User account is no longer active.");
         const [newAccessToken, newRawRefreshToken] = await Promise.all([
             user.generateAccessToken(sessionId),
@@ -315,9 +317,9 @@ export const AuthService = {
         const OldTTL = await CacheService.getTTL(tokenKey);
         const claimedUserId = await CacheService.getDel(tokenKey);
         if (!claimedUserId || claimedUserId !== userId) throw new ApiError(400, "Password reset token is invalid or has expired.").asWarn();
-        
+
         await CacheService.del(CACHE_KEYS.AUTH_USER(claimedUserId)); // 🚀 OPTIMIZATION
-        
+
         try {
             await runInTransaction(async (dbSession) => {
                 const user = await User.findById(userId).select("+password").session(dbSession);

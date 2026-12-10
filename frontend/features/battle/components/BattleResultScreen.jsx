@@ -1,5 +1,6 @@
 import { ArrowLeft, Check, Coins, Crown, Sparkles, Swords, Target, Trophy, UserPlus, X } from "lucide-react";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
+import AcademicLevelIcon from "@/features/academic/components/AcademicLevelIcon";
 import BadgeAura from "@/components/BadgeAura";
 import { getBadgePortraitUrl, getPlayerBadgeInfo } from "@/features/badges/aura/auraTypes";
 
@@ -62,7 +63,7 @@ export default function BattleResultScreen({
                             </BadgeAura>
                             {winner && <Crown size={14} className="absolute -right-1 -top-1 text-amber-400 drop-shadow-[0_0_4px_rgba(245,158,11,0.7)]"/>}
                         </div>
-                        <div className={`max-w-full truncate text-xs font-bold sm:text-sm ${winner ? "text-amber-200" : "text-zinc-100"}`}>{own ? ownPlayer?.username || "আপনি" : player?.username || "প্রতিপক্ষ"}</div>
+                        <div className={`inline-flex max-w-full items-center gap-1 truncate text-xs font-bold sm:text-sm ${winner ? "text-amber-200" : "text-zinc-100"}`}><AcademicLevelIcon user={player} />{own ? ownPlayer?.username || "আপনি" : player?.username || "প্রতিপক্ষ"}</div>
                         <div className={`text-2xl font-black leading-none sm:text-3xl ${winner ? "text-amber-300" : "text-white"}`}>{formatBanglaNumber(score)}</div>
                         <div className={`text-[10px] sm:text-[11px] ${winner ? "text-amber-300/75" : "text-zinc-500"}`}>{winner ? "বিজয়ী · ম্যাচ স্কোর" : own ? "ম্যাচ স্কোর" : "প্রতিপক্ষ"}</div>
                         {hasUpdatedPoints && <div className="mt-1 flex items-center gap-1.5 rounded-full border border-cyan-200/15 bg-cyan-200/[.06] px-2.5 py-1 text-[10px] font-semibold text-cyan-100 sm:px-3 sm:text-xs">

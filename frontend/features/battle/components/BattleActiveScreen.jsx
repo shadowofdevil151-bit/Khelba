@@ -5,6 +5,7 @@ import { chatMessageKey } from "@/features/battle/utils/chatMessages";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
 import UserAvatar from "@/components/UserAvatar";
 import { getPlayerBadgeInfo } from "@/features/badges/aura/auraTypes"; // ADDED
+import AcademicLevelIcon from "@/features/academic/components/AcademicLevelIcon";
 
 const ANSWERS = ["ক", "খ", "গ", "ঘ"];
 const QUICK_PHRASES = ["👋 হ্যালো!", "🔥 দারুণ খেলেছ!", "😅 কঠিন প্রশ্ন!", "⚡ দ্রুত উত্তর দাও!", "🤝 গুড গেম!"];
@@ -54,7 +55,7 @@ export default function BattleActiveScreen({
                             containerClassName="h-9 w-9 shrink-0" 
                         />
                         <div className="min-w-0">
-                            <span className="block truncate text-[10px] font-semibold text-white">{ownPlayer?.username || "আপনি"}</span>
+                            <span className="inline-flex max-w-full items-center gap-1 truncate text-[10px] font-semibold text-white"><AcademicLevelIcon user={ownPlayer} />{ownPlayer?.username || "আপনি"}</span>
                             <span className="bangla-digits block text-[9px] font-bold text-cyan-100">{formatBanglaNumber(ownScore)} পয়েন্ট</span>
                         </div>
                     </div>
@@ -69,7 +70,7 @@ export default function BattleActiveScreen({
                             containerClassName="h-9 w-9 shrink-0" 
                         />
                         <div className="min-w-0">
-                            <span className="block truncate text-[10px] font-semibold text-white">{opponent?.username || "প্রতিপক্ষ"}</span>
+                            <span className="inline-flex max-w-full items-center gap-1 truncate text-[10px] font-semibold text-white"><AcademicLevelIcon user={opponent} />{opponent?.username || "প্রতিপক্ষ"}</span>
                             <span className="bangla-digits block text-[9px] font-bold text-cyan-100">{formatBanglaNumber(opponentScore)} পয়েন্ট</span>
                         </div>
                     </div>
@@ -107,7 +108,7 @@ export default function BattleActiveScreen({
                                 containerClassName="h-14 w-14 shrink-0" 
                             />
                             <div className="min-w-0">
-                                <span className="block max-w-[180px] truncate text-base font-semibold text-zinc-100 sm:text-lg">{ownPlayer?.username || "আপনি"}</span>
+                                <span className="inline-flex max-w-[180px] items-center gap-1 truncate text-base font-semibold text-zinc-100 sm:text-lg"><AcademicLevelIcon user={ownPlayer} />{ownPlayer?.username || "আপনি"}</span>
                                 <span className="bangla-digits block text-lg font-extrabold text-cyan-100 sm:text-xl">{formatBanglaNumber(ownScore)} <span className="text-xs font-semibold text-cyan-100/60">পয়েন্ট</span></span>
                             </div>
                             {ownAnswerLabel && <span className={`ml-auto text-xs font-bold ${ownAnswerLabel === "সঠিক" ? "text-emerald-200" : "text-rose-200"}`}>{ownAnswerLabel}</span>}
@@ -115,7 +116,7 @@ export default function BattleActiveScreen({
                         <div className={`flex min-w-0 items-center justify-end gap-3 rounded-2xl border px-5 py-4 transition-colors duration-200 ${opponentAnswerTone}`}>
                             {opponentAnswerLabel && <span className={`text-xs font-bold ${opponentAnswerLabel === "সঠিক" ? "text-emerald-200" : "text-rose-200"}`}>{opponentAnswerLabel}</span>}
                             <div className="min-w-0 text-right">
-                                <span className="block max-w-[180px] truncate text-base font-semibold text-zinc-100 sm:text-lg">{opponent?.username || "প্রতিপক্ষ"}</span>
+                                <span className="inline-flex max-w-[180px] items-center gap-1 truncate text-base font-semibold text-zinc-100 sm:text-lg"><AcademicLevelIcon user={opponent} />{opponent?.username || "প্রতিপক্ষ"}</span>
                                 <span className="bangla-digits block text-lg font-extrabold text-cyan-100 sm:text-xl">{formatBanglaNumber(opponentScore)} <span className="text-xs font-semibold text-cyan-100/60">পয়েন্ট</span></span>
                             </div>
                             <UserAvatar 
@@ -171,7 +172,10 @@ export default function BattleActiveScreen({
                     </div>
                     <div ref={chatMessageRef} className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3.5 sm:p-4">
                         {messages.length === 0 && <div className="grid h-full place-items-center px-5 text-center"><div><MessageCircle className="mx-auto mb-3 text-paper/20" size={30}/><p className="text-xs font-semibold text-paper/60 sm:text-sm">এখনো কোনো বার্তা নেই</p><p className="mt-1 text-[11px] text-paper/40 sm:text-xs">খেলার ফাঁকে শুভেচ্ছা জানান।</p></div></div>}
-                        {messages.map((message) => <div key={chatMessageKey(message)} className={`flex ${message.userId === me ? "justify-end" : "justify-start"}`}><div className={`max-w-[80%] rounded-2xl px-3 py-2 text-xs leading-5 shadow-sm sm:max-w-[88%] sm:px-4 sm:py-3 sm:text-sm sm:leading-6 ${message.userId === me ? "rounded-br-sm bg-[#3b82f6] text-white sm:rounded-br-md sm:bg-brass-400/20 sm:text-paper" : "rounded-bl-sm bg-[#2a2d36] text-paper/95 sm:rounded-bl-md sm:bg-white/[.06] sm:text-paper/80"}`}><div className="mb-0.5 text-[10px] font-medium tracking-wider text-white/70 sm:mb-1 sm:text-paper/35">{message.username || (message.userId === me ? "আপনি" : "প্রতিপক্ষ")}</div>{message.text || message.message}</div></div>)}
+                        {messages.map((message) => {
+                            const messageUser = String(message.userId) === String(me) ? ownPlayer : opponent;
+                            return <div key={chatMessageKey(message)} className={`flex ${message.userId === me ? "justify-end" : "justify-start"}`}><div className={`max-w-[80%] rounded-2xl px-3 py-2 text-xs leading-5 shadow-sm sm:max-w-[88%] sm:px-4 sm:py-3 sm:text-sm sm:leading-6 ${message.userId === me ? "rounded-br-sm bg-[#3b82f6] text-white sm:rounded-br-md sm:bg-brass-400/20 sm:text-paper" : "rounded-bl-sm bg-[#2a2d36] text-paper/95 sm:rounded-bl-md sm:bg-white/[.06] sm:text-paper/80"}`}><div className="mb-0.5 inline-flex items-center gap-1 text-[10px] font-medium tracking-wider text-white/70 sm:mb-1 sm:text-paper/35"><AcademicLevelIcon user={messageUser} />{message.username || (message.userId === me ? "আপনি" : "প্রতিপক্ষ")}</div>{message.text || message.message}</div></div>;
+                        })}
                     </div>
                     <div className="flex shrink-0 items-center gap-2 border-t border-white/[0.08] bg-[#18191e] px-3.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] pt-2.5 sm:border-white/10 sm:bg-transparent sm:p-3">
                         <textarea className="min-h-10 max-h-24 flex-1 resize-none rounded-xl border border-white/10 bg-[#252730] px-3.5 text-base text-white outline-none placeholder:text-paper/40 focus:border-sky-400/60 sm:rounded-2xl sm:bg-white/[.04] sm:px-3 sm:text-sm sm:text-paper sm:placeholder:text-paper/30 sm:focus:border-brass-400/50" maxLength={config.maxMessageLength} value={chatText} onChange={(event) => setChatText(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); sendChat(); } }} placeholder="বার্তা লিখুন…"/>

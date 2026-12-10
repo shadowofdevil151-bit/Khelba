@@ -97,5 +97,21 @@ export const AcademicController = {
         userId: userIdFrom(req),
         subjectCode: req.body.subject_code,
         chapter: req.body.chapter
-    }), "CQ chapter progress reset."))
+    }), "CQ chapter progress reset.")),
+    levelConfig: asyncHandler(async (req, res) => {
+        const { getTotalSystemChapters } = await import("./academic.level.js");
+        const totalChapters = await getTotalSystemChapters();
+        const immortalThreshold = Math.ceil(totalChapters * 0.8);
+
+        return res.status(200).json(new ApiResponse(200, {
+            totalSystemChapters: totalChapters,
+            thresholds: {
+                ROOKIE: 0,
+                VIPER: 10,
+                WOLF: 50,
+                DRAGON: 100,
+                IMMORTAL: immortalThreshold
+            }
+        }, "Academic level configuration retrieved."));
+    }),
 };

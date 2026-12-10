@@ -12,7 +12,7 @@ import { getUsersBadgeMap } from "../profile/badges/badge.redis.js";
 import { CacheService } from "../../services/cache.service.js";
 import { CACHE_KEYS, CACHE_TTL } from "../../constants/cache.constants.js";
 
-const safeDel = async (k) => { try { await CacheService.del(k); } catch {} };
+const safeDel = async (k) => { try { await CacheService.del(k); } catch { } };
 
 const relation = (user, otherId) => relationFrom(user?.friends, otherId);
 
@@ -115,7 +115,7 @@ export const UserService = {
             async () => {
                 if (!mongoose.isValidObjectId(userId)) throw new ApiError(400, "User id is invalid.");
                 const user = await User.findById(userId)
-                    .select("_id username usernameChangedAt email avatar avatarDisplay badgeAuraEnabled profile role tier")
+                    .select("_id username usernameChangedAt email avatar avatarDisplay badgeAuraEnabled profile role tier academicLevel completedChaptersCount")
                     .lean();
                 if (!user) throw new ApiError(404, "User not found.");
                 const [badgeMap, report] = await Promise.all([
@@ -148,7 +148,7 @@ export const UserService = {
     async publicProfile(userId, viewerId = null) {
         if (!mongoose.isValidObjectId(userId)) throw new ApiError(400, "User id is invalid.");
         const user = await User.findOne({ _id: userId, status: "ACTIVE" })
-            .select("_id username avatar avatarDisplay badgeAuraEnabled profile createdAt friends")
+            .select("_id username avatar avatarDisplay badgeAuraEnabled profile createdAt friends academicLevel completedChaptersCount")
             .lean();
         if (!user) throw new ApiError(404, "User not found.");
         const { friends: targetFriends = [], ...publicUser } = user;
@@ -339,11 +339,11 @@ export const UserService = {
             throw error;
         }
         if (previousAvatar) await cloudinary.uploader.destroy(previousAvatar, { resource_type: "image" });
-        
+
         // 🚀 INVALIDATION
         await safeDel(CACHE_KEYS.USER_PROFILE(userId));
         await safeDel(CACHE_KEYS.AUTH_USER(userId));
-        
+
         return user;
     },
     async updateAura(userId, auraEnabled) {

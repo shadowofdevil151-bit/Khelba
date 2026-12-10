@@ -11,6 +11,7 @@ import { formatTimeAgo } from "../utils/format";
 import { groupByDay, notificationMeta, notificationStatus } from "../utils/notifications";
 import { hoursUntilRetry } from "../utils/requestState";
 import { useNotifications } from "@/hooks/useNotifications";
+import AcademicLevelIcon from "@/features/academic/components/AcademicLevelIcon";
 
 // ✅ BULLETPROOF: Always returns a string, never undefined
 function nameFor(item) {
@@ -94,7 +95,7 @@ function UserRow({ user, onClick, right, active }) {
     <Row
       active={active}
       avatar={<UserAvatar user={safeUser} size="sm" />}
-      title={nameFor(safeUser)}
+      title={<span className="inline-flex min-w-0 items-center gap-1"><AcademicLevelIcon user={safeUser} />{nameFor(safeUser)}</span>}
       subtitle={safeUser?.profile?.education_stream || safeUser?.profile?.institution || " "}
       right={right}
       onClick={onClick}
@@ -307,7 +308,7 @@ export default function SocialList({
                   key={id}
                   active={selectedChatUserId === id}
                   avatar={<UserAvatar user={safeItem} size="sm" />}
-                  title={nameFor(safeItem)}
+                  title={<span className="inline-flex min-w-0 items-center gap-1"><AcademicLevelIcon user={safeItem} />{nameFor(safeItem)}</span>}
                   subtitle={<span className="social-chip social-chip-emerald">বন্ধু</span>}
                   right={
                     <span className="flex items-center gap-2">
@@ -363,7 +364,7 @@ export default function SocialList({
                       key={target._id}
                       active={selected}
                       avatar={<UserAvatar user={safeTarget} size="sm" />}
-                      title={safeTarget.username || nameFor(safeTarget)}
+                      title={<span className="inline-flex min-w-0 items-center gap-1"><AcademicLevelIcon user={safeTarget} />{safeTarget.username || nameFor(safeTarget)}</span>}
                       subtitle={
                         <span className="bangla-digits text-xs text-zinc-500">{formatTimeAgo(safeTarget.updatedAt)}</span>
                       }
@@ -424,7 +425,7 @@ export default function SocialList({
                       key={target._id}
                       active={selected}
                       avatar={<UserAvatar user={safeTarget} size="sm" />}
-                      title={safeTarget.username || nameFor(safeTarget)}
+                      title={<span className="inline-flex min-w-0 items-center gap-1"><AcademicLevelIcon user={safeTarget} />{safeTarget.username || nameFor(safeTarget)}</span>}
                       subtitle={
                         <span className="bangla-digits text-xs text-zinc-500">{formatTimeAgo(sentAt)}</span>
                       }

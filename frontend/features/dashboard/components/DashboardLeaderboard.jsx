@@ -4,6 +4,7 @@ import { Crown, Trophy } from "lucide-react";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
 import { getPlayerBadgeInfo } from "@/features/badges/aura/auraTypes";
 import UserAvatar from "@/components/UserAvatar";
+import AcademicLevelIcon from "@/features/academic/components/AcademicLevelIcon";
 
 const podium = [
     { label: "চ্যাম্পিয়ন", tone: "bg-amber-400/10 text-amber-300" },
@@ -54,6 +55,8 @@ export default function DashboardLeaderboard({
                 username: currentUser?.username || "তুমি",
                 avatarUrl: currentUser?.avatar?.url || null,
                 avatarDisplay: currentUser?.avatarDisplay || "profile",
+                academicLevel: currentUser?.academicLevel,
+                completedChaptersCount: currentUser?.completedChaptersCount,
                 badgeAuraEnabled: currentUser?.badgeAuraEnabled,
                 badge: mine?.badge || currentUser?.badge || null,
                 badgeInfo: mine?.badgeInfo || currentUser?.badgeInfo,
@@ -157,6 +160,7 @@ export default function DashboardLeaderboard({
                                                     : "text-paper/85"
                                         }`}
                                     >
+                                        <AcademicLevelIcon user={entry} />
                                         <span
                                             className="block min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap"
                                             title={entry.username}

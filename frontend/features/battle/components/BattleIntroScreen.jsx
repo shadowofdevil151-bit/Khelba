@@ -2,6 +2,7 @@ import { BookOpen, LoaderCircle } from "lucide-react";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
 import UserAvatar from "@/components/UserAvatar";
 import { getPlayerBadgeInfo } from "@/features/badges/aura/auraTypes";
+import AcademicLevelIcon from "@/features/academic/components/AcademicLevelIcon";
 
 export default function BattleIntroScreen({ ownPlayer, ownAvatar, opponent, opponentAvatar, selectedSubject, chapter }) {
     const ownInfo = getPlayerBadgeInfo(ownPlayer);
@@ -36,7 +37,7 @@ export default function BattleIntroScreen({ ownPlayer, ownAvatar, opponent, oppo
                         />
                     </div>
                     
-                    <div className="mt-2 truncate text-xs font-bold text-white sm:mt-4 sm:text-lg">{ownPlayer?.username || "আপনি"}</div>
+                    <div className="mt-2 inline-flex max-w-full items-center gap-1 truncate text-xs font-bold text-white sm:mt-4 sm:text-lg"><AcademicLevelIcon user={ownPlayer} />{ownPlayer?.username || "আপনি"}</div>
                     <div className="mt-1 text-[9px] font-semibold uppercase tracking-[.16em] text-cyan-100/55 sm:text-[10px]">আপনি</div>
                 </div>
                 <div className="battle-intro-vs grid h-12 w-12 place-items-center rounded-full border border-rose-200/30 bg-gradient-to-br from-rose-400/25 to-orange-400/20 text-xs font-black text-white shadow-[0_0_34px_rgba(244,63,94,.22)] sm:h-16 sm:w-16 sm:text-base">VS</div>
@@ -52,7 +53,7 @@ export default function BattleIntroScreen({ ownPlayer, ownAvatar, opponent, oppo
                         />
                     </div>
                     
-                    <div className="mt-2 truncate text-xs font-bold text-white sm:mt-4 sm:text-lg">{opponent?.username || "প্রতিপক্ষ"}</div>
+                    <div className="mt-2 inline-flex max-w-full items-center gap-1 truncate text-xs font-bold text-white sm:mt-4 sm:text-lg"><AcademicLevelIcon user={opponent} />{opponent?.username || "প্রতিপক্ষ"}</div>
                     <div className="mt-1 text-[9px] font-semibold uppercase tracking-[.16em] text-rose-100/55 sm:text-[10px]">প্রতিপক্ষ</div>
                 </div>
             </div>

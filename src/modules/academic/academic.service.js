@@ -8,6 +8,7 @@ import { ACADEMIC_ELIGIBLE_QUESTION_FILTER } from "./academic.constants.js";
 import { StreakService } from "../../services/streak.service.js";
 import { CacheService } from "../../services/cache.service.js";
 import { CACHE_KEYS, CACHE_TTL } from "../../constants/cache.constants.js";
+import { trackChapterTransition, isChapterFullyCompleted } from "./academic.progress.js";
 
 const UNCLASSIFIED_TOPIC_ID = "unclassified";
 const UNCLASSIFIED_TOPIC_NAME = "Unclassified";
@@ -28,7 +29,7 @@ const cqQuestionProjection = [
 ].join(" ");
 const roundPercent = (value) => Math.round(value * 100) / 100;
 
-const safeDel = async (k) => { try { await CacheService.del(k); } catch {} };
+const safeDel = async (k) => { try { await CacheService.del(k); } catch { } };
 const getScopeHash = (subjectCode) => crypto.createHash("sha256").update(subjectCode).digest("hex").slice(0, 16);
 
 export const academicSummaryStats = (summary = {}) => {
@@ -347,7 +348,7 @@ const mergeCatalogWithProgress = (catalog, existing) => {
 
 const ensureSubjectReport = async (userId, subjectCode, { asDocument = false, mcqChapter = null, cqChapter = null } = {}) => {
     const filter = { user_id: userId, subject_code: subjectCode };
-    
+
     if (!asDocument && (mcqChapter != null || cqChapter != null)) {
         const hintFilter = { ...filter };
         const hintProjection = { initialized_at: 1 };
@@ -360,7 +361,7 @@ const ensureSubjectReport = async (userId, subjectCode, { asDocument = false, mc
             hintFilter["cq.chapters.chapter"] = cqChapter;
             hintProjection["cq.chapters.$"] = 1;
         }
-        
+
         const hintedReport = await AcademicSubjectReport.findOne(hintFilter, hintProjection).lean();
         if (hintedReport?.initialized_at) {
             return {
@@ -377,7 +378,7 @@ const ensureSubjectReport = async (userId, subjectCode, { asDocument = false, mc
     };
     const existing = await findReport();
     if (existing?.initialized_at) return existing;
-    
+
     const catalog = await buildSubjectCatalog(subjectCode);
     if (!catalog.mcq.chapters.length && !catalog.cq.chapters.length) {
         throw new ApiError(404, "No academic questions are available for this subject.");
@@ -549,7 +550,7 @@ export const AcademicService = {
         const scopeHash = Array.isArray(subjectCodes)
             ? crypto.createHash("sha256").update([...new Set(subjectCodes)].sort().join(",")).digest("hex").slice(0, 16)
             : "ALL";
-            
+
         return CacheService.cachedReadThrough(
             CACHE_KEYS.ACADEMIC_SUMMARY(userId, scopeHash),
             CACHE_TTL.ACADEMIC_SUMMARY,
@@ -698,6 +699,10 @@ export const AcademicService = {
     right: ({ userId, ...query }) => getPage({ userId, ...query, pool: "right" }),
     async submitAnswers({ userId, subjectCode, chapter, answers }) {
         const report = await ensureSubjectReport(userId, subjectCode);
+
+        // 🚀 ACADEMIC LEVEL TRACKING: Capture state BEFORE mutation
+        const wasCompleteBefore = isChapterFullyCompleted(report, chapter);
+
         const chapterExists = report.mcq.chapters.some((entry) => entry.chapter === chapter);
         if (!chapterExists) {
             throw new ApiError(404, "No practice questions are available for this subject and chapter.");
@@ -717,7 +722,7 @@ export const AcademicService = {
         const answerUpdates = buildMcqAnswerUpdates({ userId, subjectCode, chapter, results });
         if (answerUpdates.length) await AcademicSubjectReport.bulkWrite(answerUpdates);
         if (answers.length > 0) await StreakService.recordActivity(userId);
-        
+
         // 🚀 INVALIDATION
         await safeDel(CACHE_KEYS.ACADEMIC_REPORT(userId, subjectCode));
         await safeDel(CACHE_KEYS.USER_PROFILE(userId));
@@ -731,17 +736,22 @@ export const AcademicService = {
         if (!updatedChapter) {
             throw new ApiError(404, "Academic report chapter not found after update.");
         }
+
+        // 🚀 ACADEMIC LEVEL TRACKING: Evaluate transition AFTER mutation
+        await trackChapterTransition(userId, subjectCode, chapter, wasCompleteBefore);
+
         return {
             results,
             progress: chapterStats(updatedChapter, updatedChapter.total_questions)
         };
     },
     async markDone({ userId, subjectCode, chapter, questionIds }) {
-        const report = await AcademicSubjectReport.findOne(
-            { user_id: userId, subject_code: subjectCode, "mcq.chapters.chapter": chapter },
-            { "mcq.chapters.$": 1 }
-        ).lean();
-        const chapterData = report?.mcq?.chapters?.[0];
+        const report = await ensureSubjectReport(userId, subjectCode);
+
+        // 🚀 ACADEMIC LEVEL TRACKING: Capture state BEFORE mutation
+        const wasCompleteBefore = isChapterFullyCompleted(report, chapter);
+        const chapterData = findMcqChapter(report, chapter);
+
         if (!chapterData) {
             return { marked_count: 0, progress: await getChapterReport(userId, subjectCode, chapter) };
         }
@@ -768,7 +778,7 @@ export const AcademicService = {
             updatePayload,
             { arrayFilters: [{ "c.chapter": chapter }] }
         );
-        
+
         // 🚀 INVALIDATION
         await safeDel(CACHE_KEYS.ACADEMIC_REPORT(userId, subjectCode));
         await safeDel(CACHE_KEYS.USER_PROFILE(userId));
@@ -779,22 +789,29 @@ export const AcademicService = {
             { "mcq.chapters.$": 1 }
         ).lean();
         const updatedChapter = updatedReport?.mcq?.chapters?.[0];
+
+        // 🚀 ACADEMIC LEVEL TRACKING: Evaluate transition AFTER mutation
+        await trackChapterTransition(userId, subjectCode, chapter, wasCompleteBefore);
+
         return {
             marked_count: actualMovedCount,
             progress: updatedChapter ? chapterStats(updatedChapter, updatedChapter.total_questions) : await getChapterReport(userId, subjectCode, chapter)
         };
     },
     async restart({ userId, subjectCode, chapters }) {
-        const report = await AcademicSubjectReport.findOne(
-            { user_id: userId, subject_code: subjectCode },
-            { "mcq.chapters.chapter": 1 }
-        ).lean();
-        if (!report) return { reset_chapters: chapters, deleted_chapters: 0 };
+        const report = await ensureSubjectReport(userId, subjectCode);
         const existingChapters = new Set(report.mcq.chapters.map(c => c.chapter));
         const validChapters = chapters.filter(ch => existingChapters.has(ch));
         if (validChapters.length === 0) {
             return { reset_chapters: chapters, deleted_chapters: 0 };
         }
+
+        // 🚀 ACADEMIC LEVEL TRACKING: Capture state BEFORE reset
+        const statesBeforeReset = validChapters.map(ch => ({
+            chapter: ch,
+            wasComplete: isChapterFullyCompleted(report, ch)
+        }));
+
         const updatePayload = {
             $set: {
                 "mcq.chapters.$[c].right_pool": [],
@@ -809,12 +826,17 @@ export const AcademicService = {
             updatePayload,
             { arrayFilters: [{ "c.chapter": { $in: validChapters } }] }
         );
-        
+
         // 🚀 INVALIDATION
         await safeDel(CACHE_KEYS.ACADEMIC_REPORT(userId, subjectCode));
         await safeDel(CACHE_KEYS.USER_PROFILE(userId));
         await safeDel(CACHE_KEYS.ACADEMIC_SUMMARY(userId, getScopeHash(subjectCode)));
-        
+
+        // 🚀 ACADEMIC LEVEL TRACKING: Evaluate transitions AFTER reset
+        for (const { chapter, wasComplete } of statesBeforeReset) {
+            await trackChapterTransition(userId, subjectCode, chapter, wasComplete);
+        }
+
         return { reset_chapters: chapters, deleted_chapters: validChapters.length };
     },
     async subjectReport({ userId, subjectCode }) {
@@ -938,14 +960,11 @@ export const AcademicService = {
         };
     },
     async markCqDone({ userId, subjectCode, chapter, questionIds }) {
-        const report = await AcademicSubjectReport.findOne({
-            user_id: userId,
-            subject_code: subjectCode,
-            "cq.chapters.chapter": chapter
-        }).select({ "cq.chapters.$": 1 });
-        if (!report) {
-            throw new ApiError(404, "Academic report not found for this subject.");
-        }
+        const report = await ensureSubjectReport(userId, subjectCode);
+
+        // 🚀 ACADEMIC LEVEL TRACKING: Capture state BEFORE mutation
+        const wasCompleteBefore = isChapterFullyCompleted(report, chapter);
+
         const objectIds = questionIds.map((id) => new mongoose.Types.ObjectId(id));
         const questions = await Cq.find({
             _id: { $in: objectIds },
@@ -981,7 +1000,7 @@ export const AcademicService = {
         if (updateResult.matchedCount !== 1) {
             throw new ApiError(404, "CQ chapter progress could not be saved.");
         }
-        
+
         // 🚀 INVALIDATION
         await safeDel(CACHE_KEYS.ACADEMIC_REPORT(userId, subjectCode));
         await safeDel(CACHE_KEYS.USER_PROFILE(userId));
@@ -1000,17 +1019,19 @@ export const AcademicService = {
         if (questions.some((question) => !persistedIds.has(question._id.toString()))) {
             throw new Error("CQ progress update did not persist every requested question.");
         }
+
+        // 🚀 ACADEMIC LEVEL TRACKING: Evaluate transition AFTER mutation
+        await trackChapterTransition(userId, subjectCode, chapter, wasCompleteBefore);
+
         return buildCqChapterSummary(updatedChapter);
     },
     async resetCqProgress({ userId, subjectCode, chapter }) {
-        const report = await AcademicSubjectReport.findOne(
-            { user_id: userId, subject_code: subjectCode, "cq.chapters.chapter": chapter },
-            { "cq.chapters.$": 1, initialized_at: 1 }
-        ).lean();
-        if (!report) {
-            throw new ApiError(404, "Academic report not found for this subject.");
-        }
-        const cqChapter = report.cq.chapters[0];
+        const report = await ensureSubjectReport(userId, subjectCode);
+
+        // 🚀 ACADEMIC LEVEL TRACKING: Capture state BEFORE reset
+        const wasCompleteBefore = isChapterFullyCompleted(report, chapter);
+
+        const cqChapter = getCqChapterData(report, chapter);
         if (!cqChapter) {
             throw new ApiError(404, "No CQ practice questions are available for this subject and chapter.");
         }
@@ -1039,7 +1060,7 @@ export const AcademicService = {
             updatePayload,
             { arrayFilters: [{ "c.chapter": chapter }] }
         );
-        
+
         // 🚀 INVALIDATION
         await safeDel(CACHE_KEYS.ACADEMIC_REPORT(userId, subjectCode));
         await safeDel(CACHE_KEYS.USER_PROFILE(userId));
@@ -1049,6 +1070,10 @@ export const AcademicService = {
             { user_id: userId, subject_code: subjectCode, "cq.chapters.chapter": chapter },
             { "cq.chapters.$": 1 }
         ).lean();
+
+        // 🚀 ACADEMIC LEVEL TRACKING: Evaluate transition AFTER reset
+        await trackChapterTransition(userId, subjectCode, chapter, wasCompleteBefore);
+
         return buildCqChapterSummary(updatedReport.cq.chapters[0]);
     },
 };

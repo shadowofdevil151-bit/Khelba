@@ -1,5 +1,6 @@
 import { Check, X } from "lucide-react";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
+import AcademicLevelIcon from "@/features/academic/components/AcademicLevelIcon";
 
 export default function BattlePlayerCard({ player, score, answered, answerCorrect, disconnected, me }) {
     const resultStyle = typeof answerCorrect === "boolean"
@@ -11,7 +12,7 @@ export default function BattlePlayerCard({ player, score, answered, answerCorrec
                 {(player?.username || "?").slice(0, 1).toUpperCase()}
             </div>
             <div className="min-w-0 flex-1">
-                <div className="max-w-full truncate text-xs font-semibold sm:text-sm">{me ? "আপনি" : player?.username || "প্রতিপক্ষ"}</div>
+                <div className="inline-flex max-w-full items-center gap-1 truncate text-xs font-semibold sm:text-sm"><AcademicLevelIcon user={player} />{me ? "আপনি" : player?.username || "প্রতিপক্ষ"}</div>
             </div>
             <div className="text-center sm:text-right"><div className="bangla-digits text-xl font-bold text-paper sm:text-2xl">{formatBanglaNumber(score ?? 0)}</div><div className="text-[9px] tracking-widest text-paper/35">পয়েন্ট</div></div>
         </div>

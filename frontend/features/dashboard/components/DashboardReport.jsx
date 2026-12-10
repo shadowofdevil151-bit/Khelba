@@ -3,6 +3,7 @@
 import { Activity, Swords, Target, Trophy } from "lucide-react";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
 import { useAuth } from "@/hooks/useAuth";
+import AcademicLevelIcon from "@/features/academic/components/AcademicLevelIcon";
 
 function BattleMetric({ icon: Icon, label, value, detail, accent, progress = null, loading }) {
     const accents = {
@@ -82,6 +83,7 @@ export default function DashboardReport({ leaderboard = [], mine = null, profile
     const comparisons = leaderboard.map((entry) => ({
         id: String(entry.userId),
         label: entry.username,
+        user: entry,
         score: Number(entry.battleScore) || 0,
         isMine: String(entry.userId) === mineId
     }));
@@ -89,6 +91,7 @@ export default function DashboardReport({ leaderboard = [], mine = null, profile
         comparisons.push({
             id: mineId || "mine",
             label: "আপনি",
+            user,
             score: Number(mine.battleScore) || 0,
             isMine: true
         });
@@ -175,7 +178,8 @@ export default function DashboardReport({ leaderboard = [], mine = null, profile
                                             />
                                         </div>
                                     </div>
-                                    <span className={`mt-2 max-w-full truncate text-center text-xs sm:text-base ${entry.isMine ? "font-semibold text-blue-100" : "text-white/90"}`} title={entry.isMine ? "আপনি" : entry.label}>
+                                    <span className={`mt-2 inline-flex max-w-full items-center gap-1 truncate text-center text-xs sm:text-base ${entry.isMine ? "font-semibold text-blue-100" : "text-white/90"}`} title={entry.isMine ? "আপনি" : entry.label}>
+                                        <AcademicLevelIcon user={entry.user} />
                                         {entry.isMine ? "আপনি" : entry.label}
                                     </span>
                                 </div>;

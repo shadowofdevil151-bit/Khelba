@@ -29,7 +29,8 @@ export const createBattleState = ({
                 avatar_url: player.avatar_url || null,
                 avatarDisplay: player.avatarDisplay || "profile",
                 badgeAuraEnabled: player.badgeAuraEnabled !== false,
-                badge: player.badge || { hasBadge: false, code: null }
+                badge: player.badge || { hasBadge: false, code: null },
+                academicLevel: player.academicLevel || "ROOKIE"
             }])
         ),
 

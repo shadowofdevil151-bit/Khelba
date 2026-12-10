@@ -56,7 +56,7 @@ export const authenticateAccessToken = async (accessToken) => {
 
     if (!user) {
         const [dbUser, session] = await Promise.all([
-            User.findById(userId).select("_id username avatar avatarDisplay badgeAuraEnabled role tier tokenVersion status profile.education_level profile.education_year profile.education_stream"),
+            User.findById(userId).select("_id username avatar avatarDisplay badgeAuraEnabled role tier tokenVersion status academicLevel completedChaptersCount profile.education_level profile.education_year profile.education_stream"),
             Session.findOne({
                 _id: sessionId,
                 user: userId,
@@ -83,6 +83,8 @@ export const authenticateAccessToken = async (accessToken) => {
                 tier: user.tier,
                 tokenVersion: user.tokenVersion,
                 status: user.status,
+                academicLevel: user.academicLevel || "ROOKIE",
+                completedChaptersCount: user.completedChaptersCount || 0,
                 profile: user.profile
             };
             await CacheService.set(cacheKey, JSON.stringify(cachePayload), CACHE_TTL.AUTH_USER);
@@ -102,6 +104,8 @@ export const authenticateAccessToken = async (accessToken) => {
             role: user.role,
             tier: user.tier,
             tokenVersion: user.tokenVersion,
+            academicLevel: user.academicLevel || "ROOKIE",
+            completedChaptersCount: user.completedChaptersCount || 0,
             profile: {
                 education_level: user.profile?.education_level || "HSC",
                 education_year: user.profile?.education_year || 1,

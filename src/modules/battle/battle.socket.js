@@ -110,7 +110,8 @@ export const claimBattleSocket = async (socket, namespace) => {
             avatar_url: socket.data.user.avatar_url,
             avatarDisplay: socket.data.user.avatarDisplay || "profile",
             badgeAuraEnabled: socket.data.user.badgeAuraEnabled !== false,
-            badge: userBadges
+            badge: userBadges,
+            academicLevel: socket.data.user.academicLevel || "ROOKIE"
         });
         const claimed = await redisCall(
             CLAIM_SOCKET_SCRIPT,

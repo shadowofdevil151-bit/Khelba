@@ -3,6 +3,7 @@ import { ArrowLeft, BookOpen, Check, Coins, Crown, History, LoaderCircle, Refres
 import SubjectArtwork from "@/features/academy/components/SubjectArtwork";
 import BadgeAura from "@/components/BadgeAura";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
+import AcademicLevelIcon from "@/features/academic/components/AcademicLevelIcon";
 import { getBadgePortraitUrl, getPlayerBadgeInfo } from "@/features/badges/aura/auraTypes";
 
 const BANGLA_SECTIONS = [
@@ -206,7 +207,7 @@ export default function BattleLobbyScreen({ phase, socketReady, matchmakingWaitS
                                     return <article key={match.battleId} className="flex flex-wrap items-center gap-2.5 rounded-xl border border-white/[.07] bg-black/10 p-2.5 sm:gap-3 sm:p-3">
                                         <span className={`min-w-[34px] rounded-lg border px-1.5 py-1 text-center text-[10px] font-bold ${resultStyle}`}>{resultLabel}</span>
                                         <div className="min-w-0 flex-1">
-                                            <div className="truncate text-xs font-semibold text-white sm:text-sm">{match.opponent?.username || "প্রতিপক্ষ"}</div>
+                                            <div className="inline-flex max-w-full items-center gap-1 truncate text-xs font-semibold text-white sm:text-sm"><AcademicLevelIcon user={match.opponent} />{match.opponent?.username || "প্রতিপক্ষ"}</div>
                                             <div className="mt-0.5 truncate text-[10px] text-zinc-400">
                                                 {subjectName} · অধ্যায় {formatBanglaNumber(match.chapter)}
                                                 {playedOn ? ` · ${playedOn}` : ""}
@@ -275,10 +276,10 @@ export default function BattleLobbyScreen({ phase, socketReady, matchmakingWaitS
                         <p className="mt-3 px-2 text-xs text-zinc-400 sm:text-sm">প্রশ্ন আর রাউন্ড প্রস্তুত হচ্ছে—লড়াই শুরু হতে আর বেশি দেরি নেই।</p>
                         <div className="mt-4 flex items-center gap-2 rounded-2xl border border-white/10 bg-[#171a21] px-3 py-3 sm:mt-7 sm:gap-4 sm:px-5 sm:py-4">
                             <LobbyPlayerAvatar player={ownPlayer}/>
-                            <span className="max-w-[90px] truncate text-xs font-semibold text-white sm:max-w-32 sm:text-sm">{ownPlayer?.username || "আপনি"}</span>
+                            <span className="inline-flex max-w-[90px] items-center gap-1 truncate text-xs font-semibold text-white sm:max-w-32 sm:text-sm"><AcademicLevelIcon user={ownPlayer} />{ownPlayer?.username || "আপনি"}</span>
                             <span className="rounded-full bg-gradient-to-r from-rose-600/25 to-orange-500/25 px-2.5 py-1 text-[10px] font-black text-orange-200 sm:px-3 sm:text-xs">VS</span>
                             <LobbyPlayerAvatar player={opponent}/>
-                            <span className="max-w-[90px] truncate text-xs font-semibold text-white sm:max-w-32 sm:text-sm">{opponent?.username || "প্রতিপক্ষ"}</span>
+                            <span className="inline-flex max-w-[90px] items-center gap-1 truncate text-xs font-semibold text-white sm:max-w-32 sm:text-sm"><AcademicLevelIcon user={opponent} />{opponent?.username || "প্রতিপক্ষ"}</span>
                         </div>
                         <LoaderCircle size={22} className="mt-5 animate-spin text-orange-300 sm:mt-7"/>
                         <button type="button" onClick={cancelSearch} className="mt-5 flex w-full max-w-xs items-center justify-center gap-2 rounded-2xl border border-rose-300/30 bg-[#3b1420] px-5 py-3 text-sm font-semibold text-white transition active:scale-[0.98] hover:bg-[#511a2a] sm:mt-7 sm:w-auto sm:rounded-xl">

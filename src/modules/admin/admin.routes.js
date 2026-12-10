@@ -19,10 +19,11 @@ router.put("/badges/:badgeSlug", validate(AdminValidator.setManualBadge), AdminC
 router.delete("/badges/:badgeSlug/holders/:userId", validate(AdminValidator.removeManualBadgeHolder), AdminController.removeManualBadgeHolder);
 router.post("/badges/evaluate", AdminController.triggerBadgeEvaluation);
 
-// --- Pillar C: Content Moderation (TIER 1) ---
-router.get("/content/unverified", validate(AdminValidator.getUnverifiedQuestions), AdminController.getUnverifiedQuestions);
-router.post("/content/verify", validate(AdminValidator.bulkUpdateVerification), AdminController.bulkUpdateVerification);
-
+ // --- Pillar C: Content Moderation (TIER 1) ---
+ router.get("/content/unverified", validate(AdminValidator.getUnverifiedQuestions), AdminController.getUnverifiedQuestions);
+ router.post("/content/verify", validate(AdminValidator.bulkUpdateVerification), AdminController.bulkUpdateVerification);
+ router.post("/content/recalculate-chapters", AdminController.recalculateAcademicChapters); // 🚀 NEW
+ 
 // --- Pillar D: System Health & Battle Oversight (TIER 1) ---
 router.get("/system/health", AdminController.getSystemHealth);
 router.get("/system/databases", AdminController.getDatabaseHealth);

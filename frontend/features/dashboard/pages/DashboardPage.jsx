@@ -4,6 +4,7 @@ import DashboardActions from "@/features/dashboard/components/DashboardActions";
 import DashboardReport from "@/features/dashboard/components/DashboardReport";
 import DashboardLeaderboard from "@/features/dashboard/components/DashboardLeaderboard";
 import DashboardStreakCard from "@/features/dashboard/components/DashboardStreakCard";
+import AcademicProgressCard from "@/features/academic/components/AcademicProgressCard";
 import { useAuth } from "@/hooks/useAuth";
 import { useAnalytics } from "@/contexts/AnalyticsProvider";
 
@@ -59,7 +60,10 @@ export default function DashboardPage() {
       </header>
       <div className="grid gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1.5fr)_minmax(300px,1fr)] lg:grid-rows-[auto_minmax(0,1fr)]">
         <div className="lg:col-start-2 lg:row-start-1 lg:flex lg:min-h-0 lg:min-w-0 lg:flex-col">
-          <DashboardStreakCard rank={snapshot.rank} loading={snapshot.loading} error={snapshot.error} />
+          <div className="flex flex-col gap-3">
+            <AcademicProgressCard user={user} />
+            <DashboardStreakCard rank={snapshot.rank} loading={snapshot.loading} error={snapshot.error} />
+          </div>
         </div>
         <div className="lg:col-start-1 lg:row-start-1 lg:min-w-0">
           <DashboardActions />

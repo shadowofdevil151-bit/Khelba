@@ -153,7 +153,7 @@ const emitBattleStarted = async (battleId, players, subjectCode, chapter, questi
             battleId,
             yourUserId: _id,
             requestId: options.matchRequestIds?.[_id] || null,
-            players: players.map(({ _id, username, tier, avatar_url, avatarDisplay, badgeAuraEnabled, badge }) => ({
+            players: players.map(({ _id, username, tier, avatar_url, avatarDisplay, badgeAuraEnabled, badge, academicLevel }) => ({
                 userId: _id,
                 username,
                 tier,
@@ -164,6 +164,7 @@ const emitBattleStarted = async (battleId, players, subjectCode, chapter, questi
                     badge: badge?.code || null,
                     auraEnabled: badgeAuraEnabled !== false
                 },
+                academicLevel: academicLevel || "ROOKIE",
                 isBot: false
             })),
             total_questions: state.total_questions
@@ -427,8 +428,8 @@ export const BattleService = {
     async startFriend({ requesterId, opponentId, subjectCode, chapter }) {
         if (String(requesterId) === String(opponentId)) throw new ApiError(400, "A player cannot challenge themselves.");
         const [requester, opponent] = await Promise.all([
-            User.findById(requesterId).select("_id username tier avatar avatarDisplay badgeAuraEnabled profile"),
-            User.findById(opponentId).select("_id username tier avatar avatarDisplay badgeAuraEnabled profile")
+            User.findById(requesterId).select("_id username tier avatar avatarDisplay badgeAuraEnabled profile academicLevel"),
+            User.findById(opponentId).select("_id username tier avatar avatarDisplay badgeAuraEnabled profile academicLevel")
         ]);
         if (!requester || !opponent) throw new ApiError(404, "Battle player not found.");
         const [requesterSocket, opponentSocket, requesterBattle, opponentBattle] = await redis.mget([
@@ -457,6 +458,7 @@ export const BattleService = {
                 avatarDisplay: requester.avatarDisplay || "profile",
                 badgeAuraEnabled: requester.badgeAuraEnabled !== false,
                 badge: badgeMap[String(requesterId)] || { hasBadge: false, code: null },
+                academicLevel: requester.academicLevel || "ROOKIE",
                 socketId: requesterSocket
             },
             {
@@ -467,6 +469,7 @@ export const BattleService = {
                 avatarDisplay: opponent.avatarDisplay || "profile",
                 badgeAuraEnabled: opponent.badgeAuraEnabled !== false,
                 badge: badgeMap[String(opponentId)] || { hasBadge: false, code: null },
+                academicLevel: opponent.academicLevel || "ROOKIE",
                 socketId: opponentSocket
             }
         ], subjectCode, chapter, questions, { isFriendBattle: true });

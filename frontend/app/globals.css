@@ -1,6 +1,19 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+@keyframes academic-level-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+@keyframes academic-level-glow {
+  0%, 100% { box-shadow: 0 0 0 rgba(251, 191, 36, 0), inset 0 1px rgba(255,255,255,.03); }
+  50% { box-shadow: 0 0 28px rgba(251, 191, 36, .12), inset 0 1px rgba(255,255,255,.06); }
+}
+.academic-level-float { animation: academic-level-float 3.2s ease-in-out infinite; }
+.academic-level-card-max { animation: academic-level-glow 3.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .academic-level-float, .academic-level-card-max { animation: none; }
+}
 @theme {
   --font-hindu: var(--font-inter), var(--font-bengali-numbers), sans-serif;
 }

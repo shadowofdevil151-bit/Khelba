@@ -157,5 +157,17 @@ export const AdminController = {
         const result = broadcastAnnouncement(message);
         await AuditLog.create({ adminId: req.user._id, action: "ANNOUNCEMENT_BROADCASTED", metadata: { message }, ipAddress: req.ip, userAgent: req.headers["user-agent"] });
         return res.status(200).json(new ApiResponse(200, result, "Announcement broadcasted."));
-    })
+    }),
+    recalculateAcademicChapters: asyncHandler(async (req, res) => {
+        const result = await AdminContentService.recalculateAcademicChapters();
+        await AuditLog.create({
+            adminId: req.user._id,
+            action: "ACADEMIC_CHAPTERS_RECALCULATED",
+            metadata: result,
+            ipAddress: req.ip || req.socket?.remoteAddress,
+            userAgent: req.headers["user-agent"]
+        });
+        return res.status(200).json(new ApiResponse(200, result, "Academic chapters recalculated successfully."));
+    }),
+    
 };

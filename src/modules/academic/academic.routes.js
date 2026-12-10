@@ -26,3 +26,6 @@ academicRouter.get("/cq/chapter-summary", validate(AcademicValidator.cqChapterSu
 academicRouter.get("/cq/questions", validate(AcademicValidator.cqQuestions), AcademicController.cqQuestions);
 academicRouter.post("/cq/mark-done", validate(AcademicValidator.cqMarkDone), AcademicController.cqMarkDone);
 academicRouter.post("/cq/reset-progress", validate(AcademicValidator.cqResetProgress), AcademicController.cqResetProgress);
+
+
+academicRouter.get("/level-config", AcademicController.levelConfig);

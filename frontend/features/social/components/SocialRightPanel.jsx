@@ -9,6 +9,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useNotifications } from "@/hooks/useNotifications";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
 import ChatMessageBubble from "./ChatMessageBubble";
+import AcademicLevelIcon from "@/features/academic/components/AcademicLevelIcon";
 import UserAvatar from "./UserAvatar";
 import { mergeMessages, messageKey, normalizeMessage } from "../utils/messages";
 import { notificationMeta } from "../utils/notifications";
@@ -643,7 +644,10 @@ function ChatThread({ userId, otherUser, onBack, onSelectUser }) {
                             onClick={() => onSelectUser(otherUser)}
                             className="block max-w-[165px] truncate text-left font-semibold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300 md:max-w-none"
                         >
-                            {otherUser.username || "শিক্ষার্থী"}
+                            <span className="inline-flex items-center gap-1.5">
+                                <AcademicLevelIcon user={otherUser} />
+                                {otherUser.username || "শিক্ষার্থী"}
+                            </span>
                         </button>
                     ) : (
                         <div className="font-semibold text-white">কথোপকথন</div>

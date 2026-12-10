@@ -15,6 +15,7 @@ import BadgeAura from "@/components/BadgeAura";
 import { getBadgePortraitUrl, getPlayerBadgeInfo } from "@/features/badges/aura/auraTypes";
 import AuraSettingsToggle from "@/features/badges/aura/AuraSettingsToggle";
 import { useAnalytics } from "@/contexts/AnalyticsProvider";
+import AcademicLevelIcon from "@/features/academic/components/AcademicLevelIcon";
 
 const MAX_AVATAR_SIZE = 5 * 1024 * 1024;
 const DEFAULT_FORM = {
@@ -438,7 +439,7 @@ export default function ProfilePage() {
             <div className="relative px-5 pb-5 sm:px-8">
                 <div className="-mt-12 flex flex-col gap-5 sm:flex-row sm:items-end">
                     <Avatar user={user} preview={avatarSource} onPick={chooseAvatar} uploading={uploading} editing={editing} />
-                    <div className="min-w-0 flex-1 pb-1"><h1 className="truncate text-2xl font-bold text-white sm:text-3xl">{user?.username || "শিক্ষার্থী"}</h1></div>
+                    <div className="min-w-0 flex-1 pb-1"><h1 className="inline-flex max-w-full items-center gap-1 truncate text-2xl font-bold text-white sm:text-3xl"><AcademicLevelIcon user={user} />{user?.username || "শিক্ষার্থী"}</h1></div>
                     <button type="button" onClick={() => setEditing((current) => !current)} className="social-btn-ghost shrink-0 self-start sm:self-end"><Pencil size={15} />{editing ? "বন্ধ করুন" : "সম্পাদনা"}</button>
                 </div>
                 <div className="mt-5 grid min-w-0 gap-3 rounded-2xl border border-white/[.08] bg-[#111318]/75 p-4 sm:grid-cols-2 sm:p-5">

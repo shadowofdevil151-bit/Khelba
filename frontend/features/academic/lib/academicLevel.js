@@ -1,7 +1,7 @@
 export const ACADEMIC_LEVELS = ["ROOKIE", "VIPER", "WOLF", "DRAGON", "IMMORTAL"];
 
 const ACADEMIC_LEVEL_GLOW_COLORS = {
-    ROOKIE: "rgba(203, 213, 225, 0.82)",
+    ROOKIE: "rgb(49, 137, 99)", 
     VIPER: "rgba(239, 68, 68, 0.82)",
     WOLF: "rgba(245, 158, 11, 0.82)",
     DRAGON: "rgba(56, 189, 248, 0.82)",

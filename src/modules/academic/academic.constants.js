@@ -1,3 +1,5 @@
+// src/modules/academic/academic.constants.js
+
 export const ACADEMIC_LIMITS = Object.freeze({
     MAX_BATCH_SIZE: 100,
     DEFAULT_PAGE_SIZE: 50,
@@ -14,9 +16,6 @@ export const ACADEMIC_ELIGIBLE_QUESTION_FILTER = Object.freeze({
     "verification.status": { $ne: "rejected" }
 });
 
-// ==========================================
-// 🚀 ACADEMIC LEVEL SYSTEM (PvE PROGRESSION)
-// ==========================================
 export const ACADEMIC_LEVELS = Object.freeze({
     ROOKIE: "ROOKIE",
     VIPER: "VIPER",
@@ -25,15 +24,8 @@ export const ACADEMIC_LEVELS = Object.freeze({
     IMMORTAL: "IMMORTAL"
 });
 
-// Fixed thresholds for levels. 
-// Note: IMMORTAL is dynamic (80% of total system chapters) and handled in the evaluator.
+// Fixed thresholds for levels. DRAGON and IMMORTAL are dynamic (60% and 80%).
 export const ACADEMIC_LEVEL_THRESHOLDS = Object.freeze({
     [ACADEMIC_LEVELS.VIPER]: 10,
     [ACADEMIC_LEVELS.WOLF]: 50,
-    [ACADEMIC_LEVELS.DRAGON]: 100,
-});
-
-// Redis Key for caching the total unique chapters in the system
-export const ACADEMIC_REDIS_KEYS = Object.freeze({
-    TOTAL_SYSTEM_CHAPTERS: "academic:system:total_chapters"
 });

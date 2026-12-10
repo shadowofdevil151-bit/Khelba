@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import { Mcq } from "../../models/mcq.model.js";
 import { Cq } from "../../models/cq.model.js";
 import { ApiError } from "../../utils/ApiError.js";
-import { setTotalSystemChapters } from "../academic/academic.level.js";
+import { CURRICULUM_TOTALS } from "../../constants/curriculum.constants.js";
 
 export const AdminContentService = {
     async getUnverifiedQuestions({ type = "mcq", page = 1, limit = 20, subjectCode, chapter }) {
@@ -51,26 +51,15 @@ export const AdminContentService = {
 
         return { modifiedCount: result.modifiedCount };
     },
-    
+
     async recalculateAcademicChapters() {
-        const [mcqChapters, cqChapters] = await Promise.all([
-            Mcq.aggregate([
-                { $match: { "verification.status": { $ne: "rejected" } } },
-                { $group: { _id: { subject_code: "$subject_code", chapter: "$chapter" } } }
-            ]),
-            Cq.aggregate([
-                { $match: { "verification.status": { $ne: "rejected" } } },
-                { $group: { _id: { subject_code: "$subject_code", chapter: "$chapter" } } }
-            ])
-        ]);
-
-        const uniqueChapters = new Set();
-        for (const doc of mcqChapters) uniqueChapters.add(`${doc._id.subject_code}:${doc._id.chapter}`);
-        for (const doc of cqChapters) uniqueChapters.add(`${doc._id.subject_code}:${doc._id.chapter}`);
-
-        const total = uniqueChapters.size;
-        await setTotalSystemChapters(total);
-        return { totalSystemChapters: total };
+        // 🚀 FIX: Since chapter counts are now hardcoded in curriculum.constants.js 
+        // to ensure fairness across streams, we simply return the pre-calculated totals.
+        // No database aggregation is needed or desired for level progression.
+        return {
+            message: "Chapter counts are statically defined per curriculum for fairness.",
+            curriculumTotals: CURRICULUM_TOTALS
+        };
     },
 };
 

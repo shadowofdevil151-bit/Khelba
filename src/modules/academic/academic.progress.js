@@ -1,10 +1,10 @@
 import { User } from "../../models/user.model.js";
 import { AcademicSubjectReport } from "../../models/academicSubjectReport.model.js";
-import { evaluateAcademicLevel, getTotalSystemChapters } from "./academic.level.js";
+import { evaluateAcademicLevel } from "./academic.level.js";
+import { getCurriculumTotalChapters } from "../../constants/curriculum.constants.js";
 import { AppLogger } from "../../utils/logger.js";
 import { CacheService } from "../../services/cache.service.js";
 import { CACHE_KEYS } from "../../constants/cache.constants.js";
-
 /**
  * Checks if a specific chapter is 100% completed based on the AcademicSubjectReport.
  * A chapter is fully complete when:
@@ -38,12 +38,11 @@ export const isChapterFullyCompleted = (report, chapter) => {
  */
 export const trackChapterTransition = async (userId, subjectCode, chapter, wasCompleteBefore) => {
     try {
-        // 1. Fetch the report to get the CURRENT (post-mutation) state
+        // 1. Fetch the report to get the CURRENT (post-mation) state
         const report = await AcademicSubjectReport.findOne(
             { user_id: userId, subject_code: subjectCode },
             { "mcq.chapters": 1, "cq.chapters": 1 }
         ).lean();
-
         if (!report) return;
 
         const isCompleteNow = isChapterFullyCompleted(report, chapter);
@@ -51,22 +50,27 @@ export const trackChapterTransition = async (userId, subjectCode, chapter, wasCo
         // 2. Calculate the delta based on the state transition
         let delta = 0;
         if (!wasCompleteBefore && isCompleteNow) {
-            delta = 1; // Newly completed chapter!
+            delta = 1;
         } else if (wasCompleteBefore && !isCompleteNow) {
-            delta = -1; // Chapter was reset/broken
+            delta = -1;
         }
 
         // 3. Update User's completedChaptersCount and academicLevel
-        const totalSystemChapters = await getTotalSystemChapters();
-
-        const user = await User.findById(userId).select("completedChaptersCount academicLevel");
+        const user = await User.findById(userId).select("completedChaptersCount academicLevel profile.education_level profile.education_stream");
         if (!user) return null;
 
         const currentCount = Number.isSafeInteger(user.completedChaptersCount)
             ? Math.max(0, user.completedChaptersCount)
             : 0;
         const newCount = Math.max(0, currentCount + delta);
-        const newLevel = evaluateAcademicLevel(newCount, totalSystemChapters);
+
+        // 🚀 FIX: Get the total chapters specifically for this user's curriculum from hardcoded constants
+        const curriculumTotal = getCurriculumTotalChapters(
+            user.profile?.education_level,
+            user.profile?.education_stream
+        );
+
+        const newLevel = evaluateAcademicLevel(newCount, curriculumTotal);
 
         // Only write to the database if something actually changed
         if (newCount !== user.completedChaptersCount || newLevel !== user.academicLevel) {
@@ -91,14 +95,13 @@ export const trackChapterTransition = async (userId, subjectCode, chapter, wasCo
                 chapter,
                 delta,
                 newCount,
-                newLevel
+                newLevel,
+                curriculumTotal
             });
         }
 
         return { academicLevel: newLevel, completedChaptersCount: newCount };
     } catch (error) {
-        // We don't want to crash the main academic request if level tracking fails.
-        // It will just retry on the next question submission.
         AppLogger.error("Failed to track academic chapter transition", error, {
             component: "academic-progress",
             userId,

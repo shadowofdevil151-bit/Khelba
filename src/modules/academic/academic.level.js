@@ -1,72 +1,36 @@
-import { redis } from "../../config/redis.js";
+// src/modules/academic/academic.level.js
+
 import { AppLogger } from "../../utils/logger.js";
 import {
     ACADEMIC_LEVELS,
-    ACADEMIC_LEVEL_THRESHOLDS,
-    ACADEMIC_REDIS_KEYS
+    ACADEMIC_LEVEL_THRESHOLDS
 } from "./academic.constants.js";
-
-// Fallback value in case Redis is empty or temporarily unreachable.
-// You can adjust this baseline, but it will be overwritten by the actual Redis value.
-const DEFAULT_TOTAL_SYSTEM_CHAPTERS = 200;
+import { getCurriculumTotalChapters } from "../../constants/curriculum.constants.js";
 
 /**
- * Fetches the total unique chapters available in the system from Redis.
- * This is used to calculate the 80% threshold for the IMMORTAL level.
+ * Evaluates the academic level based on the completed chapters count 
+ * and the user's specific curriculum total.
  */
-export const getTotalSystemChapters = async () => {
-    try {
-        const cached = await redis.get(ACADEMIC_REDIS_KEYS.TOTAL_SYSTEM_CHAPTERS);
-        if (cached) {
-            const parsed = Number(cached);
-            if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
-        }
-    } catch (error) {
-        AppLogger.warn("Failed to read total system chapters from Redis", {
-            component: "academic-level",
-            error: error.message
-        });
-    }
-    return DEFAULT_TOTAL_SYSTEM_CHAPTERS;
-};
-
-/**
- * Helper to manually update the total system chapters in Redis.
- * (You can call this from an admin endpoint or run it via a script when adding new content).
- */
-export const setTotalSystemChapters = async (count) => {
-    if (!Number.isSafeInteger(count) || count <= 0) {
-        throw new Error("Total system chapters must be a positive integer.");
-    }
-    await redis.set(ACADEMIC_REDIS_KEYS.TOTAL_SYSTEM_CHAPTERS, String(count));
-    return count;
-};
-
-/**
- * Evaluates the academic level based on the completed chapters count.
- * Pure function, extremely fast, zero database pressure.
- * 
- * @param {number} completedCount 
- * @param {number} totalSystemChapters 
- * @returns {string} The evaluated academic level
- */
-export const evaluateAcademicLevel = (completedCount, totalSystemChapters) => {
+export const evaluateAcademicLevel = (completedCount, curriculumTotal) => {
     if (!Number.isFinite(completedCount) || completedCount < 0) {
         return ACADEMIC_LEVELS.ROOKIE;
     }
 
-    // 1. Check Immortal threshold (80% of total system chapters)
-    if (totalSystemChapters > 0) {
-        const immortalThreshold = Math.ceil(totalSystemChapters * 0.8);
+    // 1. Check Immortal threshold (80% of user's specific curriculum)
+    if (curriculumTotal > 0) {
+        const immortalThreshold = Math.ceil(curriculumTotal * 0.8);
         if (completedCount >= immortalThreshold) {
             return ACADEMIC_LEVELS.IMMORTAL;
         }
+
+        // 2. Check Dragon threshold (60% of user's specific curriculum)
+        const dragonThreshold = Math.ceil(curriculumTotal * 0.6);
+        if (completedCount >= dragonThreshold) {
+            return ACADEMIC_LEVELS.DRAGON;
+        }
     }
 
-    // 2. Check fixed thresholds (Dragon -> Wolf -> Viper)
-    if (completedCount >= ACADEMIC_LEVEL_THRESHOLDS[ACADEMIC_LEVELS.DRAGON]) {
-        return ACADEMIC_LEVELS.DRAGON;
-    }
+    // 3. Check fixed thresholds (Wolf -> Viper)
     if (completedCount >= ACADEMIC_LEVEL_THRESHOLDS[ACADEMIC_LEVELS.WOLF]) {
         return ACADEMIC_LEVELS.WOLF;
     }
@@ -74,6 +38,23 @@ export const evaluateAcademicLevel = (completedCount, totalSystemChapters) => {
         return ACADEMIC_LEVELS.VIPER;
     }
 
-    // 3. Default fallback
+    // 4. Default fallback
     return ACADEMIC_LEVELS.ROOKIE;
+};
+
+/**
+ * Helper to get thresholds for a specific user's curriculum (used by controller).
+ */
+export const getCurriculumThresholds = (educationLevel, educationStream) => {
+    const total = getCurriculumTotalChapters(educationLevel, educationStream);
+    return {
+        curriculumTotalChapters: total,
+        thresholds: {
+            ROOKIE: 0,
+            VIPER: ACADEMIC_LEVEL_THRESHOLDS[ACADEMIC_LEVELS.VIPER],
+            WOLF: ACADEMIC_LEVEL_THRESHOLDS[ACADEMIC_LEVELS.WOLF],
+            DRAGON: Math.ceil(total * 0.6),
+            IMMORTAL: Math.ceil(total * 0.8)
+        }
+    };
 };

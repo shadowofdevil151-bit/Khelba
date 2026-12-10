@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, LayoutDashboard, Menu, X } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import InstallButton from "@/components/InstallButton";
 
 const links = [
     { href: "/", label: "হোম" },
@@ -44,6 +45,7 @@ export default function PublicNavbar() {
             </nav>
 
             <div className="hidden items-center gap-2.5 md:flex">
+                <InstallButton variant="text" /> 
                 {user ? <>
                     <Link href="/dashboard" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/10 px-4 text-sm font-medium text-paper/80 transition-colors hover:border-white/20 hover:bg-white/[.04] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300 motion-reduce:transition-none">
                         <LayoutDashboard size={16}/> ড্যাশবোর্ড

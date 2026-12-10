@@ -12,7 +12,6 @@ import {
 } from "@/features/public-home/components/HomeSections";
 import PublicFooter from "@/features/public-home/components/PublicFooter";
 import PublicNavbar from "@/features/public-home/components/PublicNavbar";
-import InstallBanner from "@/components/InstallBanner";
 
 export default function PublicHome() {
     const featuredSubject = sscSubjects.find((subject) => subject.shortCode === "PHY") || sscSubjects[0];
@@ -33,7 +32,6 @@ export default function PublicHome() {
         <AuthenticatedHomeRedirect/>
         <a href="#main-content" className="sr-only z-50 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-black focus:not-sr-only focus:fixed focus:left-4 focus:top-4">মূল কনটেন্টে যান</a>
         <PublicNavbar/>
-        <InstallBanner />
         <main id="main-content">
             <HomeHero subject={featuredSubject} chapter={featuredChapter} companionChoices={companionChoices}/>
             <FeaturesSection/>

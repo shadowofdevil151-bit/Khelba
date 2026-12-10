@@ -10,6 +10,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useNotifications } from "@/hooks/useNotifications";
 import { getBadgePortraitUrl } from "@/features/badges/aura/auraTypes";
 import UserAvatar from "@/components/UserAvatar";
+import InstallButton from "@/components/InstallButton";
 
 const tabs = [
     ["/dashboard", "ড্যাশবোর্ড", LayoutDashboard],
@@ -51,6 +52,7 @@ export default function MobileNav() {
                 <span className="font-serif text-lg tracking-tight text-paper">Khelba</span>
             </Link>
             <div className="flex items-center gap-2">
+                <InstallButton variant="icon" />
                 <Link
                     href="/social?tab=notifications"
                     aria-label="বিজ্ঞপ্তি"

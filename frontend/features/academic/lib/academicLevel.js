@@ -12,6 +12,19 @@ export function getAcademicLevelGlowColor(level) {
     return ACADEMIC_LEVEL_GLOW_COLORS[level] || ACADEMIC_LEVEL_GLOW_COLORS.ROOKIE;
 }
 
+export function syncAcademicProgress(setUser, academicProgress) {
+    const completedChaptersCount = Number(academicProgress?.completedChaptersCount);
+    if (
+        !ACADEMIC_LEVELS.includes(academicProgress?.academicLevel)
+        || !Number.isSafeInteger(completedChaptersCount)
+        || completedChaptersCount < 0
+    ) return;
+
+    setUser((user) => user
+        ? { ...user, academicLevel: academicProgress.academicLevel, completedChaptersCount }
+        : user);
+}
+
 export function getAcademicLevelProgress(user, thresholds) {
     const level = ACADEMIC_LEVELS.includes(user?.academicLevel) ? user.academicLevel : "ROOKIE";
     const rawCompleted = Number(user?.completedChaptersCount);

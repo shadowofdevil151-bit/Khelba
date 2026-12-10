@@ -56,15 +56,16 @@ export const trackChapterTransition = async (userId, subjectCode, chapter, wasCo
             delta = -1; // Chapter was reset/broken
         }
 
-        if (delta === 0) return; // No change in completion status, exit early (O(1) efficiency)
-
         // 3. Update User's completedChaptersCount and academicLevel
         const totalSystemChapters = await getTotalSystemChapters();
 
         const user = await User.findById(userId).select("completedChaptersCount academicLevel");
-        if (!user) return;
+        if (!user) return null;
 
-        const newCount = Math.max(0, user.completedChaptersCount + delta);
+        const currentCount = Number.isSafeInteger(user.completedChaptersCount)
+            ? Math.max(0, user.completedChaptersCount)
+            : 0;
+        const newCount = Math.max(0, currentCount + delta);
         const newLevel = evaluateAcademicLevel(newCount, totalSystemChapters);
 
         // Only write to the database if something actually changed
@@ -93,6 +94,8 @@ export const trackChapterTransition = async (userId, subjectCode, chapter, wasCo
                 newLevel
             });
         }
+
+        return { academicLevel: newLevel, completedChaptersCount: newCount };
     } catch (error) {
         // We don't want to crash the main academic request if level tracking fails.
         // It will just retry on the next question submission.
@@ -102,5 +105,6 @@ export const trackChapterTransition = async (userId, subjectCode, chapter, wasCo
             subjectCode,
             chapter
         });
+        return null;
     }
 };

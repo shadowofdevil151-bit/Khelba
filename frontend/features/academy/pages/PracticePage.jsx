@@ -15,6 +15,7 @@ import ScrollToTopButton from "@/features/academy/components/ScrollToTopButton";
 import LoadingState from "@/components/LoadingState";
 import PracticeCelebration from "@/features/academy/components/PracticeCelebration";
 import { cache, cacheKeys, CACHE_TTL, CACHE_PRIORITY } from "@/lib/cache";
+import { syncAcademicProgress } from "@/features/academic/lib/academicLevel";
 
 
 const loadMotionFeatures = () =>
@@ -58,7 +59,7 @@ const shuffle = (items) => {
 
 export default function Practice() {
   const { subject, chapter } = useParams();
-  const { user } = useAuth();
+  const { user, setUser } = useAuth();
   const { invalidateAcademic } = useAnalytics();
   const level = user?.profile?.education_level || "HSC";
   const profileStream = user?.profile?.education_stream || "SCIENCE";
@@ -152,6 +153,7 @@ export default function Practice() {
           }))
         })
       });
+      syncAcademicProgress(setUser, body.data.academicProgress);
       // ✅ Invalidate cache so Academy/Subject pages get fresh analytics
       invalidateAcademic(subjectCode);
       const nextResult = { ...body.data, selectedAnswers: submittedAnswers };

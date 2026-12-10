@@ -12,10 +12,11 @@ import { api } from "@/lib/api";
 import { cache, cacheKeys } from "@/lib/cache";
 import { academyChapterTitle, academySubjectCodeForPaper } from "@/lib/cqData";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
+import { syncAcademicProgress } from "@/features/academic/lib/academicLevel";
 
 export default function CqChapterPage() {
   const { subject, chapter } = useParams();
-  const { user } = useAuth();
+  const { user, setUser } = useAuth();
   const { getCqChapterSummary, invalidateAcademic, resumeVersion, cache } = useAnalytics();
   const level = user?.profile?.education_level || "HSC";
   const profileStream = user?.profile?.education_stream || "SCIENCE";
@@ -107,6 +108,7 @@ export default function CqChapterPage() {
           chapter: Number(chapter)
         })
       });
+      syncAcademicProgress(setUser, body.data.academicProgress);
       invalidateAcademic(subjectCode);
       setSummary(body.data);
       setShowResetConfirm(false);

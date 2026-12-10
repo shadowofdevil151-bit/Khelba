@@ -14,6 +14,7 @@ import { api } from "@/lib/api";
 import { cache, cacheKeys } from "@/lib/cache";
 import { academyChapterTitle, academySubjectCodeForPaper } from "@/lib/cqData";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
+import { syncAcademicProgress } from "@/features/academic/lib/academicLevel";
 
 const questionLabels = ["ক", "খ", "গ", "ঘ"];
 
@@ -21,7 +22,7 @@ export default function CqTopicPage() {
   const { subject, chapter, topicId: routeTopicId } = useParams();
   const topicId = Array.isArray(routeTopicId) ? routeTopicId[0] : routeTopicId;
   const isUnique = topicId === "unique";
-  const { user } = useAuth();
+  const { user, setUser } = useAuth();
   const { getCqChapterSummary, invalidateAcademic, resumeVersion, cache } = useAnalytics();
   const level = user?.profile?.education_level || "HSC";
   const profileStream = user?.profile?.education_stream || "SCIENCE";
@@ -200,6 +201,7 @@ export default function CqTopicPage() {
           question_ids: [questionId]
         })
       });
+      syncAcademicProgress(setUser, body.data.academicProgress);
       invalidateAcademic(subjectCode);
       if (body?.data) setSummary(body.data);
       setCompletedIds((current) => new Set(current).add(questionId));

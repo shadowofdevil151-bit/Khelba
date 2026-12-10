@@ -738,11 +738,12 @@ export const AcademicService = {
         }
 
         // 🚀 ACADEMIC LEVEL TRACKING: Evaluate transition AFTER mutation
-        await trackChapterTransition(userId, subjectCode, chapter, wasCompleteBefore);
+        const academicProgress = await trackChapterTransition(userId, subjectCode, chapter, wasCompleteBefore);
 
         return {
             results,
-            progress: chapterStats(updatedChapter, updatedChapter.total_questions)
+            progress: chapterStats(updatedChapter, updatedChapter.total_questions),
+            ...(academicProgress ? { academicProgress } : {})
         };
     },
     async markDone({ userId, subjectCode, chapter, questionIds }) {
@@ -791,11 +792,12 @@ export const AcademicService = {
         const updatedChapter = updatedReport?.mcq?.chapters?.[0];
 
         // 🚀 ACADEMIC LEVEL TRACKING: Evaluate transition AFTER mutation
-        await trackChapterTransition(userId, subjectCode, chapter, wasCompleteBefore);
+        const academicProgress = await trackChapterTransition(userId, subjectCode, chapter, wasCompleteBefore);
 
         return {
             marked_count: actualMovedCount,
-            progress: updatedChapter ? chapterStats(updatedChapter, updatedChapter.total_questions) : await getChapterReport(userId, subjectCode, chapter)
+            progress: updatedChapter ? chapterStats(updatedChapter, updatedChapter.total_questions) : await getChapterReport(userId, subjectCode, chapter),
+            ...(academicProgress ? { academicProgress } : {})
         };
     },
     async restart({ userId, subjectCode, chapters }) {
@@ -833,11 +835,16 @@ export const AcademicService = {
         await safeDel(CACHE_KEYS.ACADEMIC_SUMMARY(userId, getScopeHash(subjectCode)));
 
         // 🚀 ACADEMIC LEVEL TRACKING: Evaluate transitions AFTER reset
+        let academicProgress = null;
         for (const { chapter, wasComplete } of statesBeforeReset) {
-            await trackChapterTransition(userId, subjectCode, chapter, wasComplete);
+            academicProgress = await trackChapterTransition(userId, subjectCode, chapter, wasComplete) || academicProgress;
         }
 
-        return { reset_chapters: chapters, deleted_chapters: validChapters.length };
+        return {
+            reset_chapters: chapters,
+            deleted_chapters: validChapters.length,
+            ...(academicProgress ? { academicProgress } : {})
+        };
     },
     async subjectReport({ userId, subjectCode }) {
         return CacheService.cachedReadThrough(
@@ -1021,9 +1028,12 @@ export const AcademicService = {
         }
 
         // 🚀 ACADEMIC LEVEL TRACKING: Evaluate transition AFTER mutation
-        await trackChapterTransition(userId, subjectCode, chapter, wasCompleteBefore);
+        const academicProgress = await trackChapterTransition(userId, subjectCode, chapter, wasCompleteBefore);
 
-        return buildCqChapterSummary(updatedChapter);
+        return {
+            ...buildCqChapterSummary(updatedChapter),
+            ...(academicProgress ? { academicProgress } : {})
+        };
     },
     async resetCqProgress({ userId, subjectCode, chapter }) {
         const report = await ensureSubjectReport(userId, subjectCode);
@@ -1072,8 +1082,11 @@ export const AcademicService = {
         ).lean();
 
         // 🚀 ACADEMIC LEVEL TRACKING: Evaluate transition AFTER reset
-        await trackChapterTransition(userId, subjectCode, chapter, wasCompleteBefore);
+        const academicProgress = await trackChapterTransition(userId, subjectCode, chapter, wasCompleteBefore);
 
-        return buildCqChapterSummary(updatedReport.cq.chapters[0]);
+        return {
+            ...buildCqChapterSummary(updatedReport.cq.chapters[0]),
+            ...(academicProgress ? { academicProgress } : {})
+        };
     },
 };

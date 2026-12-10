@@ -11,6 +11,7 @@ import { academyChapterTitle, academyPapersForLevelSubject, academySubjectCodeFo
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
 import { McqOptionBody, McqPrompt } from "@/features/academy/components/McqQuestionContent";
 import ScrollToTopButton from "@/features/academy/components/ScrollToTopButton";
+import { syncAcademicProgress } from "@/features/academic/lib/academicLevel";
 
 const keys = ["ক", "খ", "গ", "ঘ"];
 const compactOptionLength = 12;
@@ -22,7 +23,7 @@ function isCompactOptionSet(options) {
 
 export default function WrongReview() {
     const { subject, chapter } = useParams();
-    const { user } = useAuth();
+    const { user, setUser } = useAuth();
     const { invalidateAcademic } = useAnalytics();
     const level = user?.profile?.education_level || "HSC";
     const profileStream = user?.profile?.education_stream || "SCIENCE";
@@ -85,6 +86,7 @@ export default function WrongReview() {
                     answers: [{ question_id: item._id, answer }]
                 })
             });
+            syncAcademicProgress(setUser, body.data.academicProgress);
             // ✅ Invalidate cache so Academy/Subject pages get fresh analytics
             invalidateAcademic(subjectCode);
             const result = body.data.results[0];

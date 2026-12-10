@@ -24,7 +24,12 @@ export default function AcademicLevelIcon({ user, className = "" }) {
                 "--academic-level-glow": getAcademicLevelGlowColor(progress.level)
             }}
         >
-            <img src={getAcademicLevelIconPath(progress.level)} alt="" className="h-full w-full object-contain" />
+            <img
+                src={getAcademicLevelIconPath(progress.level)}
+                alt=""
+                className="academic-level-icon-glow h-full w-full object-contain"
+                style={{ "--academic-level-glow": getAcademicLevelGlowColor(progress.level) }}
+            />
         </span>
     );
 }

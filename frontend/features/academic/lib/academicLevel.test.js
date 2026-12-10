@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getAcademicLevelProgress, getAcademicLevelIconPath } from "./academicLevel.js";
+import { getAcademicLevelProgress, getAcademicLevelIconPath, syncAcademicProgress } from "./academicLevel.js";
 
 const thresholds = { ROOKIE: 0, VIPER: 10, WOLF: 50, DRAGON: 100, IMMORTAL: 120 };
 
@@ -44,4 +44,14 @@ test("keeps unavailable next-tier thresholds finite", () => {
     assert.equal(progress.percentage, 0);
     assert.equal(progress.nextThreshold, null);
     assert.ok(Number.isFinite(progress.percentage));
+});
+
+test("syncs a completed chapter's updated level into the authenticated user", () => {
+    let user = { academicLevel: "ROOKIE", completedChaptersCount: 9 };
+    syncAcademicProgress((update) => { user = update(user); }, {
+        academicLevel: "VIPER",
+        completedChaptersCount: 10
+    });
+
+    assert.deepEqual(user, { academicLevel: "VIPER", completedChaptersCount: 10 });
 });

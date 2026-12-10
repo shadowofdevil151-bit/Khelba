@@ -6,6 +6,7 @@ import Protected from "./Protected";
 import { NotificationProvider } from "@/contexts/NotificationProvider";
 import { AnalyticsProvider } from "@/contexts/AnalyticsProvider";
 import RouteProgressBar from "./RouteProgressBar";
+import InstallBanner from "@/components/InstallBanner"; 
 
 export default function AppShell({ children }) {
   const [sidebarExpanded, setSidebarExpanded] = useState(false);
@@ -30,6 +31,7 @@ export default function AppShell({ children }) {
       <NotificationProvider>
         <AnalyticsProvider>
           <RouteProgressBar />
+          <InstallBanner />
           <MobileNav />
           <Sidebar
             expanded={sidebarExpanded}

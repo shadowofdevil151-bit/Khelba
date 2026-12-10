@@ -3,11 +3,11 @@ import { useState } from "react";
 import { Download, X, Share2, PlusSquare } from "lucide-react";
 import { useInstallPrompt } from "@/hooks/useInstallPrompt";
 
-export default function InstallButton({ className = "" }) {
+export default function InstallBanner() {
   const { canInstall, isIOS, promptInstall } = useInstallPrompt();
   const [showIOSModal, setShowIOSModal] = useState(false);
 
-  // If the app is already installed or the browser doesn't support it, hide the button
+  // If the app is already installed or the browser doesn't support it, hide the banner
   if (!canInstall) return null;
 
   const handleClick = () => {
@@ -20,15 +20,19 @@ export default function InstallButton({ className = "" }) {
 
   return (
     <>
-      <button
-        type="button"
-        onClick={handleClick}
-        className={`inline-flex items-center gap-2 rounded-xl border border-sky-400/20 bg-sky-400/[.08] px-3 py-2 text-xs font-semibold text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-400/[.14] ${className}`}
-      >
-        <Download size={14} />
-        অ্যাপ ইনস্টল করুন
-      </button>
+      {/* Floating Top-Center Banner */}
+      <div className="fixed top-[76px] left-1/2 z-40 -translate-x-1/2 transform animate-in fade-in slide-in-from-top-4 duration-500">
+        <button
+          type="button"
+          onClick={handleClick}
+          className="flex items-center gap-2 rounded-full border border-sky-400/20 bg-[#1a1d24]/90 px-4 py-2 text-sm font-semibold text-sky-100 shadow-lg shadow-sky-900/20 backdrop-blur-md transition hover:border-sky-400/40 hover:bg-[#20242e]"
+        >
+          <Download size={16} className="text-sky-400" />
+          <span>অ্যাপ ইনস্টল করুন</span>
+        </button>
+      </div>
 
+      {/* iOS Instructional Modal */}
       {showIOSModal && (
         <div 
           className="fixed inset-0 z-[100] flex items-end justify-center bg-black/70 p-4 backdrop-blur-sm sm:items-center"

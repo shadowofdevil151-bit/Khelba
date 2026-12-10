@@ -1,93 +1,82 @@
 "use client";
-import { useState } from "react";
-import { Download, X, Share2, PlusSquare } from "lucide-react";
-import { useInstallPrompt } from "@/hooks/useInstallPrompt";
+import { useEffect, useState } from "react";
+import DashboardActions from "@/features/dashboard/components/DashboardActions";
+import DashboardReport from "@/features/dashboard/components/DashboardReport";
+import DashboardLeaderboard from "@/features/dashboard/components/DashboardLeaderboard";
+import DashboardStreakCard from "@/features/dashboard/components/DashboardStreakCard";
+import { useAuth } from "@/hooks/useAuth";
+import { useAnalytics } from "@/contexts/AnalyticsProvider";
 
-export default function InstallButton({ variant = "icon", className = "" }) {
-  const { canInstall, isIOS, promptInstall } = useInstallPrompt();
-  const [showIOSModal, setShowIOSModal] = useState(false);
+export default function DashboardPage() {
+  const { user } = useAuth();
+  const { getDashboardSnapshot, resumeVersion } = useAnalytics();
+  const userId = String(user?._id || "");
+  const [snapshot, setSnapshot] = useState({ entries: [], rank: null, loading: true, error: false });
+  const [retryKey, setRetryKey] = useState(0);
 
-  if (!canInstall) return null;
+  useEffect(() => {
+    let current = true;
+    let revalidated = false;
+    setSnapshot((previous) => ({
+      ...previous,
+      loading: previous.entries.length === 0 && !previous.rank,
+      error: false
+    }));
 
-  const handleClick = () => {
-    if (isIOS) {
-      setShowIOSModal(true);
-    } else {
-      promptInstall();
-    }
-  };
+    const applyResponse = (response) => ({
+      entries: Array.isArray(response?.entries) ? response.entries : [],
+      rank: response?.mine || null,
+      loading: false,
+      error: false
+    });
+
+    getDashboardSnapshot({
+      staleWhileRevalidate: true,
+      onRevalidate: (response) => {
+        if (!current) return;
+        revalidated = true;
+        setSnapshot(applyResponse(response));
+      }
+    })
+      .then((response) => {
+        if (!current || revalidated) return;
+        setSnapshot(applyResponse(response));
+      })
+      .catch(() => {
+        if (!current) return;
+        setSnapshot((previous) => ({ ...previous, loading: false, error: true }));
+      });
+
+    return () => { current = false; };
+  }, [retryKey, userId, getDashboardSnapshot, resumeVersion]);
+
+  const retry = () => setRetryKey((key) => key + 1);
 
   return (
-    <>
-      {variant === "icon" ? (
-        <button
-          type="button"
-          onClick={handleClick}
-          aria-label="অ্যাপ ইনস্টল করুন"
-          title="অ্যাপ ইনস্টল করুন"
-          className={`relative grid h-9 w-9 place-items-center rounded-full border border-white/10 bg-white/[.04] text-paper/70 transition-colors hover:border-white/20 hover:text-paper focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300 ${className}`}
-        >
-          <Download size={16} strokeWidth={2} />
-        </button>
-      ) : (
-        <button
-          type="button"
-          onClick={handleClick}
-          className={`inline-flex min-h-11 items-center gap-2 rounded-xl border border-sky-400/20 bg-sky-400/[.08] px-4 py-2 text-sm font-semibold text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-400/[.14] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300 motion-reduce:transition-none ${className}`}
-        >
-          <Download size={15} />
-          অ্যাপ ইনস্টল করুন
-        </button>
-      )}
-
-      {showIOSModal && <IOSModal onClose={() => setShowIOSModal(false)} />}
-    </>
-  );
-}
-
-function IOSModal({ onClose }) {
-  return (
-    <div
-      className="fixed inset-0 z-[100] flex items-end justify-center bg-black/70 p-4 backdrop-blur-sm sm:items-center"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#2a2a2a] p-6 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-3">
-          <h2 className="text-lg font-bold text-white">অ্যাপ ইনস্টল করুন</h2>
-          <button
-            onClick={onClose}
-            className="rounded-lg p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
-          >
-            <X size={18} />
-          </button>
+    <div className="mx-auto flex max-w-[1500px] flex-col gap-3 lg:h-[calc(100vh-3rem)] lg:overflow-hidden">
+      <header className="hidden shrink-0 md:block">
+        <h1 className="text-[2rem] font-semibold leading-tight tracking-wide text-white">Dashboard</h1>
+      </header>
+      <div className="grid gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1.5fr)_minmax(300px,1fr)] lg:grid-rows-[auto_minmax(0,1fr)]">
+        <div className="lg:col-start-2 lg:row-start-1 lg:flex lg:min-h-0 lg:min-w-0 lg:flex-col">
+          <DashboardStreakCard rank={snapshot.rank} loading={snapshot.loading} error={snapshot.error} />
         </div>
-        <p className="mt-3 text-sm leading-6 text-zinc-300">
-          আপনার iPhone বা iPad-এ Khelba অ্যাপ হিসেবে ব্যবহার করতে নিচের ধাপগুলো অনুসরণ করুন:
-        </p>
-        <ol className="mt-4 space-y-3 text-sm text-zinc-200">
-          <li className="flex items-start gap-3">
-            <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-sky-500/20 text-sky-300">১</span>
-            <span>ব্রাউজারের নিচের <Share2 size={14} className="inline-block mx-1 text-sky-300" /> (Share) বাটনে ট্যাপ করুন।</span>
-          </li>
-          <li className="flex items-start gap-3">
-            <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-sky-500/20 text-sky-300">২</span>
-            <span>নিচে স্ক্রল করে <PlusSquare size={14} className="inline-block mx-1 text-sky-300" /> (Add to Home Screen) অপশনে ট্যাপ করুন।</span>
-          </li>
-          <li className="flex items-start gap-3">
-            <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-sky-500/20 text-sky-300">৩</span>
-            <span>ডান দিকের কোণায় <span className="font-bold text-white">Add</span> বাটনে ট্যাপ করে নিশ্চিত করুন।</span>
-          </li>
-        </ol>
-        <button
-          type="button"
-          onClick={onClose}
-          className="primary mt-6 w-full"
-        >
-          বুঝেছি
-        </button>
+        <div className="lg:col-start-1 lg:row-start-1 lg:min-w-0">
+          <DashboardActions />
+        </div>
+        <div className="lg:col-start-1 lg:row-start-2 lg:flex lg:min-h-0 lg:min-w-0 lg:flex-col">
+          <DashboardReport leaderboard={snapshot.entries.slice(0, 3)} mine={snapshot.rank} comparisonLoading={snapshot.loading} comparisonError={snapshot.error} retryComparison={retry} />
+        </div>
+        <div className="lg:col-start-2 lg:row-start-2 lg:flex lg:min-h-0 lg:min-w-0 lg:flex-col">
+          <DashboardLeaderboard
+            entries={snapshot.entries.slice(0, 5)}
+            mine={snapshot.rank}
+            currentUser={user}
+            loading={snapshot.loading}
+            error={snapshot.error}
+            onRetry={retry}
+          />
+        </div>
       </div>
     </div>
   );

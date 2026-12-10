@@ -4,7 +4,7 @@ const withPWA = withPWAInit({
     dest: "public",
     register: true,
     skipWaiting: true,
-    disable: process.env.NODE_ENV === "development", // Crucial: Prevents caching headaches in dev
+    disable: process.env.NODE_ENV === "development",
     runtimeCaching: [
         {
             urlPattern: /^https?.*/,
@@ -13,36 +13,20 @@ const withPWA = withPWAInit({
                 cacheName: "offlineCache",
                 expiration: {
                     maxEntries: 200,
-                    maxAgeSeconds: 24 * 60 * 60, // 24 hours
+                    maxAgeSeconds: 24 * 60 * 60,
                 },
             },
         },
     ],
 });
 
-// next.config.mjs — add this to ensure chunks are cacheable long-term
 const nextConfig = {
     distDir: process.env.NODE_ENV === "development" ? ".next-dev" : ".next",
     reactStrictMode: true,
     images: { remotePatterns: [{ protocol: "https", hostname: "**" }] },
-    // ✅ Add this:
-    experimental: {
-        optimizeCss: true, // if you have critters installed
-    },
-    // ✅ Ensure static assets have long cache headers
-    async headers() {
-        return [
-            {
-                source: "/_next/static/:path*",
-                headers: [
-                    {
-                        key: "Cache-Control",
-                        value: "public, max-age=31536000, immutable",
-                    },
-                ],
-            },
-        ];
-    },
+    // ✅ Removed optimizeCss - requires critters package which isn't installed
+    // If you want CSS optimization, install critters: npm install critters
+    // experimental: { optimizeCss: true },
 };
 
 export default withPWA(nextConfig);

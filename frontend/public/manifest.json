@@ -1,0 +1,28 @@
+{
+    "name": "Khelba — পড়াশোনা, অনুশীলন ও ব্যাটল",
+    "short_name": "Khelba",
+    "description": "MCQ ও সৃজনশীল প্রশ্ন অনুশীলন, অধ্যায়ভিত্তিক নোট এবং শিক্ষামূলক ব্যাটলের মাধ্যমে পড়াশোনায় এগিয়ে যান।",
+    "start_url": "/",
+    "display": "standalone",
+    "background_color": "#202020",
+    "theme_color": "#202020",
+    "orientation": "portrait-primary",
+    "icons": [
+        {
+            "src": "/icon-192x192.png",
+            "sizes": "192x192",
+            "type": "image/png"
+        },
+        {
+            "src": "/icon-512x512.png",
+            "sizes": "512x512",
+            "type": "image/png"
+        },
+        {
+            "src": "/icon-512x512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
+        }
+    ]
+}

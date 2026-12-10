@@ -8,8 +8,7 @@
       "streams": ["SCIENCE", "ARTS", "COMMERCE"],
       "resources": [
         { "type": "mcq" },
-        { "type": "cq" },
-        { "type": "notes", "folder": "/hsc-notes/stat-1st" }
+        { "type": "cq" }
       ],
       "chapters": [
         { "number": 1, "title": "পরিসংখ্যান, চলক ও বিভিন্ন প্রতীকের ধারণা" },
@@ -28,8 +27,7 @@
       "streams": ["SCIENCE", "ARTS", "COMMERCE"],
       "resources": [
         { "type": "mcq" },
-        { "type": "cq" },
-        { "type": "notes", "folder": "/hsc-notes/stat-2nd" }
+        { "type": "cq" }
       ],
       "chapters": [
         { "number": 1, "title": "সম্ভাবনা" },

@@ -55,7 +55,7 @@ export const LeaderboardService = {
                                 let: { userId: "$user_id" },
                                 pipeline: [
                                     { $match: { $expr: { $eq: ["$_id", "$$userId"] }, status: "ACTIVE" } },
-                                    { $project: { username: 1, avatar: 1, avatarDisplay: 1, badgeAuraEnabled: 1 } }
+                                    { $project: { username: 1, avatar: 1, avatarDisplay: 1, badgeAuraEnabled: 1, academicLevel: 1, completedChaptersCount: 1 } }
                                 ],
                                 as: "user"
                             }
@@ -70,6 +70,8 @@ export const LeaderboardService = {
                                 avatarUrl: { $ifNull: ["$user.avatar.url", null] },
                                 avatarDisplay: { $ifNull: ["$user.avatarDisplay", "profile"] },
                                 badgeAuraEnabled: { $ne: ["$user.badgeAuraEnabled", false] },
+                                academicLevel: { $ifNull: ["$user.academicLevel", "ROOKIE"] },
+                                completedChaptersCount: { $ifNull: ["$user.completedChaptersCount", 0] },
                                 battleScore: "$battle_points"
                             }
                         }
@@ -106,7 +108,7 @@ export const LeaderboardService = {
                         status: "ACTIVE",
                         _id: { $nin: leaders.map((entry) => entry.userId) }
                     })
-                        .select("_id username avatar avatarDisplay badgeAuraEnabled")
+                        .select("_id username avatar avatarDisplay badgeAuraEnabled academicLevel completedChaptersCount")
                         .sort({ _id: 1 })
                         .limit(safeLimit - leaders.length)
                         .lean()
@@ -121,6 +123,8 @@ export const LeaderboardService = {
                         avatarUrl: user.avatar?.url || null,
                         avatarDisplay: user.avatarDisplay || "profile",
                         badgeAuraEnabled: user.badgeAuraEnabled !== false,
+                        academicLevel: user.academicLevel || "ROOKIE",
+                        completedChaptersCount: user.completedChaptersCount || 0,
                         battleScore: 0
                     }))
                 ];

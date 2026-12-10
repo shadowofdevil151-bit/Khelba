@@ -5,8 +5,6 @@ import { useAcademicLevelConfig } from "../hooks/useAcademicLevelConfig";
 
 export default function AcademicLevelIcon({ user, className = "" }) {
     const { thresholds } = useAcademicLevelConfig();
-    if (!user?.academicLevel) return null;
-
     const progress = getAcademicLevelProgress(user, thresholds);
     const configuredThreshold = Number(thresholds?.[progress.level]);
     const nextThreshold = progress.nextThreshold

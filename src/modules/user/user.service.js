@@ -196,7 +196,7 @@ export const UserService = {
         const user = await ensureUser(userId);
         const ids = uniqueFriendIds(user.friends).filter((id) => mongoose.isValidObjectId(id));
         const profiles = await User.find({ _id: { $in: ids }, status: "ACTIVE" })
-            .select("_id username avatar avatarDisplay badgeAuraEnabled profile")
+            .select("_id username avatar avatarDisplay badgeAuraEnabled profile academicLevel completedChaptersCount")
             .lean();
         const byId = new Map(profiles.map((item) => [String(item._id), item]));
         const reverseRelations = await User.find(
@@ -213,6 +213,8 @@ export const UserService = {
                 ...item.toObject(),
                 _id: otherId,
                 user: otherId,
+                academicLevel: profile?.academicLevel || "ROOKIE",
+                completedChaptersCount: profile?.completedChaptersCount || 0,
                 avatarDisplay: profile?.avatarDisplay || "profile",
                 badgeAuraEnabled: profile?.badgeAuraEnabled !== false,
                 status: status.relationStatus === "accepted"
@@ -235,6 +237,8 @@ export const UserService = {
                         avatar: profile.avatar,
                         avatarDisplay: profile.avatarDisplay || "profile",
                         badgeAuraEnabled: profile.badgeAuraEnabled !== false,
+                        academicLevel: profile.academicLevel || "ROOKIE",
+                        completedChaptersCount: profile.completedChaptersCount || 0,
                         profile: profile.profile
                     }
                     : null
@@ -254,7 +258,7 @@ export const UserService = {
             status: "ACTIVE",
             username: { $regex: `^${escapeRegex(search)}` }
         })
-            .select("_id username avatar avatarDisplay badgeAuraEnabled profile")
+            .select("_id username avatar avatarDisplay badgeAuraEnabled profile academicLevel completedChaptersCount")
             .sort({ username: 1 })
             .limit(20)
             .lean();

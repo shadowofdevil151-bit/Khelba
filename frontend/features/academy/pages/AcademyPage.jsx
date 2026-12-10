@@ -6,6 +6,7 @@ import { academySubjectsForLevel as mcqSubjectsForLevel } from "@/lib/mcqData";
 import { academySubjectsForLevel as cqSubjectsForLevel } from "@/lib/cqData";
 import academicInteractions from "@/data/academic-interaction.json";
 import AcademyMetric from "@/features/academy/components/AcademyMetric";
+import AcademicProgressCard from "@/features/academic/components/AcademicProgressCard";
 import SubjectArtwork from "@/features/academy/components/SubjectArtwork";
 import { useAuth } from "@/hooks/useAuth";
 import { useAnalytics } from "@/contexts/AnalyticsProvider";
@@ -335,6 +336,10 @@ export default function Academy() {
           </button>
         </div>
       </header>
+
+      <div className="mb-5">
+        <AcademicProgressCard user={user} />
+      </div>
 
       <div className="mb-8 grid grid-cols-2 items-stretch gap-2 sm:grid-cols-3 sm:gap-4">
         {contentType === "mcq" ? (

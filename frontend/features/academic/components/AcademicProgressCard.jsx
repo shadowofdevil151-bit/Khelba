@@ -15,6 +15,7 @@ export default function AcademicProgressCard({ user }) {
     const { thresholds, loading, error } = useAcademicLevelConfig();
     const progress = getAcademicLevelProgress(user, thresholds);
     const isMaxLevel = progress.level === "IMMORTAL";
+    const displayedNextLevel = progress.nextLevel || progress.level;
     const hasNextThreshold = isMaxLevel || progress.nextThreshold !== null;
     const percentage = isMaxLevel ? 100 : hasNextThreshold ? progress.percentage : 0;
     const nextLabel = isMaxLevel
@@ -28,23 +29,18 @@ export default function AcademicProgressCard({ user }) {
     return (
         <section className={`academic-level-card relative isolate overflow-hidden rounded-2xl border bg-[#191c23] p-4 shadow-[0_16px_40px_rgba(0,0,0,.2)] sm:p-5 ${isMaxLevel ? "academic-level-card-max border-amber-200/30" : "border-white/10"}`}>
             <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_90%_10%,rgba(56,189,248,.12),transparent_48%),linear-gradient(120deg,rgba(30,41,59,.4),transparent)]" />
-            <div className="flex flex-col items-center gap-4 text-center sm:flex-row sm:gap-6 sm:text-left">
-                <img
-                    src={getAcademicLevelIconPath(progress.level)}
-                    alt={`${levelNames[progress.level]} academic level`}
-                    className="academic-level-float h-24 w-24 shrink-0 object-contain sm:h-32 sm:w-32"
-                />
-                <div className="w-full min-w-0 flex-1">
-                    <div className="flex flex-wrap items-baseline justify-center gap-x-2 gap-y-1 sm:justify-between">
-                        <h2 className="text-lg font-bold text-white sm:text-xl">Academic Level</h2>
-                        <span className="text-xs font-semibold tracking-wide text-sky-200">{levelNames[progress.level]}</span>
-                    </div>
-                    <div className="mt-3 flex items-center justify-between gap-3 text-xs text-white/65">
-                        <span>Chapters completed</span>
-                        <span className="font-semibold text-white">{progress.completed}</span>
-                    </div>
+            <div className="min-w-0">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                    <h2 className="text-lg font-bold text-white sm:text-xl">Academic Level</h2>
+                    <span className="text-xs font-semibold tracking-wide text-sky-200">{levelNames[progress.level]}</span>
+                </div>
+                <div className="mt-3 flex items-center justify-between gap-3 text-xs text-white/65">
+                    <span>Chapters completed</span>
+                    <span className="font-semibold text-white">{progress.completed}</span>
+                </div>
+                <div className="mt-2 flex items-center gap-3">
                     <div
-                        className="mt-2 h-3 overflow-hidden rounded-full bg-white/10"
+                        className="h-3 min-w-0 flex-1 overflow-hidden rounded-full bg-white/10"
                         role="progressbar"
                         aria-label="Academic level progress"
                         aria-valuemin={0}
@@ -56,11 +52,17 @@ export default function AcademicProgressCard({ user }) {
                             style={{ width: `${percentage}%` }}
                         />
                     </div>
-                    <p className={`mt-2 text-xs font-semibold ${isMaxLevel ? "text-amber-200" : "text-white/60"}`} aria-live="polite">
-                        {nextLabel}
-                    </p>
-                    {!isMaxLevel && error && <p role="status" className="mt-1 text-[11px] text-amber-200/80">Level thresholds could not be loaded.</p>}
+                    <img
+                        src={getAcademicLevelIconPath(displayedNextLevel)}
+                        alt={isMaxLevel ? `${levelNames[displayedNextLevel]} academic level` : `Next level: ${levelNames[displayedNextLevel]}`}
+                        title={isMaxLevel ? levelNames[displayedNextLevel] : `Next level: ${levelNames[displayedNextLevel]}`}
+                        className="academic-level-float h-10 w-10 shrink-0 object-contain sm:h-12 sm:w-12"
+                    />
                 </div>
+                <p className={`mt-2 text-xs font-semibold ${isMaxLevel ? "text-amber-200" : "text-white/60"}`} aria-live="polite">
+                    {nextLabel}
+                </p>
+                {!isMaxLevel && error && <p role="status" className="mt-1 text-[11px] text-amber-200/80">Level thresholds could not be loaded.</p>}
             </div>
         </section>
     );

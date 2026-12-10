@@ -7,7 +7,7 @@
 }
 @keyframes academic-level-glow {
   0%, 100% { box-shadow: 0 0 0 rgba(251, 191, 36, 0), inset 0 1px rgba(255,255,255,.03); }
-  50% { box-shadow: 0 0 28px rgba(251, 191, 36, .12), inset 0 1px rgba(255,255,255,.06); }
+  50% { box-shadow: 0 0 10px rgba(251, 191, 36, .12), inset 0 1px rgba(255,255,255,.06); }
 }
 .academic-level-float { animation: academic-level-float 3.2s ease-in-out infinite; }
 .academic-level-glow {

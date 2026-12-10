@@ -16,15 +16,15 @@ export default function AcademicLevelIcon({ user, className = "" }) {
         <span
             title={tooltip}
             aria-label={tooltip}
-            className={`inline-flex shrink-0 align-baseline ${className}`}
-            style={{ width: "25px", height: "25px", verticalAlign: "-0.2em" }}
+            className={`academic-level-glow inline-flex shrink-0 align-baseline ${className}`}
+            style={{
+                width: "28px",
+                height: "28px",
+                verticalAlign: "-0.25em",
+                "--academic-level-glow": getAcademicLevelGlowColor(progress.level)
+            }}
         >
-            <img
-                src={getAcademicLevelIconPath(progress.level)}
-                alt=""
-                className="academic-level-glow h-full w-full object-contain"
-                style={{ "--academic-level-glow": getAcademicLevelGlowColor(progress.level) }}
-            />
+            <img src={getAcademicLevelIconPath(progress.level)} alt="" className="h-full w-full object-contain" />
         </span>
     );
 }

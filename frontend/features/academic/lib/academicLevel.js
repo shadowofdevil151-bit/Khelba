@@ -1,11 +1,11 @@
 export const ACADEMIC_LEVELS = ["ROOKIE", "VIPER", "WOLF", "DRAGON", "IMMORTAL"];
 
 const ACADEMIC_LEVEL_GLOW_COLORS = {
-    ROOKIE: "#cbd5e1",
-    VIPER: "#ef4444",
-    WOLF: "#f59e0b",
-    DRAGON: "#38bdf8",
-    IMMORTAL: "#c084fc"
+    ROOKIE: "rgba(203, 213, 225, 0.82)",
+    VIPER: "rgba(239, 68, 68, 0.82)",
+    WOLF: "rgba(245, 158, 11, 0.82)",
+    DRAGON: "rgba(56, 189, 248, 0.82)",
+    IMMORTAL: "rgba(192, 132, 252, 0.82)"
 };
 
 export function getAcademicLevelGlowColor(level) {

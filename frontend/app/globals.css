@@ -11,7 +11,8 @@
 }
 .academic-level-float { animation: academic-level-float 3.2s ease-in-out infinite; }
 .academic-level-glow {
-  filter: drop-shadow(0 0 5px var(--academic-level-glow)) drop-shadow(0 0 12px var(--academic-level-glow));
+  border-radius: 50%;
+  box-shadow: 0 0 8px 2px var(--academic-level-glow), 0 0 18px 6px var(--academic-level-glow);
 }
 .academic-level-card-max { animation: academic-level-glow 3.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {

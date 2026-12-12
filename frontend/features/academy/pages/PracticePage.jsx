@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
-import { ArrowLeft, CheckCircle2, Target, XCircle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Target, XCircle, Lightbulb, ChevronDown } from "lucide-react";
 import { LazyMotion, MotionConfig } from "motion/react";
 import * as m from "motion/react-m";
 import { api } from "@/lib/api";
@@ -10,13 +10,12 @@ import { useAuth } from "@/hooks/useAuth";
 import { useAnalytics } from "@/contexts/AnalyticsProvider";
 import { academyChapterTitle, academyPapersForLevelSubject, academySubjectCodeForPaper } from "@/lib/mcqData";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
-import { McqOptionBody, McqPrompt } from "@/features/academy/components/McqQuestionContent";
+import { McqOptionBody, McqPrompt, McqContent } from "@/features/academy/components/McqQuestionContent";
 import ScrollToTopButton from "@/features/academy/components/ScrollToTopButton";
 import LoadingState from "@/components/LoadingState";
 import PracticeCelebration from "@/features/academy/components/PracticeCelebration";
 import { cache, cacheKeys, CACHE_TTL, CACHE_PRIORITY } from "@/lib/cache";
 import { syncAcademicProgress } from "@/features/academic/lib/academicLevel";
-
 
 const loadMotionFeatures = () =>
   import("@/lib/motionFeatures").then((module) => module.default);
@@ -154,7 +153,6 @@ export default function Practice() {
         })
       });
       syncAcademicProgress(setUser, body.data.academicProgress);
-      // ✅ Invalidate cache so Academy/Subject pages get fresh analytics
       invalidateAcademic(subjectCode);
       const nextResult = { ...body.data, selectedAnswers: submittedAnswers };
       setResult(nextResult);
@@ -185,6 +183,7 @@ export default function Practice() {
                 <Link href={subjectHref} className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-xs text-zinc-300 transition-colors hover:bg-white/10 sm:min-h-0 sm:flex-none"><ArrowLeft size={14} /> ফিরে যান</Link>
               </div>
             </header>
+
             {result && (
               <m.section initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, ease: "easeOut" }} aria-label="এই অনুশীলনের ফলাফল" className="mb-6 grid grid-cols-3 gap-2 rounded-2xl border border-white/10 bg-[#111318] p-2 shadow-xl sm:gap-4 sm:p-4">
                 <div className="relative overflow-hidden rounded-xl border border-emerald-500/20 bg-gradient-to-br from-emerald-500/10 to-transparent p-3 sm:p-4">
@@ -204,40 +203,84 @@ export default function Practice() {
                 </div>
               </m.section>
             )}
-            {loading ? <LoadingState title="প্রশ্ন প্রস্তুত হচ্ছে" detail="আপনার জন্য নতুন প্রশ্ন সাজাচ্ছি…" /> : error ? <div role="alert" className="panel flex flex-col items-center gap-4 p-8 text-center"><p className="text-rose-300">{error}</p><button type="button" onClick={() => load(size)} className="rounded-xl bg-blue-700 px-4 py-2.5 font-medium text-white transition hover:bg-blue-600">আবার চেষ্টা করুন</button></div> : <>
-              <div className="space-y-4">{current.map((question, index) => <article key={question._id} className="rounded-2xl border border-white/10 bg-[#14161b] p-4 shadow-xl sm:p-6">
-                <div className="mb-4 flex items-center justify-between gap-3">
-                  <span className="bangla-digits grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-sky-500/30 bg-sky-500/15 text-xs font-bold text-sky-400">{formatBanglaNumber(index + 1)}</span>
-                  <span className="bangla-digits rounded-md border border-amber-400/25 bg-amber-400/10 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-amber-200 sm:rounded-md sm:border-white/10 sm:bg-white/5 sm:px-2.5 sm:py-1 sm:text-xs sm:font-normal sm:tracking-normal sm:text-zinc-400">{question.board || "প্রশ্ন"}{question.year ? ` ${formatBanglaNumber(question.year)}` : ""}</span>
+
+            {loading ? (
+              <LoadingState title="প্রশ্ন প্রস্তুত হচ্ছে" detail="আপনার জন্য নতুন প্রশ্ন সাজাচ্ছি…" />
+            ) : error ? (
+              <div role="alert" className="panel flex flex-col items-center gap-4 p-8 text-center">
+                <p className="text-rose-300">{error}</p>
+                <button type="button" onClick={() => load(size)} className="rounded-xl bg-blue-700 px-4 py-2.5 font-medium text-white transition hover:bg-blue-600">আবার চেষ্টা করুন</button>
+              </div>
+            ) : (
+              <>
+                <div className="space-y-4">
+                  {current.map((question, index) => {
+                    const outcome = resultById.get(question._id);
+                    return (
+                      <article key={question._id} className="rounded-2xl border border-white/10 bg-[#14161b] p-4 shadow-xl sm:p-6">
+                        <div className="mb-4 flex items-center justify-between gap-3">
+                          <span className="bangla-digits grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-sky-500/30 bg-sky-500/15 text-xs font-bold text-sky-400">{formatBanglaNumber(index + 1)}</span>
+                          <span className="bangla-digits rounded-md border border-amber-400/25 bg-amber-400/10 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-amber-200 sm:rounded-md sm:border-white/10 sm:bg-white/5 sm:px-2.5 sm:py-1 sm:text-xs sm:font-normal sm:tracking-normal sm:text-zinc-400">{question.board || "প্রশ্ন"}{question.year ? ` ${formatBanglaNumber(question.year)}` : ""}</span>
+                        </div>
+                        <div className="mb-5"><McqPrompt question={question} /></div>
+                        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                          {keys.map((key, optionIndex) => {
+                            if (question.options?.[optionIndex] === undefined) return null;
+                            const selected = answers[question._id] === key;
+                            const isCorrect = Boolean(outcome) && outcome.correct_answer === key;
+                            const isWrongSelection = Boolean(outcome) && selected && !outcome.correct;
+                            const isHighlighted = selected || isCorrect;
+                            const status = isCorrect ? "correct" : isWrongSelection ? "incorrect" : "selected";
+                            const optionClass = isCorrect ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-100" : isWrongSelection ? "border-rose-500/50 bg-rose-500/10 text-rose-100" : selected ? "border-sky-500/50 bg-sky-500/[.12] text-white" : "border-white/10 bg-[#191c23] text-zinc-200 hover:border-white/25 hover:bg-[#1f232c]";
+                            const animationState = isCorrect ? "correct" : isWrongSelection ? "incorrect" : selected ? "selected" : "idle";
+                            const showShimmer = selected || isCorrect;
+
+                            return (
+                              <m.button key={key} type="button" aria-pressed={selected} disabled={Boolean(outcome)} initial={false} variants={optionVariants} animate={animationState} whileTap={!outcome ? { scale: 0.97 } : undefined} className={`relative isolate overflow-hidden flex min-h-[48px] min-w-0 items-center gap-3 rounded-xl border p-3.5 text-left transition-colors duration-150 disabled:cursor-default ${optionClass}`} onClick={() => setAnswers((old) => ({ ...old, [question._id]: key }))}>
+                                {showShimmer && (<m.span key={isCorrect ? "success" : "selection"} aria-hidden="true" className={`pointer-events-none absolute inset-y-0 -left-1/2 z-0 w-1/2 bg-gradient-to-r from-transparent ${isCorrect ? "via-emerald-200/30" : "via-sky-200/25"} to-transparent`} initial={{ x: "-100%", opacity: 0 }} animate={{ x: "300%", opacity: [0, 1, 0] }} transition={{ duration: 0.7, ease: "easeOut" }} />)}
+                                <div className="relative z-10 flex min-w-0 flex-1 items-center gap-3">
+                                  <McqOptionBody value={question.options[optionIndex]} label={key} selected={isHighlighted} status={status} />
+                                </div>
+                                {isCorrect && successParticles.map((particle, index) => (
+                                  <m.span key={index} aria-hidden="true" className="pointer-events-none absolute left-1/2 top-1/2 z-20 h-1.5 w-1.5 rounded-full bg-emerald-300 shadow-[0_0_8px_rgba(52,211,153,0.9)]" initial={{ opacity: 0, scale: 0, x: 0, y: 0 }} animate={{ opacity: [0, 1, 0], scale: [0, 1.4, 0], x: particle.x, y: particle.y }} transition={{ duration: 0.58, delay: index * 0.025, ease: "easeOut" }} />
+                                ))}
+                              </m.button>
+                            );
+                          })}
+                        </div>
+
+                        {/* 🚀 EXPLANATION: Shows after submission for ALL questions (both correct & wrong), with proper Markdown rendering */}
+                        {result && question.explanation?.trim() && (
+                          <details className="group mt-4 rounded-xl border border-sky-500/20 bg-sky-500/[.05] p-4 transition-colors hover:bg-sky-500/[.08]">
+                            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold text-sky-200 outline-none select-none">
+                              <span className="flex items-center gap-2">
+                                <Lightbulb size={16} />
+                                ব্যাখ্যা দেখুন
+                              </span>
+                              <ChevronDown size={16} className="transition-transform duration-200 group-open:rotate-180" />
+                            </summary>
+                            <div className="mt-3 text-sm leading-relaxed text-sky-100/80">
+                              <McqContent value={question.explanation} />
+                            </div>
+                          </details>
+                        )}
+                      </article>
+                    );
+                  })}
                 </div>
-                <div className="mb-5"><McqPrompt question={question} /></div>
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">{keys.map((key, optionIndex) => {
-                  if (question.options?.[optionIndex] === undefined) return null;
-                  const selected = answers[question._id] === key;
-                  const outcome = resultById.get(question._id);
-                  const isCorrect = Boolean(outcome) && outcome.correct_answer === key;
-                  const isWrongSelection = Boolean(outcome) && selected && !outcome.correct;
-                  const isHighlighted = selected || isCorrect;
-                  const status = isCorrect ? "correct" : isWrongSelection ? "incorrect" : "selected";
-                  const optionClass = isCorrect ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-100" : isWrongSelection ? "border-rose-500/50 bg-rose-500/10 text-rose-100" : selected ? "border-sky-500/50 bg-sky-500/[.12] text-white" : "border-white/10 bg-[#191c23] text-zinc-200 hover:border-white/25 hover:bg-[#1f232c]";
-                  const animationState = isCorrect ? "correct" : isWrongSelection ? "incorrect" : selected ? "selected" : "idle";
-                  const showShimmer = selected || isCorrect;
-                  return (
-                    <m.button key={key} type="button" aria-pressed={selected} disabled={Boolean(outcome)} initial={false} variants={optionVariants} animate={animationState} whileTap={!outcome ? { scale: 0.97 } : undefined} className={`relative isolate overflow-hidden flex min-h-[48px] min-w-0 items-center gap-3 rounded-xl border p-3.5 text-left transition-colors duration-150 disabled:cursor-default ${optionClass}`} onClick={() => setAnswers((old) => ({ ...old, [question._id]: key }))}>
-                      {showShimmer && (<m.span key={isCorrect ? "success" : "selection"} aria-hidden="true" className={`pointer-events-none absolute inset-y-0 -left-1/2 z-0 w-1/2 bg-gradient-to-r from-transparent ${isCorrect ? "via-emerald-200/30" : "via-sky-200/25"} to-transparent`} initial={{ x: "-100%", opacity: 0 }} animate={{ x: "300%", opacity: [0, 1, 0] }} transition={{ duration: 0.7, ease: "easeOut" }} />)}
-                      <div className="relative z-10 flex min-w-0 flex-1 items-center gap-3">
-                        <McqOptionBody value={question.options[optionIndex]} label={key} selected={isHighlighted} status={status} />
-                      </div>
-                      {isCorrect && successParticles.map((particle, index) => (
-                        <m.span key={index} aria-hidden="true" className="pointer-events-none absolute left-1/2 top-1/2 z-20 h-1.5 w-1.5 rounded-full bg-emerald-300 shadow-[0_0_8px_rgba(52,211,153,0.9)]" initial={{ opacity: 0, scale: 0, x: 0, y: 0 }} animate={{ opacity: [0, 1, 0], scale: [0, 1.4, 0], x: particle.x, y: particle.y }} transition={{ duration: 0.58, delay: index * 0.025, ease: "easeOut" }} />
-                      ))}
-                    </m.button>
-                  );
-                })}</div>
-              </article>)}</div>
-              {!loading && !current.length && <div className="panel p-10 text-center"><h2 className="font-serif text-2xl">এই অধ্যায়ের অনুশীলন সম্পন্ন।</h2><p className="muted mt-2">ফলাফল দেখুন অথবা ভুল হওয়া প্রশ্নগুলো আবার অনুশীলন করুন।</p></div>}
-              {current.length > 0 && (result ? <button type="button" className="bangla-digits primary mt-6 w-full md:w-auto" onClick={() => { setResult(null); setAnswers({}); load(size); setShowCelebration(false); }}>আরেকটি ব্যাচ শুরু করুন</button> : <button className="bangla-digits primary mt-6 w-full md:w-auto" onClick={submit} disabled={submitting || answeredCount !== current.length}>{submitting ? "ফলাফল সংরক্ষণ হচ্ছে…" : answeredCount === current.length ? `${formatBanglaNumber(current.length)}টি উত্তর জমা দিন` : <>সব প্রশ্নের উত্তর দিন ({formatBanglaNumber(answeredCount)}/{formatBanglaNumber(current.length)})</>}</button>)}
-            </>}
+                {!loading && !current.length && (
+                  <div className="panel p-10 text-center">
+                    <h2 className="font-serif text-2xl">এই অধ্যায়ের অনুশীলন সম্পন্ন।</h2>
+                    <p className="muted mt-2">ফলাফল দেখুন অথবা ভুল হওয়া প্রশ্নগুলো আবার অনুশীলন করুন।</p>
+                  </div>
+                )}
+                {current.length > 0 && (result ? (
+                  <button type="button" className="bangla-digits primary mt-6 w-full md:w-auto" onClick={() => { setResult(null); setAnswers({}); load(size); setShowCelebration(false); }}>আরেকটি ব্যাচ শুরু করুন</button>
+                ) : (
+                  <button className="bangla-digits primary mt-6 w-full md:w-auto" onClick={submit} disabled={submitting || answeredCount !== current.length}>{submitting ? "ফলাফল সংরক্ষণ হচ্ছে…" : answeredCount === current.length ? `${formatBanglaNumber(current.length)}টি উত্তর জমা দিন` : <>সব প্রশ্নের উত্তর দিন ({formatBanglaNumber(answeredCount)}/{formatBanglaNumber(current.length)}) </>}</button>
+                ))}
+              </>
+            )}
             {showCelebration && result && (
               <PracticeCelebration accuracy={accuracy} correctCount={correctCount} total={result.results.length} onClose={() => setShowCelebration(false)} />
             )}

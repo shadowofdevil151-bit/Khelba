@@ -15,7 +15,7 @@ const UNCLASSIFIED_TOPIC_NAME = "Unclassified";
 const questionProjection = [
     "_id", "board", "college", "year", "question_number", "context", "question",
     "options", "sub_statements", "sub_question", "has_image", "image",
-    "subject_code", "chapter"
+    "subject_code", "chapter", "explanation"
 ].join(" ");
 const questionProjectionObject = Object.fromEntries(
     questionProjection.split(" ").map((field) => [field, 1])

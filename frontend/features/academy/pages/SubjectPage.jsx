@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, LoaderCircle, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, LoaderCircle, X, RotateCcw, AlertTriangle } from "lucide-react";
 import { academyPapersForLevelSubject as mcqPapersForLevelSubject } from "@/lib/mcqData";
 import { academyPapersForLevelSubject as cqPapersForLevelSubject } from "@/lib/cqData";
 import { useAuth } from "@/hooks/useAuth";
@@ -11,6 +11,7 @@ import { cache, cacheKeys } from "@/lib/cache";
 import SubjectArtwork from "@/features/academy/components/SubjectArtwork";
 import { formatBanglaNumber } from "@/lib/formatBanglaNumber";
 import { educationStreams } from "@/lib/education";
+import { api } from "@/lib/api";
 
 const banglaSections = [
   { id: "prose", name: "গদ্য" },
@@ -26,10 +27,12 @@ function getChapterProgressRows(reportData, contentType) {
 function normalizeChapterProgress(row, contentType) {
   const chapterNumber = row?.chapter_number ?? row?.chapter ?? row?.chapter_no;
   if (chapterNumber == null) return null;
+
   const toCount = (...values) => {
     const value = values.find((item) => item !== undefined && item !== null);
     return Math.max(0, Number(value) || 0);
   };
+
   if (contentType === "cq") {
     const total = toCount(row.total_unique_cqs, row.total_unique_questions, row.total_questions, row.total);
     const completed = Math.min(total, toCount(
@@ -46,6 +49,7 @@ function normalizeChapterProgress(row, contentType) {
       totalQuestions: total
     };
   }
+
   const total = toCount(
     row.total_questions,
     row.total_pool,
@@ -55,6 +59,7 @@ function normalizeChapterProgress(row, contentType) {
   );
   const correct = Math.min(total, toCount(row.completed_questions, row.right_pool?.length, row.completed));
   const wrong = Math.min(total - correct, toCount(row.wrong_questions, row.wrong_pool?.length));
+
   return {
     chapterNumber: String(chapterNumber),
     completedQuestions: correct,
@@ -68,16 +73,17 @@ export default function SubjectPage() {
   const { subject } = useParams();
   const router = useRouter();
   const { user } = useAuth();
-  const { getSubjectReport, resumeVersion, cache } = useAnalytics();
+  const { getSubjectReport, invalidateAcademic, resumeVersion, cache } = useAnalytics();
+
   const level = user?.profile?.education_level || "HSC";
   const profileStream = user?.profile?.education_stream || "SCIENCE";
+
   const [contentType, setContentType] = useState("mcq");
-  
   const papers = useMemo(() => {
     const getPapers = contentType === "cq" ? cqPapersForLevelSubject : mcqPapersForLevelSubject;
     return getPapers(subject, level, profileStream);
   }, [subject, level, profileStream, contentType]);
-  
+
   const [selectedPaper, setSelectedPaper] = useState(null);
   const [stream, setStream] = useState(profileStream);
   const [selectedSection, setSelectedSection] = useState("poem");
@@ -87,6 +93,11 @@ export default function SubjectPage() {
   const [chapterProgress, setChapterProgress] = useState({});
   const [progressLoading, setProgressLoading] = useState(false);
   const [progressError, setProgressError] = useState(false);
+
+  // 🆕 Reset states
+  const [resettingChapter, setResettingChapter] = useState(null);
+  const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState("");
 
   const routePaper = papers.find((paper) => paper.shortCode === subject)?.paper;
   const activePaper = papers.find((paper) => paper.paper === selectedPaper)
@@ -98,11 +109,13 @@ export default function SubjectPage() {
     const queryType = query.get("type");
     const lockedType = queryType === "cq" ? "cq" : "mcq";
     setContentType(lockedType);
+
     const queryPaper = Number(query.get("paper"));
     const initialPaper = papers.find((paper) => paper.paper === queryPaper)
       || papers.find((paper) => paper.paper === routePaper)
       || papers[0];
     setSelectedPaper(initialPaper?.paper ?? null);
+
     const queryStream = query.get("stream")?.toUpperCase();
     setStream(educationStreams.find((item) => item.value === queryStream)?.value || profileStream);
     setSelectedSection("poem");
@@ -117,8 +130,6 @@ export default function SubjectPage() {
     }
 
     const cacheKey = cacheKeys.subjectReport(activePaper.code);
-    
-    // ✅ SYNCHRONOUS CACHE CHECK: If we have fresh data, render instantly without loading state
     const cachedMeta = cache.getWithMeta(cacheKey);
     if (cachedMeta && cachedMeta.data) {
       const rows = getChapterProgressRows(cachedMeta.data, contentType);
@@ -136,8 +147,7 @@ export default function SubjectPage() {
         });
         setChapterProgress(nextProgress);
         setProgressError(false);
-        
-        // If data is stale, trigger background revalidation
+
         if (cachedMeta.isStale) {
           getSubjectReport(activePaper.code, {
             staleWhileRevalidate: true,
@@ -158,17 +168,13 @@ export default function SubjectPage() {
                 setChapterProgress(nextProgress);
               }
             }
-          }).catch(() => {
-            // Silently fail background revalidation
-          });
+          }).catch(() => { });
         }
-        
         setProgressLoading(false);
         return;
       }
     }
 
-    // No cache or expired - show loading and fetch
     setChapterProgress({});
     setProgressLoading(true);
     setProgressError(false);
@@ -223,10 +229,12 @@ export default function SubjectPage() {
     index: activePaper.chapterNumbers[index] ?? index + 1,
     section: activePaper.chapterSections?.[index] || null
   }));
+
   const isBanglaFirstPaper = activePaper.shortCode === "BNG" && activePaper.paper === 1;
   const visibleChapterEntries = isBanglaFirstPaper
     ? chapterEntries.filter((entry) => entry.section === selectedSection)
     : chapterEntries;
+
   const availableChapterEntries = visibleChapterEntries;
   const selectedChapter = chapterEntries.find((entry) => entry.index === practiceChapter);
 
@@ -234,6 +242,47 @@ export default function SubjectPage() {
     if (practiceChapter === null || startingPractice) return;
     setStartingPractice(true);
     router.push(`/academy/${activePaper.shortCode}/${practiceChapter}?stream=${stream.toLowerCase()}&paper=${activePaper.paper}&size=${batchSize}`);
+  };
+
+  // 🆕 Reset Handler
+  const handleResetChapter = async () => {
+    if (resettingChapter === null || resetting) return;
+    setResetting(true);
+    setResetError("");
+    try {
+      await api("/academic/reset", {
+        method: "POST",
+        body: JSON.stringify({
+          subject_code: activePaper.code,
+          chapters: [resettingChapter]
+        })
+      });
+
+      // Invalidate cache and fetch fresh data
+      invalidateAcademic(activePaper.code);
+      const reportData = await getSubjectReport(activePaper.code, { forceRefresh: true });
+      const rows = getChapterProgressRows(reportData, contentType);
+
+      if (Array.isArray(rows)) {
+        const nextProgress = {};
+        rows.forEach((row) => {
+          const normalized = normalizeChapterProgress(row, contentType);
+          if (!normalized) return;
+          nextProgress[normalized.chapterNumber] = {
+            completed_questions: normalized.completedQuestions,
+            wrong_questions: normalized.wrongQuestions,
+            remaining_questions: normalized.remainingQuestions,
+            total_questions: normalized.totalQuestions
+          };
+        });
+        setChapterProgress(nextProgress);
+      }
+      setResettingChapter(null);
+    } catch (err) {
+      setResetError(err.message || "অধ্যায় রিসেট করা যায়নি।");
+    } finally {
+      setResetting(false);
+    }
   };
 
   return (
@@ -373,11 +422,31 @@ export default function SubjectPage() {
                   </div>
                 </div>
               </div>
+
               {contentType === "mcq" ? (
-                <div className="grid shrink-0 grid-cols-3 gap-1.5 border-t border-white/[0.06] pt-3 sm:flex sm:gap-2 sm:border-0 sm:pt-0">
-                  <button type="button" onClick={() => { setStartingPractice(false); setPracticeChapter(index); }} className="inline-flex min-h-10 items-center justify-center gap-1 rounded-lg bg-[#0058a0] px-1.5 py-2 text-xs font-semibold text-[#d6d6d6] shadow-sm transition-colors hover:bg-[#00498a] sm:min-h-0 sm:gap-1.5 sm:px-4 sm:text-sm">অনুশীলন <ArrowRight size={15} /></button>
-                  <Link href={`/academy/${activePaper.shortCode}/${index}/all?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`} className="inline-flex min-h-10 items-center justify-center rounded-lg border border-sky-500/30 bg-sky-600/10 px-1.5 py-2 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/20 sm:min-h-0 sm:px-3.5 sm:text-sm">সব প্রশ্ন</Link>
-                  <Link href={`/academy/${activePaper.shortCode}/${index}/wrong?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`} className="inline-flex min-h-10 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 px-1.5 py-2 text-xs font-medium text-rose-400 transition-colors hover:bg-rose-500/20 sm:min-h-0 sm:px-3.5 sm:text-sm">ভুল উত্তর</Link>
+                // 🛠️ FIXED LAYOUT: Flex row, no wrap. Main buttons flex-1, Reset button fixed square.
+                <div className="flex shrink-0 gap-1.5 border-t border-white/[0.06] pt-3 sm:gap-2 sm:border-0 sm:pt-0">
+                  <button type="button" onClick={() => { setStartingPractice(false); setPracticeChapter(index); }} className="flex-1 min-w-0 inline-flex h-10 items-center justify-center gap-1 rounded-lg bg-[#0058a0] px-1 text-xs font-semibold text-[#d6d6d6] shadow-sm transition-colors hover:bg-[#00498a] sm:h-auto sm:gap-1.5 sm:px-4 sm:text-sm whitespace-nowrap">
+                    অনুশীলন <ArrowRight size={15} />
+                  </button>
+                  <Link href={`/academy/${activePaper.shortCode}/${index}/all?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`} className="flex-1 min-w-0 inline-flex h-10 items-center justify-center rounded-lg border border-sky-500/30 bg-sky-600/10 px-1 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/20 sm:h-auto sm:px-3.5 sm:text-sm whitespace-nowrap">
+                    সব প্রশ্ন
+                  </Link>
+                  <Link href={`/academy/${activePaper.shortCode}/${index}/wrong?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`} className="flex-1 min-w-0 inline-flex h-10 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 px-1 text-xs font-medium text-rose-400 transition-colors hover:bg-rose-500/20 sm:h-auto sm:px-3.5 sm:text-sm whitespace-nowrap">
+                    ভুল উত্তর
+                  </Link>
+
+                  {/* 🆕 Reset Button: Small Square at the end */}
+                  <button
+                    type="button"
+                    onClick={() => setResettingChapter(index)}
+                    disabled={answeredQuestions === 0 || resetting}
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-400 transition-colors hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-40 sm:h-auto sm:w-auto sm:gap-1 sm:px-3.5 sm:text-sm"
+                    title={answeredQuestions === 0 ? "এই অধ্যায়ে এখনো কোনো MCQ অনুশীলন করা হয়নি" : "অধ্যায় রিসেট করুন"}
+                  >
+                    <RotateCcw size={16} className="sm:size-[15px]" />
+                    <span className="hidden sm:inline">রিসেট</span>
+                  </button>
                 </div>
               ) : (
                 <Link href={`/academy/${activePaper.shortCode}/${index}/cq?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1 rounded-lg bg-[#1a347c] px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-[#1d41a3] sm:text-sm">CQ দেখুন <ArrowRight size={15} /></Link>
@@ -420,6 +489,37 @@ export default function SubjectPage() {
                 <>অনুশীলন শুরু করুন <ArrowRight size={17} /></>
               )}
             </button>
+          </section>
+        </div>
+      )}
+
+      {/* 🆕 Reset Confirmation Modal */}
+      {resettingChapter !== null && (
+        <div role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !resetting) setResettingChapter(null);
+        }} className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/70 p-4 backdrop-blur-sm">
+          <section role="alertdialog" aria-modal="true" aria-labelledby="reset-chapter-title" className="w-full max-w-md rounded-2xl border border-rose-300/20 bg-[#191a20] p-5 shadow-[0_24px_80px_rgba(0,0,0,.6)] sm:p-6">
+            <div className="flex items-start gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-rose-300/20 bg-rose-300/[.08] text-rose-200">
+                <AlertTriangle size={19} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h2 id="reset-chapter-title" className="font-semibold text-white">এই অধ্যায়ের অগ্রগতি রিসেট করবেন?</h2>
+                <p className="mt-2 text-sm leading-6 text-zinc-400">
+                  এই অধ্যায়ের সব সঠিক ও ভুল উত্তরের রেকর্ড মুছে যাবে। এটি ফিরিয়ে আনা যাবে না।
+                </p>
+              </div>
+              <button type="button" onClick={() => setResettingChapter(null)} disabled={resetting} aria-label="বন্ধ করুন" className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/[.06] hover:text-white disabled:opacity-50">
+                <X size={17} />
+              </button>
+            </div>
+            {resetError && <p role="alert" className="mt-3 text-sm text-rose-300">{resetError}</p>}
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={() => setResettingChapter(null)} disabled={resetting} className="min-h-10 rounded-xl border border-white/10 px-4 text-sm font-medium text-zinc-300 transition hover:bg-white/[.05] disabled:opacity-50">বাতিল</button>
+              <button type="button" onClick={handleResetChapter} disabled={resetting} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-rose-300/25 bg-rose-400/[.12] px-4 text-sm font-semibold text-rose-100 transition hover:bg-rose-400/[.2] disabled:opacity-60">
+                {resetting && <LoaderCircle size={15} className="animate-spin" />}হ্যাঁ, রিসেট করো
+              </button>
+            </div>
           </section>
         </div>
       )}

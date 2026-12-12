@@ -1,3 +1,5 @@
+// src/modules/profile/badges/badge.evaluator.js
+
 import mongoose from "mongoose";
 import { BadgeState } from "./badgeState.model.js";
 import { BadgeHistory } from "./badgeHistory.model.js";
@@ -76,7 +78,6 @@ export async function ensureDefaultBadgeStates() {
           update.$set = { maxHolders: definition.maxHolders };
           delete update.$setOnInsert.maxHolders;
         }
-
         return {
           updateOne: {
             filter: { badgeSlug: definition.badgeSlug },
@@ -153,8 +154,9 @@ export async function evaluateKingBadge(maxHolders, dateKey, now = new Date()) {
 
 /**
  * BUTCHER/KILLER: Most unique active opponents defeated in the configured
- * rolling period. Draws, forfeits, bots, malformed matches and self-matches
- * do not contribute.
+ * rolling period. Draws, forfeits, malformed matches and self-matches
+ * do not contribute. Bots are now considered valid opponents to be defeated,
+ * but bots themselves are excluded from winning the badge.
  */
 export async function evaluateButcherBadge(maxHolders, dateKey, now = new Date()) {
   const windowStartUtc = getDhakaDayStartUtc(BUTCHER_WINDOW_DAYS - 1, now);
@@ -164,7 +166,6 @@ export async function evaluateButcherBadge(maxHolders, dateKey, now = new Date()
         createdAt: { $gte: windowStartUtc, $lte: now },
         winner: { $nin: [null, "DRAW"] },
         isForfeit: { $ne: true },
-        isBot: { $ne: true },
         "players.1": { $exists: true },
       },
     },
@@ -191,6 +192,8 @@ export async function evaluateButcherBadge(maxHolders, dateKey, now = new Date()
           $and: [
             { $ne: ["$winnerId", null] },
             { $in: ["$winnerId", "$players"] },
+            // 🚀 NEW: Ensures the winner is NOT the bot itself
+            { $ne: ["$winnerId", "$botuserid"] },
           ],
         },
       },
@@ -291,29 +294,22 @@ export async function evaluateDeadEyeBadge(maxHolders, dateKey, now = new Date()
     { $sort: { battleCount: -1, _id: 1 } },
   ]);
   if (countsAgg.length === 0) return [];
-
   const activeIds = await User.find({
     _id: { $in: countsAgg.map((candidate) => candidate._id) },
     status: "ACTIVE",
   }).select("_id").lean();
-
   const eligibleIds = new Set(activeIds.map((user) => String(user._id)));
   const candidateIds = countsAgg
     .map((candidate) => String(candidate._id))
     .filter((userId) => eligibleIds.has(userId));
-
   if (candidateIds.length === 0) return [];
-
   const reports = await BattleReport.find({ user_id: { $in: toObjectIds(candidateIds) } })
     .select("user_id battle_points")
     .lean();
-
   const pointsByUser = new Map(
     reports.map((report) => [String(report.user_id), Number(report.battle_points) || 0])
   );
-
   const eligibleObjectIds = toObjectIds(candidateIds);
-
   // 🚀 OPTIMIZATION: Replaced $push + $slice with $topN.
   // The old method accumulated ALL battles in RAM before slicing.
   // $topN uses a bounded heap in MongoDB's C++ engine, keeping RAM usage strictly limited to 50 items per user.
@@ -334,19 +330,15 @@ export async function evaluateDeadEyeBadge(maxHolders, dateKey, now = new Date()
       }
     }
   ]);
-
   const battlesMap = new Map(
     battlesByUser.map((document) => [String(document._id), document.battles])
   );
-
   const candidates = [];
   for (const userId of candidateIds) {
     const recentBattles = battlesMap.get(userId) || [];
     if (recentBattles.length < DEADEYE_MIN_BATTLES) continue;
-
     let totalCorrect = 0;
     let totalAnswered = 0;
-
     for (const battle of recentBattles) {
       const result = battle.player_results?.[userId];
       if (!result) continue;
@@ -357,7 +349,6 @@ export async function evaluateDeadEyeBadge(maxHolders, dateKey, now = new Date()
       totalCorrect += correct;
       totalAnswered += answered;
     }
-
     candidates.push({
       userId,
       primaryMetric: totalAnswered > 0

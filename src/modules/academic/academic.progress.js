@@ -1,10 +1,11 @@
 import { User } from "../../models/user.model.js";
 import { AcademicSubjectReport } from "../../models/academicSubjectReport.model.js";
 import { evaluateAcademicLevel } from "./academic.level.js";
-import { getCurriculumTotalChapters } from "../../constants/curriculum.constants.js";
+import { getCurriculumTotalChapters } from "./curriculum.constants.js"; // <-- FIXED PATH
 import { AppLogger } from "../../utils/logger.js";
 import { CacheService } from "../../services/cache.service.js";
 import { CACHE_KEYS } from "../../constants/cache.constants.js";
+
 /**
  * Checks if a specific chapter is 100% completed based on the AcademicSubjectReport.
  * A chapter is fully complete when:
@@ -14,7 +15,6 @@ import { CACHE_KEYS } from "../../constants/cache.constants.js";
 export const isChapterFullyCompleted = (report, chapter) => {
     const mcqChapter = report?.mcq?.chapters?.find(c => c.chapter === chapter);
     const cqChapter = report?.cq?.chapters?.find(c => c.chapter === chapter);
-
     const hasMcq = mcqChapter && mcqChapter.total_questions > 0;
     const hasCq = cqChapter && cqChapter.total_unique_cqs > 0;
 
@@ -38,7 +38,7 @@ export const isChapterFullyCompleted = (report, chapter) => {
  */
 export const trackChapterTransition = async (userId, subjectCode, chapter, wasCompleteBefore) => {
     try {
-        // 1. Fetch the report to get the CURRENT (post-mation) state
+        // 1. Fetch the report to get the CURRENT (post-mutation) state
         const report = await AcademicSubjectReport.findOne(
             { user_id: userId, subject_code: subjectCode },
             { "mcq.chapters": 1, "cq.chapters": 1 }
@@ -69,7 +69,6 @@ export const trackChapterTransition = async (userId, subjectCode, chapter, wasCo
             user.profile?.education_level,
             user.profile?.education_stream
         );
-
         const newLevel = evaluateAcademicLevel(newCount, curriculumTotal);
 
         // Only write to the database if something actually changed

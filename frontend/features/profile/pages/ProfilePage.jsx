@@ -537,7 +537,7 @@ export default function ProfilePage() {
                     <div className="grid min-w-0 gap-4 lg:grid-cols-3">
                         <AnalyticsPanel icon={Trophy} title="ব্যাটল" caption="প্রতিযোগিতা, পারফরম্যান্স ও ধারাবাহিকতা" progress={battleProgress} progressLabel="জয়ের হার" accent="amber">
                             <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-amber-300/15 bg-gradient-to-br from-amber-300/[.10] to-orange-400/[.035] p-3.5">
-                                <div className="min-w-0"><p className="text-[11px] font-medium text-amber-100/70">মোট ব্যাটল পয়েন্ট</p><p className="bangla-digits mt-1 text-3xl font-black tracking-tight text-white">{formatBanglaNumber(battle.battle_points || 0)}</p><p className="mt-1 text-[10px] text-amber-100/55">{formatBanglaNumber(battleTotal)}টি ম্যাচ খেলা হয়েছে</p></div>
+                                <div className="min-w-0"><p className="text-[11px] font-medium text-amber-100/70">মোট ব্যাটল পয়েন্ট</p><p className="bangla-digits mt-1 text-3xl font-black tracking-tight text-white">{formatBanglaNumber(battle.battle_points || 0, true)}</p><p className="mt-1 text-[10px] text-amber-100/55">{formatBanglaNumber(battleTotal)}টি ম্যাচ খেলা হয়েছে</p></div>
                                 <ProgressRing value={battleProgress} accent="amber" label="জয়ের হার" />
                             </div>
                             <div className="grid grid-cols-2 gap-2">

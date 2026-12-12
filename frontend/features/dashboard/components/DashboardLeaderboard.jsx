@@ -47,9 +47,9 @@ export default function DashboardLeaderboard({
 
     const personalEntry =
         currentUserId &&
-        !userIsListed &&
-        Number.isSafeInteger(mine?.position) &&
-        mine.position > 0
+            !userIsListed &&
+            Number.isSafeInteger(mine?.position) &&
+            mine.position > 0
             ? {
                 userId: currentUserId || "mine",
                 username: currentUser?.username || "তুমি",
@@ -111,11 +111,10 @@ export default function DashboardLeaderboard({
                                 <Link
                                     key={`${entry.userId}-${entry.isMine ? "mine" : "leader"}`}
                                     href={`/profile/${encodeURIComponent(entry.userId)}`}
-                                    className={`dashboard-leaderboard-row group grid w-full min-w-0 grid-cols-[2rem_2rem_minmax(0,1fr)_auto] items-center gap-2.5 border-b border-white/[.07] px-3 py-2.5 transition-[background-color,transform] duration-200 sm:grid-cols-[2.25rem_2.25rem_minmax(0,1fr)_auto] sm:gap-3 sm:px-5 sm:py-3.5 sm:hover:translate-x-1 ${
-                                        entry.isMine
+                                    className={`dashboard-leaderboard-row group grid w-full min-w-0 grid-cols-[2rem_2rem_minmax(0,1fr)_auto] items-center gap-2.5 border-b border-white/[.07] px-3 py-2.5 transition-[background-color,transform] duration-200 sm:grid-cols-[2.25rem_2.25rem_minmax(0,1fr)_auto] sm:gap-3 sm:px-5 sm:py-3.5 sm:hover:translate-x-1 ${entry.isMine
                                             ? "bg-emerald-300/[.09] ring-1 ring-inset ring-emerald-200/20"
                                             : "hover:bg-white/[.04]"
-                                    }`}
+                                        }`}
                                     aria-label={
                                         entry.isMine
                                             ? "তোমার লিডারবোর্ড অবস্থান"
@@ -124,13 +123,12 @@ export default function DashboardLeaderboard({
                                 >
                                     {/* Rank */}
                                     <span
-                                        className={`grid h-8 w-8 place-items-center rounded-lg text-xs font-bold sm:h-9 sm:w-9 sm:rounded-xl sm:text-sm ${
-                                            award
+                                        className={`grid h-8 w-8 place-items-center rounded-lg text-xs font-bold sm:h-9 sm:w-9 sm:rounded-xl sm:text-sm ${award
                                                 ? award.tone
                                                 : entry.isMine
                                                     ? "bg-emerald-300/15 text-emerald-100"
                                                     : "bg-white/[.04] text-paper/45"
-                                        }`}
+                                            }`}
                                     >
                                         {award ? (
                                             <Crown
@@ -152,13 +150,12 @@ export default function DashboardLeaderboard({
 
                                     {/* Username and badges */}
                                     <div
-                                        className={`flex min-w-0 items-center gap-1.5 overflow-hidden text-sm font-medium transition-colors group-hover:text-white sm:text-base ${
-                                            entry.isMine
+                                        className={`flex min-w-0 items-center gap-1.5 overflow-hidden text-sm font-medium transition-colors group-hover:text-white sm:text-base ${entry.isMine
                                                 ? "text-emerald-50"
                                                 : index === 0
                                                     ? "text-white"
                                                     : "text-paper/85"
-                                        }`}
+                                            }`}
                                     >
                                         <AcademicLevelIcon user={entry} />
                                         <span
@@ -186,7 +183,7 @@ export default function DashboardLeaderboard({
                                     {/* Score */}
                                     <span className="flex shrink-0 items-baseline gap-1 whitespace-nowrap text-right font-semibold text-white/85">
                                         <span className="bangla-digits text-sm sm:text-base">
-                                            {formatBanglaNumber(entry.battleScore)}
+                                            {formatBanglaNumber(entry.battleScore, true)}
                                         </span>
 
                                         <span className="text-[10px] font-bold tracking-widest text-paper/50 sm:text-[11px]">

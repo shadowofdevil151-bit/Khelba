@@ -4,6 +4,7 @@ import DashboardActions from "@/features/dashboard/components/DashboardActions";
 import DashboardReport from "@/features/dashboard/components/DashboardReport";
 import DashboardLeaderboard from "@/features/dashboard/components/DashboardLeaderboard";
 import DashboardStreakCard from "@/features/dashboard/components/DashboardStreakCard";
+import RuleBookButton from "@/features/dashboard/components/RuleBookButton"; // <-- ADDED THIS
 import { useAuth } from "@/hooks/useAuth";
 import { useAnalytics } from "@/contexts/AnalyticsProvider";
 
@@ -17,6 +18,7 @@ export default function DashboardPage() {
   useEffect(() => {
     let current = true;
     let revalidated = false;
+
     setSnapshot((previous) => ({
       ...previous,
       loading: previous.entries.length === 0 && !previous.rank,
@@ -57,18 +59,36 @@ export default function DashboardPage() {
       <header className="hidden shrink-0 md:block">
         <h1 className="text-[2rem] font-semibold leading-tight tracking-wide text-white">Dashboard</h1>
       </header>
+
       <div className="grid gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1.5fr)_minmax(300px,1fr)] lg:grid-rows-[auto_minmax(0,1fr)]">
+
+        {/* Right Column: Streak Card */}
         <div className="lg:col-start-2 lg:row-start-1 lg:flex lg:min-h-0 lg:min-w-0 lg:flex-col">
           <div className="flex flex-col gap-3">
             <DashboardStreakCard rank={snapshot.rank} loading={snapshot.loading} error={snapshot.error} />
           </div>
         </div>
+
+        {/* Left Column: RuleBook Button + Actions */}
         <div className="lg:col-start-1 lg:row-start-1 lg:min-w-0">
+          <div className="mb-3">
+            <RuleBookButton />
+          </div>
           <DashboardActions />
         </div>
+
+        {/* Left Column Bottom: Report */}
         <div className="lg:col-start-1 lg:row-start-2 lg:flex lg:min-h-0 lg:min-w-0 lg:flex-col">
-          <DashboardReport leaderboard={snapshot.entries.slice(0, 3)} mine={snapshot.rank} comparisonLoading={snapshot.loading} comparisonError={snapshot.error} retryComparison={retry} />
+          <DashboardReport
+            leaderboard={snapshot.entries.slice(0, 3)}
+            mine={snapshot.rank}
+            comparisonLoading={snapshot.loading}
+            comparisonError={snapshot.error}
+            retryComparison={retry}
+          />
         </div>
+
+        {/* Right Column Bottom: Leaderboard */}
         <div className="lg:col-start-2 lg:row-start-2 lg:flex lg:min-h-0 lg:min-w-0 lg:flex-col">
           <DashboardLeaderboard
             entries={snapshot.entries.slice(0, 5)}
@@ -79,6 +99,7 @@ export default function DashboardPage() {
             onRetry={retry}
           />
         </div>
+
       </div>
     </div>
   );

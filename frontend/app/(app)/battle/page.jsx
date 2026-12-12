@@ -1,3 +1,3 @@
-import BattlePage from "@/features/battle/pages/BattlePage";
-
-export default BattlePage;
+export default function Page() {
+    return null;
+}

@@ -33,8 +33,8 @@ export const BATTLE_JOBS = Object.freeze({
 });
 
 export const BATTLE_TTL_SECONDS = Object.freeze({
-    BOT_MATCH_MIN_DELAY: 8,
-    BOT_MATCH_MAX_DELAY: 20,
+    BOT_MATCH_MIN_DELAY: 2,
+    BOT_MATCH_MAX_DELAY: 15,
     BATTLE_START_DELAY: 3,
     USER_BATTLE_LOCK: 15 * 60,
     USER_IN_BATTLE: 15 * 60,
@@ -103,7 +103,7 @@ export const BATTLE_FORFEIT = Object.freeze({
     POINT_PENALTY: 10
 });
 
-export const BATTLE_QUESTION_COUNT = 10;
+export const BATTLE_QUESTION_COUNT = 15;
 export const BATTLE_ANSWER_KEYS = Object.freeze(["ক", "খ", "গ", "ঘ"]);
 export const BATTLE_TIMEZONE = "Asia/Dhaka";
 export const BATTLE_BOT_POOL_KEY = "battle:bots:available";

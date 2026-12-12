@@ -22,6 +22,13 @@ export default function useBattleSocket({ battleRequestId, battleId, state, refs
     const matchIntroTimerRef = useRef(null);
     const pendingNextQuestionRef = useRef(null);
 
+    const clearBattleTimers = () => {
+        clearTimeout(nextQuestionTimerRef.current);
+        clearTimeout(matchIntroTimerRef.current);
+        matchIntroTimerRef.current = null;
+        pendingNextQuestionRef.current = null;
+    };
+
     useEffect(() => {
         let disposed = false;
         const socket = connectSocket("/battle", {
@@ -54,7 +61,8 @@ export default function useBattleSocket({ battleRequestId, battleId, state, refs
             connectionFailureRef.current = null;
             setSocketReady(true);
             setDisconnected(false);
-            setStatus(phaseRef.current === "searching" ? "অন্য খেলোয়াড়ের অপেক্ষায়…" : battleRequestId || battleId ? "ব্যাটল শুরু হচ্ছে…" : " ");
+            // ✅ FIX: Use empty string instead of space
+            setStatus(phaseRef.current === "searching" ? "অন্য খেলোয়াড়ের অপেক্ষায়…" : phaseRef.current === "starting" ? "ব্যাটল শুরু হচ্ছে…" : "");
         };
 
         const onDisconnect = () => {
@@ -119,10 +127,12 @@ export default function useBattleSocket({ battleRequestId, battleId, state, refs
             setAnswerResults({});
             phaseRef.current = "active";
             setPhase("active");
-            setStatus(" ");
+            setStatus("");
         };
 
         const receiveNextQuestion = (data) => {
+            // a late packet must not reopen a battle the user already left
+            if (phaseRef.current === "idle" || phaseRef.current === "finished") return;
             if (phaseRef.current === "intro") {
                 const pending = pendingNextQuestionRef.current;
                 if (!pending || Number(data.index) >= Number(pending.index)) {
@@ -142,20 +152,15 @@ export default function useBattleSocket({ battleRequestId, battleId, state, refs
             clearTimeout(matchIntroTimerRef.current);
             phaseRef.current = "intro";
             setPhase("intro");
-            setStatus(" ");
+            setStatus("");
             matchIntroTimerRef.current = setTimeout(() => {
                 matchIntroTimerRef.current = null;
                 if (phaseRef.current !== "intro") return;
-
-                // ✅ FIX: Check if we already have a pending question
                 const pendingQuestion = pendingNextQuestionRef.current;
                 pendingNextQuestionRef.current = null;
-
                 if (pendingQuestion) {
-                    // Skip "starting" phase - go directly to active to avoid loading flash
                     showNextQuestion(pendingQuestion);
                 } else {
-                    // No question yet, show preparing screen
                     phaseRef.current = "starting";
                     setPhase("starting");
                 }
@@ -171,7 +176,7 @@ export default function useBattleSocket({ battleRequestId, battleId, state, refs
             phaseRef.current = "idle";
             setPhase("idle");
             setStatus("কোনো প্রতিপক্ষ পাওয়া যায়নি। প্রস্তুত হলে আবার চেষ্টা করুন।");
-            setError(" ");
+            setError("");
         });
 
         socket.on("STARTING_BATTLE", (data) => {
@@ -186,7 +191,7 @@ export default function useBattleSocket({ battleRequestId, battleId, state, refs
             setMessages([]);
             pendingNextQuestionRef.current = null;
             beginMatchIntro();
-            setError(" ");
+            setError("");
             if (isFriendContext) {
                 setFriendInvite(null);
                 setFriendChallengeState("idle");
@@ -195,9 +200,8 @@ export default function useBattleSocket({ battleRequestId, battleId, state, refs
 
         socket.on("BATTLE_STATE_SNAPSHOT", (data) => {
             if (cancelledBattleIdsRef.current.has(data?.battleId)) return;
-            clearTimeout(matchIntroTimerRef.current);
-            matchIntroTimerRef.current = null;
-            pendingNextQuestionRef.current = null;
+            clearBattleTimers();
+            setAnswerState(null);
             setBattle(data);
             setQuestion(data.question);
             setQuestionIndex(data.current_index ?? 0);
@@ -231,15 +235,13 @@ export default function useBattleSocket({ battleRequestId, battleId, state, refs
             matchRequestIdRef.current = null;
             serverSearchStartedRef.current = false;
             cancelRequestedRef.current = false;
-            clearTimeout(matchIntroTimerRef.current);
-            matchIntroTimerRef.current = null;
-            pendingNextQuestionRef.current = null;
+            clearBattleTimers();
             setBattle(null);
             setQuestion(null);
             phaseRef.current = "idle";
             setPhase("idle");
-            setStatus(" ");
-            setError(" ");
+            setStatus("");
+            setError("");
         });
 
         socket.on("PLAYER_ANSWERED", (data) => {
@@ -278,27 +280,26 @@ export default function useBattleSocket({ battleRequestId, battleId, state, refs
 
         socket.on("display_typing", (data) => {
             if (data?.userId !== meRef.current) {
-                setStatus(data?.isTyping ? "আপনার প্রতিপক্ষ লিখছেন…" : " ");
+                setStatus(data?.isTyping ? "আপনার প্রতিপক্ষ লিখছেন…" : "");
             }
         });
 
         socket.on("FINALIZE_BATTLE", (data) => {
-            clearTimeout(matchIntroTimerRef.current);
-            matchIntroTimerRef.current = null;
+            if (cancelledBattleIdsRef.current.has(data?.battleId)) return;
+            clearBattleTimers();
             setFinal(data);
             phaseRef.current = "finished";
             setPhase("finished");
             setQuestion(null);
             setSelected(null);
-            setStatus(" ");
+            setStatus("");
         });
 
         socket.on("BATTLE_ERROR", (data) => {
-            clearTimeout(matchIntroTimerRef.current);
-            matchIntroTimerRef.current = null;
+            clearBattleTimers();
             setError(data.message || "ব্যাটল চালিয়ে যাওয়া যায়নি।");
             setDisconnected(false);
-            setStatus(" ");
+            setStatus("");
             phaseRef.current = "idle";
             setPhase("idle");
             if (friendContextRef.current) {
@@ -313,7 +314,7 @@ export default function useBattleSocket({ battleRequestId, battleId, state, refs
             setFriendChallengeState("idle");
             setPhase("idle");
             setStatus("বন্ধু ব্যাটল অনুরোধটি প্রত্যাখ্যান করেছেন।");
-            setError(" ");
+            setError("");
         });
 
         return () => {
@@ -329,5 +330,5 @@ export default function useBattleSocket({ battleRequestId, battleId, state, refs
         };
     }, []);
 
-    return { socketRef, socketReady, connectionFailureRef, connectionWaitRejectRef };
+    return { socketRef, socketReady, connectionFailureRef, connectionWaitRejectRef, clearBattleTimers };
 }

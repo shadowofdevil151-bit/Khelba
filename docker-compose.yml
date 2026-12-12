@@ -1,7 +1,6 @@
 networks:
   app-net:
     driver: bridge
-
 volumes:
   redis-data:
   prometheus-data:
@@ -9,27 +8,24 @@ volumes:
   loki-data:
   api-node-modules:
   worker-node-modules:
-
 services:
   # 1. Redis Service
   redis:
     image: redis:7.2-alpine
     container_name: dev-redis
     restart: always
-    command: ["/bin/sh", "/usr/local/bin/seed-battle-bots.sh"]
+    command: ["redis-server", "--appendonly", "yes"]
     ports:
       - "6379:6379"
     volumes:
       - redis-data:/data
-      - ./redis/seed-battle-bots.sh:/usr/local/bin/seed-battle-bots.sh:ro
     networks:
       - app-net
     healthcheck:
-      test: [ "CMD", "redis-cli", "ping" ]
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 5
-
   # 2. API Server
   api-server:
     build:
@@ -58,7 +54,6 @@ services:
         condition: service_healthy
       otel-collector:
         condition: service_started
-
   # 3. Dedicated Background Worker
   worker:
     build:
@@ -87,8 +82,7 @@ services:
         condition: service_started
     deploy:
       replicas: 1
-
-  # 4. Prometheus Service (Fixed for Production)
+  # 4. Prometheus Service
   prometheus:
     image: prom/prometheus:latest
     container_name: dev-prometheus
@@ -100,7 +94,6 @@ services:
       - prometheus-data:/prometheus
     networks:
       - app-net
-
   # OpenTelemetry receives app logs and metrics over OTLP.
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.123.0
@@ -116,7 +109,6 @@ services:
       - app-net
     depends_on:
       - loki
-
   # Local log storage; Grafana reads it through the provisioned Loki datasource.
   loki:
     image: grafana/loki:3.5.5
@@ -128,14 +120,13 @@ services:
       - loki-data:/loki
     networks:
       - app-net
-
-  # 5. Grafana Service (Fixed for Production)
+  # 5. Grafana Service
   grafana:
     image: grafana/grafana:12.0.2
     container_name: dev-grafana
     restart: unless-stopped
     ports:
-      - "3001:3000"  # Accessible on your PC at http://localhost:3001
+      - "3001:3000"
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
       GF_USERS_ALLOW_SIGN_UP: "false"

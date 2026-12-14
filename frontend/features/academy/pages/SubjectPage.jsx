@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, LoaderCircle, X, RotateCcw, AlertTriangle } from "lucide-react";
+import { ArrowLeft, ArrowRight, LoaderCircle, X, RotateCcw, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { academyPapersForLevelSubject as mcqPapersForLevelSubject } from "@/lib/mcqData";
 import { academyPapersForLevelSubject as cqPapersForLevelSubject } from "@/lib/cqData";
 import { useAuth } from "@/hooks/useAuth";
@@ -79,6 +79,7 @@ export default function SubjectPage() {
   const profileStream = user?.profile?.education_stream || "SCIENCE";
 
   const [contentType, setContentType] = useState("mcq");
+
   const papers = useMemo(() => {
     const getPapers = contentType === "cq" ? cqPapersForLevelSubject : mcqPapersForLevelSubject;
     return getPapers(subject, level, profileStream);
@@ -131,6 +132,7 @@ export default function SubjectPage() {
 
     const cacheKey = cacheKeys.subjectReport(activePaper.code);
     const cachedMeta = cache.getWithMeta(cacheKey);
+
     if (cachedMeta && cachedMeta.data) {
       const rows = getChapterProgressRows(cachedMeta.data, contentType);
       if (Array.isArray(rows)) {
@@ -258,11 +260,9 @@ export default function SubjectPage() {
         })
       });
 
-      // Invalidate cache and fetch fresh data
       invalidateAcademic(activePaper.code);
       const reportData = await getSubjectReport(activePaper.code, { forceRefresh: true });
       const rows = getChapterProgressRows(reportData, contentType);
-
       if (Array.isArray(rows)) {
         const nextProgress = {};
         rows.forEach((row) => {
@@ -347,19 +347,82 @@ export default function SubjectPage() {
           const wrongQuestions = Math.min(totalQuestions - completedQuestions, Math.max(0, Number(progress?.wrong_questions) || 0));
           const remainingQuestions = Math.max(0, totalQuestions - completedQuestions - wrongQuestions);
           const answeredQuestions = completedQuestions + wrongQuestions;
+
           const progressPercentage = totalQuestions > 0
             ? Math.min(100, Math.round(((contentType === "mcq" ? answeredQuestions : completedQuestions) / totalQuestions) * 100))
             : 0;
 
+          // 🏆 COMPLETION LOGIC
+          const isChapterCompleted = totalQuestions > 0 && (
+            contentType === "mcq"
+              ? answeredQuestions === totalQuestions
+              : completedQuestions === totalQuestions
+          );
+
           return (
-            <article key={`${activePaper.code}-${index}`} className="flex flex-col gap-3 rounded-xl border border-white/10 bg-[#14161b] p-3.5 transition-all hover:border-white/20 hover:bg-[#191c23] sm:flex-row sm:items-center sm:gap-4 sm:px-5 sm:py-4">
+            <article
+              key={`${activePaper.code}-${index}`}
+              className={`relative flex flex-col gap-3 rounded-xl border p-3.5 transition-all sm:flex-row sm:items-center sm:gap-4 sm:px-5 sm:py-4 ${isChapterCompleted
+                  ? "border-emerald-400/25 bg-gradient-to-br from-emerald-500/[0.08] via-[#14161b] to-emerald-400/[0.03] shadow-[0_0_20px_rgba(16,185,129,0.12)] hover:border-emerald-400/35 hover:shadow-[0_0_24px_rgba(16,185,129,0.18)]"
+                  : "border-white/10 bg-[#14161b] hover:border-white/20 hover:bg-[#191c23]"
+                }`}
+            >
+              {isChapterCompleted && (
+                <div className="absolute right-2 top-2 flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-emerald-200 sm:right-3 sm:top-3 sm:gap-1.5 sm:px-2.5 sm:py-1 sm:text-[10px]">
+                  <CheckCircle2 size={11} className="sm:size-3" />
+                  <span>সম্পন্ন</span>
+                </div>
+              )}
+
               <div className="flex min-w-0 flex-1 items-center gap-3 sm:gap-4">
-                <span className="bangla-digits grid h-9 w-9 shrink-0 place-items-center rounded-full border border-white/10 bg-white/5 text-xs font-medium text-zinc-300 sm:h-11 sm:w-11 sm:text-sm">{formatBanglaNumber(String(displayIndex).padStart(2, "0"))}</span>
+                <span className={`bangla-digits grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 text-xs font-bold sm:h-11 sm:w-11 sm:text-sm ${isChapterCompleted
+                  ? "border-emerald-300/80 bg-gradient-to-br from-emerald-400/50 to-teal-500/40 text-emerald-50 shadow-[0_0_20px_rgba(52,211,153,0.5)]"
+                  : "border-white/10 bg-white/5 text-zinc-300"
+                  }`}>
+                  {formatBanglaNumber(String(displayIndex).padStart(2, "0"))}
+                </span>
                 <div className="min-w-0 flex-1">
                   <div className="mt-3 w-full max-w-md">
-                    <div className="mb-1.5 flex items-center justify-between gap-3">
-                      <h3 className="text-[15px] font-medium leading-6 text-zinc-100 sm:text-[20px]">{chapter}</h3>
-                      <span className={`text-xs font-semibold tabular-nums ${contentType === "cq" ? "text-violet-300" : "text-zinc-300"}`}>
+                    <div className="mb-1.5 flex items-center gap-2">
+                      <h3 className={`text-[15px] font-medium leading-6 sm:text-[20px] ${isChapterCompleted ? "text-emerald-50" : "text-zinc-100"
+                        }`}>
+                        {chapter}
+                      </h3>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3">
+                      <div
+                        role="progressbar"
+                        aria-label={`${chapter} progress`}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={progressPercentage}
+                        aria-valuetext={contentType === "mcq"
+                          ? `${answeredQuestions} of ${totalQuestions} answered`
+                          : `${completedQuestions} of ${totalQuestions} unique questions completed`}
+                        className={`flex h-2.5 flex-1 overflow-hidden rounded-full shadow-inner ${isChapterCompleted
+                          ? "bg-emerald-900/40"
+                          : contentType === "cq"
+                            ? "bg-violet-950/60"
+                            : "bg-white/10"
+                          }`}
+                      >
+                        {contentType === "mcq" ? (
+                          <>
+                            <div className="h-full bg-emerald-400 transition-[width] duration-700 ease-out" style={{ width: `${progressLoading || progressError || !progress ? 0 : (completedQuestions / Math.max(1, totalQuestions)) * 100}%` }} />
+                            <div className="h-full bg-rose-500 transition-[width] duration-700 ease-out" style={{ width: `${progressLoading || progressError || !progress ? 0 : (wrongQuestions / Math.max(1, totalQuestions)) * 100}%` }} />
+                            <div className="h-full bg-zinc-700 transition-[width] duration-700 ease-out" style={{ width: `${progressLoading || progressError || !progress ? 100 : (remainingQuestions / Math.max(1, totalQuestions)) * 100}%` }} />
+                          </>
+                        ) : (
+                          <div className="h-full rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-400 shadow-[0_0_12px_rgba(192,132,252,.3)] transition-[width] duration-700 ease-out" style={{ width: `${progressLoading || progressError || !progress ? 0 : progressPercentage}%` }} />
+                        )}
+                      </div>
+                      <span className={`shrink-0 text-xs font-semibold tabular-nums ${isChapterCompleted
+                        ? "text-emerald-200"
+                        : contentType === "cq"
+                          ? "text-violet-300"
+                          : "text-zinc-300"
+                        }`}>
                         {progressLoading
                           ? "লোড হচ্ছে..."
                           : progressError
@@ -369,27 +432,7 @@ export default function SubjectPage() {
                               : "—"}
                       </span>
                     </div>
-                    <div
-                      role="progressbar"
-                      aria-label={`${chapter} progress`}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={progressPercentage}
-                      aria-valuetext={contentType === "mcq"
-                        ? `${answeredQuestions} of ${totalQuestions} answered`
-                        : `${completedQuestions} of ${totalQuestions} unique questions completed`}
-                      className={`flex h-2.5 overflow-hidden rounded-full bg-white/10 shadow-inner ${contentType === "cq" ? "bg-violet-950/60" : ""}`}
-                    >
-                      {contentType === "mcq" ? (
-                        <>
-                          <div className="h-full bg-emerald-400 transition-[width] duration-700 ease-out" style={{ width: `${progressLoading || progressError || !progress ? 0 : (completedQuestions / Math.max(1, totalQuestions)) * 100}%` }} />
-                          <div className="h-full bg-rose-500 transition-[width] duration-700 ease-out" style={{ width: `${progressLoading || progressError || !progress ? 0 : (wrongQuestions / Math.max(1, totalQuestions)) * 100}%` }} />
-                          <div className="h-full bg-zinc-700 transition-[width] duration-700 ease-out" style={{ width: `${progressLoading || progressError || !progress ? 100 : (remainingQuestions / Math.max(1, totalQuestions)) * 100}%` }} />
-                        </>
-                      ) : (
-                        <div className="h-full rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-400 shadow-[0_0_12px_rgba(192,132,252,.3)] transition-[width] duration-700 ease-out" style={{ width: `${progressLoading || progressError || !progress ? 0 : progressPercentage}%` }} />
-                      )}
-                    </div>
+
                     {contentType === "mcq" ? (
                       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-zinc-400">
                         {[
@@ -424,19 +467,26 @@ export default function SubjectPage() {
               </div>
 
               {contentType === "mcq" ? (
-                // 🛠️ FIXED LAYOUT: Flex row, no wrap. Main buttons flex-1, Reset button fixed square.
                 <div className="flex shrink-0 gap-1.5 border-t border-white/[0.06] pt-3 sm:gap-2 sm:border-0 sm:pt-0">
-                  <button type="button" onClick={() => { setStartingPractice(false); setPracticeChapter(index); }} className="flex-1 min-w-0 inline-flex h-10 items-center justify-center gap-1 rounded-lg bg-[#0058a0] px-1 text-xs font-semibold text-[#d6d6d6] shadow-sm transition-colors hover:bg-[#00498a] sm:h-auto sm:gap-1.5 sm:px-4 sm:text-sm whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => { setStartingPractice(false); setPracticeChapter(index); }}
+                    className="flex-1 min-w-0 inline-flex h-10 items-center justify-center gap-1 rounded-lg bg-[#0058a0] px-1 text-xs font-semibold text-[#d6d6d6] shadow-sm transition-colors hover:bg-[#00498a] sm:h-auto sm:gap-1.5 sm:px-4 sm:text-sm whitespace-nowrap"
+                  >
                     অনুশীলন <ArrowRight size={15} />
                   </button>
-                  <Link href={`/academy/${activePaper.shortCode}/${index}/all?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`} className="flex-1 min-w-0 inline-flex h-10 items-center justify-center rounded-lg border border-sky-500/30 bg-sky-600/10 px-1 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/20 sm:h-auto sm:px-3.5 sm:text-sm whitespace-nowrap">
+                  <Link
+                    href={`/academy/${activePaper.shortCode}/${index}/all?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`}
+                    className="flex-1 min-w-0 inline-flex h-10 items-center justify-center rounded-lg border border-sky-500/30 bg-sky-600/10 px-1 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/20 sm:h-auto sm:px-3.5 sm:text-sm whitespace-nowrap"
+                  >
                     সব প্রশ্ন
                   </Link>
-                  <Link href={`/academy/${activePaper.shortCode}/${index}/wrong?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`} className="flex-1 min-w-0 inline-flex h-10 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 px-1 text-xs font-medium text-rose-400 transition-colors hover:bg-rose-500/20 sm:h-auto sm:px-3.5 sm:text-sm whitespace-nowrap">
+                  <Link
+                    href={`/academy/${activePaper.shortCode}/${index}/wrong?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`}
+                    className="flex-1 min-w-0 inline-flex h-10 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 px-1 text-xs font-medium text-rose-400 transition-colors hover:bg-rose-500/20 sm:h-auto sm:px-3.5 sm:text-sm whitespace-nowrap"
+                  >
                     ভুল উত্তর
                   </Link>
-
-                  {/* 🆕 Reset Button: Small Square at the end */}
                   <button
                     type="button"
                     onClick={() => setResettingChapter(index)}
@@ -449,7 +499,12 @@ export default function SubjectPage() {
                   </button>
                 </div>
               ) : (
-                <Link href={`/academy/${activePaper.shortCode}/${index}/cq?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1 rounded-lg bg-[#1a347c] px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-[#1d41a3] sm:text-sm">CQ দেখুন <ArrowRight size={15} /></Link>
+                <Link
+                  href={`/academy/${activePaper.shortCode}/${index}/cq?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`}
+                  className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1 rounded-lg bg-[#1a347c] px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-[#1d41a3] sm:text-sm"
+                >
+                  CQ দেখুন <ArrowRight size={15} />
+                </Link>
               )}
             </article>
           );
@@ -471,6 +526,7 @@ export default function SubjectPage() {
                 <X size={18} />
               </button>
             </div>
+
             <div className="mt-6 grid grid-cols-4 gap-2 sm:gap-3">
               {[5, 10, 20, 50].map((value) => (
                 <button key={value} type="button" disabled={startingPractice} aria-pressed={batchSize === value} onClick={() => setBatchSize(value)} className={`relative rounded-xl py-3 transition-all disabled:cursor-wait disabled:opacity-60 ${batchSize === value ? "border-2 border-sky-400 bg-sky-500/15 text-white shadow-[0_0_20px_rgba(56,189,248,0.18)]" : "border border-white/10 bg-[#191c23] text-zinc-300 hover:border-white/25"}`}>
@@ -480,6 +536,7 @@ export default function SubjectPage() {
                 </button>
               ))}
             </div>
+
             <button type="button" onClick={startPractice} disabled={startingPractice} aria-busy={startingPractice} className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 py-3.5 font-semibold text-white shadow-lg shadow-blue-900/30 transition-all hover:bg-blue-600 disabled:cursor-wait disabled:opacity-70">
               {startingPractice ? (
                 <span role="status" aria-live="polite" className="flex items-center gap-2">
@@ -513,7 +570,9 @@ export default function SubjectPage() {
                 <X size={17} />
               </button>
             </div>
+
             {resetError && <p role="alert" className="mt-3 text-sm text-rose-300">{resetError}</p>}
+
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" onClick={() => setResettingChapter(null)} disabled={resetting} className="min-h-10 rounded-xl border border-white/10 px-4 text-sm font-medium text-zinc-300 transition hover:bg-white/[.05] disabled:opacity-50">বাতিল</button>
               <button type="button" onClick={handleResetChapter} disabled={resetting} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-rose-300/25 bg-rose-400/[.12] px-4 text-sm font-semibold text-rose-100 transition hover:bg-rose-400/[.2] disabled:opacity-60">

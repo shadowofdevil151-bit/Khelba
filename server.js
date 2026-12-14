@@ -47,7 +47,7 @@ const startServer = async () => {
 
         await new Promise((resolve, reject) => {
             server.once("error", reject);
-            server.listen(serverConfig.port, "0.0.0.0", () => {
+            server.listen(serverConfig.port, () => {
                 server.removeListener("error", reject);
                 AppLogger.info("HTTP and Socket.IO servers are listening", {
                     port: serverConfig.port,

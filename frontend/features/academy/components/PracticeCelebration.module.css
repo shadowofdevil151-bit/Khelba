@@ -335,18 +335,35 @@
 }
 
 @keyframes backdropEnter {
-    from { opacity: 0; }
-    to { opacity: 1; }
+    from {
+        opacity: 0;
+    }
+
+    to {
+        opacity: 1;
+    }
 }
 
 @keyframes panelEnter {
-    from { opacity: 0; transform: translateY(18px) scale(0.97); }
-    to { opacity: 1; transform: translateY(0) scale(1); }
+    from {
+        opacity: 0;
+        transform: translateY(18px) scale(0.97);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
 }
 
 @keyframes progressEnter {
-    from { transform: scaleX(0); }
-    to { transform: scaleX(var(--score)); }
+    from {
+        transform: scaleX(0);
+    }
+
+    to {
+        transform: scaleX(var(--score));
+    }
 }
 
 @media (max-width: 480px) {
@@ -398,9 +415,134 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+
     .backdrop,
     .panel,
     .progressFill {
         animation: none !important;
+    }
+}
+
+
+/* features/academy/components/PracticeCelebration.module.css */
+
+/* ... (keep all existing desktop styles above) ... */
+
+@media (max-width: 480px) {
+    .panel {
+        display: flex;
+        flex-direction: column;
+        max-height: 94dvh;
+        /* Fit to mobile viewport */
+        overflow: hidden;
+        /* Prevents scrollbar completely */
+    }
+
+    .content {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-height: 0;
+        /* Crucial: allows flex children to shrink below content size */
+        padding: 16px;
+        gap: 10px;
+        /* Consistent spacing between elements */
+    }
+
+    /* Reset default top margins since we are using 'gap' */
+    .titleRow,
+    .scoreRow,
+    .progressTrack,
+    .reactionStage,
+    .resultNote,
+    .continueButton {
+        margin-top: 0;
+    }
+
+    .title {
+        font-size: clamp(16px, 5vw, 20px);
+    }
+
+    .message {
+        font-size: 12px;
+        margin-top: 2px;
+    }
+
+    .score {
+        font-size: clamp(40px, 12vw, 56px);
+    }
+
+    .progressTrack {
+        height: 6px;
+    }
+
+    .reactionStage {
+        flex: 1;
+        /* Takes up all remaining vertical space */
+        min-height: 0;
+        /* Allows the grid to shrink */
+        grid-template-columns: 1fr;
+        grid-template-rows: auto 1fr;
+        /* Dialogue takes auto height, character fills the rest */
+        overflow: hidden;
+    }
+
+    .dialogueBox {
+        margin: 0;
+        padding: 10px 12px;
+        border-radius: 12px;
+    }
+
+    .dialogueBox p {
+        font-size: clamp(13px, 3.8vw, 15px);
+        line-height: 1.4;
+    }
+
+    .characterFrame {
+        min-height: 0;
+        height: auto;
+        max-height: 100%;
+        align-items: flex-end;
+        justify-content: center;
+        overflow: hidden;
+    }
+
+    .character {
+        width: auto;
+        max-width: 140px;
+        height: 100%;
+        max-height: 160px;
+        /* Prevents the character from pushing the layout */
+        min-height: auto;
+        object-fit: contain;
+    }
+
+    .resultNote {
+        font-size: 11px;
+    }
+
+    .continueButton {
+        min-height: 44px;
+        font-size: 14px;
+    }
+}
+
+@media (max-width: 350px) {
+    .content {
+        padding: 12px;
+        gap: 8px;
+    }
+
+    .dialogueBox {
+        padding: 8px 10px;
+    }
+
+    .dialogueBox p {
+        font-size: 13px;
+    }
+
+    .character {
+        max-width: 120px;
+        max-height: 140px;
     }
 }

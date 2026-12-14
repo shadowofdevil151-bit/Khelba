@@ -30,8 +30,202 @@
     animation: academic-level-float 3.2s ease-in-out infinite;
 }
 
-.academic-level-icon-glow {
-    filter: drop-shadow(0 0 3px var(--academic-level-glow)) drop-shadow(0 0 1px var(--academic-level-glow));
+/* ══════════════════════════════════════════════════════════════
+ACADEMIC LEVEL ICONS — Animated Tiers (Compact 28x28px)
+══════════════════════════════════════════════════════════════ */
+
+/* Base wrapper for all level icons */
+.academic-level-icon {
+  position: relative;
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  vertical-align: -0.25em;
+  overflow: hidden; /* 🔒 CRITICAL: Clips any shadow bleed */
+  border-radius: 50%; /* Makes the clip a perfect circle */
+  isolation: isolate;
+}
+
+.academic-level-icon__img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  position: relative;
+  z-index: 1;
+}
+
+/* ────────────────────────────────────────────────────────────
+   TIER 1: ROOKIE — "The Seed" (Emerald)
+   Calm, contained breathing glow
+   ──────────────────────────────────────────────────────────── */
+.academic-level--rookie {
+  --level-color: rgb(49, 137, 99);
+  animation: rookie-breathe 3s ease-in-out infinite;
+}
+
+@keyframes rookie-breathe {
+  0%, 100% {
+    filter: drop-shadow(0 0 1px var(--level-color));
+  }
+  50% {
+    filter: drop-shadow(0 0 3px var(--level-color));
+  }
+}
+
+/* ────────────────────────────────────────────────────────────
+   TIER 2: VIPER — "The Strike" (Rose)
+   Subtle sway + scale pulse
+   ──────────────────────────────────────────────────────────── */
+.academic-level--viper {
+  --level-color: rgba(244, 63, 94, 0.82);
+  animation: viper-motion 2.5s ease-in-out infinite;
+}
+
+@keyframes viper-motion {
+  0%, 100% {
+    transform: translateX(0) scale(1);
+    filter: drop-shadow(0 0 1px var(--level-color));
+  }
+  25% {
+    transform: translateX(0.5px) scale(1.02);
+  }
+  50% {
+    transform: translateX(0) scale(1);
+    filter: drop-shadow(0 0 3px var(--level-color));
+  }
+  75% {
+    transform: translateX(-0.5px) scale(1.02);
+  }
+}
+
+/* ────────────────────────────────────────────────────────────
+   TIER 3: WOLF — "The Howl" (Amber/Orange)
+   Tight heartbeat glow with dual-color depth
+   ──────────────────────────────────────────────────────────── */
+.academic-level--wolf {
+  --level-color: rgba(245, 158, 11, 0.9);
+  --level-color-orange: rgba(249, 115, 22, 0.75);
+  animation: wolf-heartbeat 1.8s ease-in-out infinite;
+}
+
+@keyframes wolf-heartbeat {
+  0%, 100% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 1px var(--level-color)) drop-shadow(0 0 2px var(--level-color-orange));
+  }
+  15% {
+    transform: scale(1.06);
+    filter: drop-shadow(0 0 2px var(--level-color)) drop-shadow(0 0 3px var(--level-color-orange));
+  }
+  30% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 1px var(--level-color)) drop-shadow(0 0 2px var(--level-color-orange));
+  }
+  45% {
+    transform: scale(1.06);
+    filter: drop-shadow(0 0 2px var(--level-color)) drop-shadow(0 0 3px var(--level-color-orange));
+  }
+  60% {
+    transform: scale(1);
+  }
+}
+
+/* ────────────────────────────────────────────────────────────
+   TIER 4: DRAGON — "The Inferno" (Sky/Cyan/White)
+   Rapid flickering multi-color flame, tight but intense
+   ──────────────────────────────────────────────────────────── */
+.academic-level--dragon {
+  --level-color: rgba(56, 189, 248, 0.9);
+  --level-color-cyan: rgba(34, 211, 238, 0.85);
+  --level-color-core: rgba(255, 255, 255, 0.6);
+  animation: 
+    dragon-wobble 2.4s ease-in-out infinite,
+    dragon-flame 0.8s ease-in-out infinite alternate;
+}
+
+@keyframes dragon-wobble {
+  0%, 100% { transform: rotate(-2deg); }
+  50% { transform: rotate(2deg); }
+}
+
+@keyframes dragon-flame {
+  0% {
+    filter: drop-shadow(0 0 1px var(--level-color)) drop-shadow(0 0 2px var(--level-color-cyan));
+  }
+  100% {
+    filter: drop-shadow(0 0 1px var(--level-color-core)) drop-shadow(0 0 2px var(--level-color)) drop-shadow(0 0 3px var(--level-color-cyan));
+  }
+}
+
+/* ────────────────────────────────────────────────────────────
+   TIER 5: IMMORTAL — "The Storm" (Violet/Fuchsia/White)
+   Dark, heavy, multi-layered cosmic thrum
+   ──────────────────────────────────────────────────────────── */
+.academic-level--immortal {
+  --level-color: rgba(139, 92, 246, 0.95);
+  --level-color-fuchsia: rgba(217, 70, 239, 0.85);
+  --level-color-core: rgba(255, 255, 255, 0.7);
+  animation: 
+    immortal-breathe 4s ease-in-out infinite,
+    immortal-thrum 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes immortal-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.04); }
+}
+
+@keyframes immortal-thrum {
+  0% {
+    filter: drop-shadow(0 0 1px var(--level-color)) drop-shadow(0 0 2px var(--level-color-fuchsia));
+  }
+  100% {
+    filter: drop-shadow(0 0 1px var(--level-color-core)) drop-shadow(0 0 2px var(--level-color)) drop-shadow(0 0 3px var(--level-color-fuchsia));
+  }
+}
+
+/* ────────────────────────────────────────────────────────────
+   ACCESSIBILITY: Reduced Motion
+   ──────────────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .academic-level--rookie,
+  .academic-level--viper,
+  .academic-level--wolf,
+  .academic-level--dragon,
+  .academic-level--immortal {
+    animation: none !important;
+    filter: drop-shadow(0 0 2px var(--level-color, rgba(255,255,255,0.5))) !important;
+  }
+}
+/* ────────────────────────────────────────────────────────────
+   ACCESSIBILITY: Reduced Motion
+   Falls back to a static glow for all tiers.
+   ──────────────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+
+    .academic-level--rookie,
+    .academic-level--viper,
+    .academic-level--wolf,
+    .academic-level--dragon,
+    .academic-level--immortal {
+        animation: none !important;
+        filter: drop-shadow(0 0 4px var(--level-color, rgba(255, 255, 255, 0.5))) !important;
+    }
+
+    .academic-level--rookie::before,
+    .academic-level--rookie::after,
+    .academic-level--viper::before,
+    .academic-level--viper::after,
+    .academic-level--wolf::before,
+    .academic-level--wolf::after,
+    .academic-level--dragon::before,
+    .academic-level--dragon::after,
+    .academic-level--immortal::before,
+    .academic-level--immortal::after {
+        animation: none !important;
+        display: none !important;
+    }
 }
 
 .academic-level-card-max {
@@ -1659,72 +1853,86 @@ select option {
 
 /* ---------- Social section (additive) ---------- */
 .social-btn-primary {
-  @apply inline-flex items-center justify-center gap-2 rounded-xl
-  bg-gradient-to-r from-sky-500 to-indigo-500 px-4 py-2.5
-  text-sm font-semibold text-white
-  shadow-[0_4px_14px_rgba(56,189,248,.25)]
-  transition-all duration-150
-  hover:from-sky-400 hover:to-indigo-400
-  hover:shadow-[0_6px_20px_rgba(56,189,248,.4)]
-  focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300
-  disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-500 px-4 py-2.5 text-sm font-semibold text-white transition-all duration-150 hover:from-sky-400 hover:to-indigo-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300 disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none;
+    box-shadow: 0 4px 14px rgba(56, 189, 248, 0.25);
 }
+
+.social-btn-primary:hover {
+    box-shadow: 0 6px 20px rgba(56, 189, 248, 0.4);
+}
+
 .social-btn-success {
-  @apply inline-flex items-center justify-center gap-2 rounded-xl
-  bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2.5
-  text-sm font-semibold text-white
-  shadow-[0_4px_14px_rgba(16,185,129,.22)]
-  transition-all duration-150
-  hover:from-emerald-400 hover:to-teal-400
-  hover:shadow-[0_6px_20px_rgba(16,185,129,.38)]
-  focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300
-  disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2.5 text-sm font-semibold text-white transition-all duration-150 hover:from-emerald-400 hover:to-teal-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300 disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none;
+    box-shadow: 0 4px 14px rgba(16, 185, 129, 0.22);
 }
+
+.social-btn-success:hover {
+    box-shadow: 0 6px 20px rgba(16, 185, 129, 0.38);
+}
+
 .social-btn-danger {
-  @apply inline-flex items-center justify-center gap-2 rounded-xl
-  border border-rose-500/40 bg-rose-500/10 px-4 py-2
-  text-sm font-semibold text-rose-200
-  transition-all duration-150
-  hover:bg-rose-500/20 hover:text-rose-100
-  focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300
-  disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-sm font-semibold text-rose-200 transition-all duration-150 hover:bg-rose-500/20 hover:text-rose-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 disabled:opacity-50 disabled:cursor-not-allowed;
 }
+
 .social-btn-ghost {
-  @apply inline-flex items-center justify-center gap-2 rounded-xl
-  border border-white/10 bg-white/[.03] px-4 py-2
-  text-sm font-semibold text-zinc-300
-  transition-all duration-150
-  hover:border-white/20 hover:bg-white/[.06] hover:text-white
-  focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-300
-  disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[.03] px-4 py-2 text-sm font-semibold text-zinc-300 transition-all duration-150 hover:border-white/20 hover:bg-white/[.06] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-300 disabled:opacity-50 disabled:cursor-not-allowed;
 }
+
 .social-chip {
-  @apply inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5
-  text-[11px] font-semibold leading-5;
+    @apply inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold leading-5;
 }
-.social-chip-amber   { @apply border-amber-500/30 bg-amber-500/15 text-amber-300; }
-.social-chip-emerald { @apply border-emerald-500/30 bg-emerald-500/15 text-emerald-300; }
-.social-chip-sky     { @apply border-sky-500/30 bg-sky-500/15 text-sky-300; }
-.social-chip-violet  { @apply border-violet-500/30 bg-violet-500/15 text-violet-300; }
-.social-chip-rose    { @apply border-rose-500/30 bg-rose-500/15 text-rose-300; }
+
+.social-chip-amber {
+    @apply border-amber-500/30 bg-amber-500/15 text-amber-300;
+}
+
+.social-chip-emerald {
+    @apply border-emerald-500/30 bg-emerald-500/15 text-emerald-300;
+}
+
+.social-chip-sky {
+    @apply border-sky-500/30 bg-sky-500/15 text-sky-300;
+}
+
+.social-chip-violet {
+    @apply border-violet-500/30 bg-violet-500/15 text-violet-300;
+}
+
+.social-chip-rose {
+    @apply border-rose-500/30 bg-rose-500/15 text-rose-300;
+}
+
 .social-row {
-  @apply flex items-center gap-3 rounded-xl px-3 py-2.5
-  transition-colors duration-150 cursor-pointer;
+    @apply flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors duration-150 cursor-pointer;
 }
-.social-row:hover { @apply bg-white/[.04]; }
+
+.social-row:hover {
+    @apply bg-white/[.04];
+}
+
 .social-row-active {
-  @apply bg-sky-500/[.08]
-  shadow-[inset_3px_0_0_0_rgb(56_189_248_/_0.85)];
+    @apply bg-sky-500/[.08] shadow-[inset_3px_0_0_0_rgb(56_189_248_/_0.85)];
 }
+
 .social-tab {
-  @apply relative flex-1 rounded-lg px-2 py-2 text-xs font-semibold
-  transition-all duration-150
-  focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2;
+    @apply relative flex-1 rounded-lg px-2 py-2 text-xs font-semibold transition-all duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2;
 }
-.social-tab-active-chat          { @apply bg-sky-500/15 text-sky-200 shadow-[inset_0_-2px_0_0_rgb(56_189_248)]; }
-.social-tab-active-requests      { @apply bg-violet-500/15 text-violet-200 shadow-[inset_0_-2px_0_0_rgb(167_139_250)]; }
-.social-tab-active-friends       { @apply bg-emerald-500/15 text-emerald-200 shadow-[inset_0_-2px_0_0_rgb(52_211_153)]; }
-.social-tab-active-notifications { @apply bg-amber-500/15 text-amber-200 shadow-[inset_0_-2px_0_0_rgb(251_191_36)]; }
+
+.social-tab-active-chat {
+    @apply bg-sky-500/15 text-sky-200 shadow-[inset_0_-2px_0_0_rgb(56_189_248)];
+}
+
+.social-tab-active-requests {
+    @apply bg-violet-500/15 text-violet-200 shadow-[inset_0_-2px_0_0_rgb(167_139_250)];
+}
+
+.social-tab-active-friends {
+    @apply bg-emerald-500/15 text-emerald-200 shadow-[inset_0_-2px_0_0_rgb(52_211_153)];
+}
+
+.social-tab-active-notifications {
+    @apply bg-amber-500/15 text-amber-200 shadow-[inset_0_-2px_0_0_rgb(251_191_36)];
+}
 
 /* ══════════════════════════════════════════════════════════════════
    CHUNK 0 — Mobile-first responsive layer (additive only)

@@ -5,7 +5,7 @@ export default function robots() {
             {
                 userAgent: "*",
                 allow: [
-                    "/",
+                    // "/",   ← remove this line
                     "/features",
                     "/academy",
                     "/notes",

@@ -6,12 +6,6 @@ export default function sitemap() {
     // Public pages that should be indexed
     const publicPages = [
         {
-            url: baseUrl,
-            lastModified: now,
-            changeFrequency: "weekly",
-            priority: 1.0
-        },
-        {
             url: `${baseUrl}/features`,
             lastModified: now,
             changeFrequency: "weekly",

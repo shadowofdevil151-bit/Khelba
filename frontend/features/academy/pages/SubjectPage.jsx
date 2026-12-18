@@ -66,44 +66,33 @@ function normalizeChapterProgress(row, contentType) {
   };
 }
 
+// features/academy/pages/SubjectPage.jsx
+
+// ... (keep all your imports exactly as they are)
+
 export default function SubjectPage() {
   const { subject } = useParams();
   const router = useRouter();
-  const searchParams = useSearchParams(); // ✅ ADD THIS LINE
+  const searchParams = useSearchParams();
   const { user } = useAuth();
   const isGuest = !user;
   const requireAuth = useRequireAuth();
   const { getSubjectReport, getCatalogStats, invalidateAcademic, resumeVersion, cache } = useAnalytics();
+
   const level = user?.profile?.education_level || "HSC";
   const profileStream = user?.profile?.education_stream || "SCIENCE";
 
-  // ✅ ADD THESE TWO LINES
   const urlStream = searchParams.get("stream")?.toUpperCase();
   const activeStream = urlStream || profileStream;
 
   const [contentType, setContentType] = useState("mcq");
+
   const papers = useMemo(() => {
     const getPapers = contentType === "cq" ? cqPapersForLevelSubject : mcqPapersForLevelSubject;
-    return getPapers(subject, level, activeStream); // ✅ CHANGE: was profileStream
-  }, [subject, level, activeStream, contentType]); // ✅ CHANGE: was profileStream
+    return getPapers(subject, level, activeStream);
+  }, [subject, level, activeStream, contentType]);
 
-  // ... (keep other state variables like selectedPaper, stream, etc.) ...
-
-  useEffect(() => {
-    const query = new URLSearchParams(window.location.search);
-    const queryType = query.get("type");
-    const lockedType = queryType === "cq" ? "cq" : "mcq";
-    setContentType(lockedType);
-    const queryPaper = Number(query.get("paper"));
-    const initialPaper = papers.find((paper) => paper.paper === queryPaper)
-      || papers.find((paper) => paper.paper === routePaper)
-      || papers[0];
-    setSelectedPaper(initialPaper?.paper ?? null);
-    const queryStream = query.get("stream")?.toUpperCase();
-    setStream(educationStreams.find((item) => item.value === queryStream)?.value || activeStream); // ✅ CHANGE: was profileStream
-    setSelectedSection("poem");
-  }, [papers, activeStream, routePaper, subject]); // ✅ CHANGE: was profileStream
-
+  // ✅ FIX: Move ALL useState hooks and routePaper declaration HERE, before the useEffect
   const [selectedPaper, setSelectedPaper] = useState(null);
   const [stream, setStream] = useState(profileStream);
   const [selectedSection, setSelectedSection] = useState("poem");
@@ -116,11 +105,33 @@ export default function SubjectPage() {
   const [resettingChapter, setResettingChapter] = useState(null);
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState("");
+
   const routePaper = papers.find((paper) => paper.shortCode === subject)?.paper;
+
+  // ✅ Now it is safe to use routePaper and the state setters in this useEffect
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const queryType = query.get("type");
+    const lockedType = queryType === "cq" ? "cq" : "mcq";
+    setContentType(lockedType);
+
+    const queryPaper = Number(query.get("paper"));
+    const initialPaper = papers.find((paper) => paper.paper === queryPaper)
+      || papers.find((paper) => paper.paper === routePaper)
+      || papers[0];
+
+    setSelectedPaper(initialPaper?.paper ?? null);
+
+    const queryStream = query.get("stream")?.toUpperCase();
+    setStream(educationStreams.find((item) => item.value === queryStream)?.value || activeStream);
+    setSelectedSection("poem");
+  }, [papers, activeStream, routePaper, subject]);
+
   const activePaper = papers.find((paper) => paper.paper === selectedPaper)
     || papers.find((paper) => paper.paper === routePaper)
     || papers[0];
 
+  // ... (keep the rest of the component exactly as it was)
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
     const queryType = query.get("type");

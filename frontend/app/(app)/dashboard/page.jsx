@@ -3,9 +3,9 @@ import DashboardPage from "@/features/dashboard/pages/DashboardPage";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "ড্যাশবোর্ড — আপনার অগ্রগতি | Khelba",
+  title: { absolute: "Khelba — ড্যাশবোর্ড, একাডেমি ও ব্যাটল" },
   description:
-    "SSC ও HSC শিক্ষার্থীদের ব্যাটল রেটিং, গ্লোবাল র‍্যাঙ্ক, পড়ার স্ট্রিক এবং একাডেমিক অগ্রগতি এক নজরে দেখুন — Khelba ড্যাশবোর্ড।",
+    "SSC ও HSC শিক্ষার্থীদের জন্য MCQ ও CQ অনুশীলন, অধ্যায়ভিত্তিক নোট এবং শিক্ষামূলক ব্যাটল — সব এক জায়গায়। আপনার অগ্রগতি ট্র্যাক করুন।",
   alternates: { canonical: "/dashboard" },
   robots: {
     index: true,

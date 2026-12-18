@@ -30,45 +30,6 @@ export default function RuleBookButton() {
                 <span className="text-base drop-shadow-[0_0_8px_rgba(245,158,11,0.7)] animate-[rulebook-scroll-wiggle_2.2s_ease-in-out_infinite]">📜</span>
                 <span className="drop-shadow-[0_0_6px_rgba(245,158,11,0.5)]">Open the RuleBook</span>
             </span>
-
-            {/* Removed: 🔥 Animated flame wave (shimmer sweep / lightrays) */}
-            {/* Removed: Dangerous shimmer on hover */}
-
-            <style>{`
-        @keyframes rulebook-ember-1 {
-          0% { opacity: 0; transform: translate(-50%, 0) scale(0.5); }
-          20% { opacity: 1; }
-          100% { opacity: 0; transform: translate(-50%, -30px) scale(1.3); }
-        }
-        @keyframes rulebook-ember-2 {
-          0% { opacity: 0; transform: translate(-50%, 0) scale(0.5); }
-          25% { opacity: 1; }
-          100% { opacity: 0; transform: translate(-50%, -40px) scale(1.4); }
-        }
-        @keyframes rulebook-ember-3 {
-          0% { opacity: 0; transform: translate(-50%, 0) scale(0.5); }
-          20% { opacity: 1; }
-          100% { opacity: 0; transform: translate(-50%, -28px) scale(1.2); }
-        }
-        @keyframes rulebook-corner-pulse {
-          0%, 100% { opacity: 0.6; }
-          50% { opacity: 1; }
-        }
-        @keyframes rulebook-core-pulse {
-          0%, 100% { transform: scale(1); box-shadow: 0 0 12px rgba(245,158,11,0.9); }
-          50% { transform: scale(1.15); box-shadow: 0 0 18px rgba(245,158,11,1); }
-        }
-        @keyframes rulebook-scroll-wiggle {
-          0%, 100% { transform: rotate(-4deg); }
-          50% { transform: rotate(4deg); }
-        }
-        @media (prefers-reduced-motion: reduce) {
-          .group span[aria-hidden="true"],
-          .group div[aria-hidden="true"] {
-            animation: none !important;
-          }
-        }
-      `}</style>
         </Link>
     );
 }

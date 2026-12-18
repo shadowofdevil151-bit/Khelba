@@ -18,7 +18,6 @@ export const tokenStore = {
 
 const parse = async (response) => {
   const body = await response.json().catch(() => ({}));
-
   if (!response.ok) {
     const error = new Error(
       body?.data?.message ||
@@ -29,7 +28,6 @@ const parse = async (response) => {
     error.body = body;
     throw error;
   }
-
   return body;
 };
 
@@ -46,7 +44,6 @@ async function fetchWithTimeout(url, options) {
   let timedOut = false;
 
   const abortFromCaller = () => controller.abort();
-
   if (externalSignal?.aborted) controller.abort();
   else externalSignal?.addEventListener("abort", abortFromCaller, { once: true });
 
@@ -66,7 +63,6 @@ async function fetchWithTimeout(url, options) {
       timeoutError.name = "TimeoutError";
       throw timeoutError;
     }
-
     throw error;
   } finally {
     clearTimeout(timeout);
@@ -80,7 +76,6 @@ async function fetchWithRetry(url, options) {
 
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     let response;
-
     try {
       response = await fetchWithTimeout(url, options);
     } catch (error) {
@@ -92,7 +87,6 @@ async function fetchWithRetry(url, options) {
       ) {
         throw error;
       }
-
       await wait(250 * (attempt + 1) + Math.random() * 150);
       continue;
     }
@@ -100,32 +94,26 @@ async function fetchWithRetry(url, options) {
     if (!transientStatuses.has(response.status) || attempt === maxAttempts - 1) {
       return response;
     }
-
     await wait(250 * (attempt + 1) + Math.random() * 150);
   }
-
   throw new Error("Request could not be completed.");
 }
 
 let refreshing = null;
-
 const refresh = async () => {
   if (!refreshing) {
     refreshing = (async () => {
       const maxAttempts = 3;
-
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         try {
           const response = await fetchWithTimeout(`${API_BASE}/auth/refresh`, {
             method: "POST",
             credentials: "include"
           });
-
           if (refreshRetryableStatus(response.status) && attempt < maxAttempts - 1) {
             await wait(300 * (attempt + 1));
             continue;
           }
-
           const body = await parse(response);
           tokenStore.set(body.data?.accessToken);
           return body.data;
@@ -134,20 +122,20 @@ const refresh = async () => {
           await wait(300 * (attempt + 1));
         }
       }
-
       throw new Error("Session could not be restored.");
     })().finally(() => {
       refreshing = null;
     });
   }
-
   return refreshing;
 };
 
 async function requestApi(path, options = {}, retry = true) {
   const headers = new Headers(options.headers || {});
 
-  if (!(options.body instanceof FormData)) {
+  // ✅ FIX: Only set Content-Type if a body actually exists
+  const hasBody = options.body !== undefined && options.body !== null;
+  if (hasBody && !(options.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
   }
 
@@ -162,12 +150,28 @@ async function requestApi(path, options = {}, retry = true) {
   });
 
   if (response.status === 401 && retry && !path.startsWith("/auth/")) {
+    // ✅ OPTIMIZATION: Skip /refresh if we already know this tab has no session
+    const knownGuest = typeof window !== 'undefined' && sessionStorage.getItem('auth:known-guest') === '1';
+    if (knownGuest) {
+      tokenStore.clear();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("auth:session-invalid"));
+      }
+      const error = new Error("Session could not be restored.");
+      error.status = 401;
+      throw error;
+    }
+
     try {
       await refresh();
       return requestApi(path, options, false);
     } catch (refreshError) {
       if (refreshError.status === 401) {
         tokenStore.clear();
+        // ✅ Mark as known guest to prevent future refresh chains in this tab
+        if (typeof window !== 'undefined') {
+          sessionStorage.setItem('auth:known-guest', '1');
+        }
         if (typeof window !== "undefined") {
           window.dispatchEvent(new Event("auth:session-invalid"));
         }
@@ -198,7 +202,6 @@ export async function api(
   retry = true
 ) {
   const legacyRetryMode = typeof cacheOptionsOrRetry === "boolean";
-
   const cacheOptions = legacyRetryMode ? {} : cacheOptionsOrRetry || {};
   const allowRetry = legacyRetryMode ? cacheOptionsOrRetry : retry;
 

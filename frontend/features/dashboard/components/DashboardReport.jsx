@@ -21,7 +21,7 @@ function BattleMetric({ icon: Icon, label, value, detail, accent, progress = nul
         },
         violet: {
             card: "border-violet-400/25 bg-gradient-to-br from-violet-500/[.15] via-violet-400/[.08] to-white/[.02]",
-            icon: "border-violet-400/30 bg-gradient-to-br from-violet-400/20 to-fuchsia-400/10 text-violet-200 shadow-[0_0_12px_rgba(167,139,250,.25)]",
+            icon: "border-violet-300/25 bg-gradient-to-br from-violet-400/20 to-fuchsia-400/10 text-violet-200 shadow-[0_0_12px_rgba(167,139,250,.25)]",
             value: "bg-gradient-to-br from-violet-200 to-fuchsia-100 bg-clip-text text-transparent",
             bar: "from-violet-400 via-fuchsia-300 to-purple-400",
             glow: "bg-violet-400/20"
@@ -43,11 +43,11 @@ function BattleMetric({ icon: Icon, label, value, detail, accent, progress = nul
             </div>
 
             <div className={`relative mt-1.5 text-lg font-black leading-none tabular-nums sm:mt-2 sm:text-2xl ${tone.value}`}>
-                {loading ? "…" : value}
+                {loading ? "0" : value}
             </div>
 
             <p className="relative mt-1 min-h-6 break-words text-[9px] leading-tight text-white/50 sm:text-[10px]">
-                {loading ? "লোড হচ্ছে…" : detail}
+                {loading ? "0" : detail}
             </p>
 
             {progress !== null && (
@@ -71,6 +71,7 @@ function BattleMetric({ icon: Icon, label, value, detail, accent, progress = nul
 
 export default function DashboardReport({ leaderboard = [], mine = null, profileStats = null, comparisonLoading = false, comparisonError = false, retryComparison }) {
     const { user } = useAuth();
+    const isGuest = !user;
     const usingProfileStats = !mine?.battleStats && Boolean(profileStats);
     const battleStats = mine?.battleStats || (profileStats ? {
         totalBattles: profileStats.total_battles,
@@ -107,14 +108,27 @@ export default function DashboardReport({ leaderboard = [], mine = null, profile
         isMine: String(entry.userId) === mineId
     }));
 
-    if (mine && !topContainsMine) {
-        comparisons.push({
-            id: mineId || "mine",
-            label: "আপনি",
-            user,
-            score: Number(mine.battleScore) || 0,
-            isMine: true
-        });
+    // ✅ FIX: Always add the user's bar if they aren't in the top 3.
+    // If the API returns `mine: null` for a logged-in user (e.g. 0 battles), 
+    // we still render their bar with 0 points instead of hiding it.
+    if (!topContainsMine) {
+        if (user) {
+            comparisons.push({
+                id: mineId || "mine",
+                label: "আপনি",
+                user,
+                score: Number(mine?.battleScore) || 0,
+                isMine: true
+            });
+        } else {
+            comparisons.push({
+                id: "guest-you",
+                label: "আপনি",
+                user: null,
+                score: 0,
+                isMine: true
+            });
+        }
     }
 
     const maxScore = Math.max(1, ...comparisons.map((entry) => entry.score));
@@ -136,7 +150,7 @@ export default function DashboardReport({ leaderboard = [], mine = null, profile
                 <BattleMetric
                     icon={Swords}
                     label="ম্যাচ"
-                    value={hasBattleStats ? formatBanglaNumber(totalBattles) : "—"}
+                    value={hasBattleStats ? formatBanglaNumber(totalBattles) : "0"}
                     detail={totalBattles
                         ? `${formatBanglaNumber(wins)} জয় · ${formatBanglaNumber(losses)} হার`
                         : "মোট ব্যাটল"}
@@ -146,23 +160,23 @@ export default function DashboardReport({ leaderboard = [], mine = null, profile
                 <BattleMetric
                     icon={Trophy}
                     label="জয়ের হার"
-                    value={winRate === null ? "—" : `${formatBanglaNumber(winRate)}%`}
+                    value={winRate === null ? "0%" : `${formatBanglaNumber(winRate)}%`}
                     detail={totalBattles ? "মোট ম্যাচের মধ্যে জয়" : "ম্যাচের মধ্যে জয়"}
                     accent="emerald"
-                    progress={winRate}
+                    progress={winRate || 0}
                     loading={analyticsLoading}
                 />
                 <BattleMetric
                     icon={Target}
                     label="সঠিকতা"
-                    value={answerAccuracy === null ? "—" : `${formatBanglaNumber(answerAccuracy)}%`}
+                    value={answerAccuracy === null ? "0%" : `${formatBanglaNumber(answerAccuracy)}%`}
                     detail={answeredQuestions
                         ? `${formatBanglaNumber(correctAnswers)} / ${formatBanglaNumber(answeredQuestions)} সঠিক`
                         : usingProfileStats && totalBattles
                             ? "ব্যাটলে সঠিক উত্তর"
                             : "সঠিক উত্তর"}
                     accent="violet"
-                    progress={answerAccuracy}
+                    progress={answerAccuracy || 0}
                     loading={analyticsLoading}
                 />
             </div>
@@ -216,6 +230,7 @@ export default function DashboardReport({ leaderboard = [], mine = null, profile
                                     style={{ gridTemplateColumns: `repeat(${comparisons.length}, minmax(0, 1fr))` }}
                                 >
                                     {comparisons.map((entry, index) => {
+                                        // ✅ 0-point users get a visible 4% stub — the bar never disappears.
                                         const height = Math.max(4, (entry.score / maxScore) * 100);
                                         return (
                                             <div

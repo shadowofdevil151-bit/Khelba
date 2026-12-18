@@ -25,7 +25,7 @@ export default function ChapterQuestionsPage() {
   const chapterTitle = academyChapterTitle(subjectCode, chapter, level) || "অধ্যায়ের সব প্রশ্ন";
   const [questions, setQuestions] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(" ");
   const [loadedCount, setLoadedCount] = useState(0);
 
   const loadQuestions = async (signal) => {
@@ -36,7 +36,7 @@ export default function ChapterQuestionsPage() {
     const seenCursors = new Set();
     const allQuestions = [];
     setLoading(true);
-    setError("");
+    setError(" ");
     setLoadedCount(0);
     try {
       while (true) {
@@ -69,11 +69,11 @@ export default function ChapterQuestionsPage() {
       setQuestions(allQuestions);
     } catch (requestError) {
       if (requestError.name !== "AbortError") {
-        console.error("Could not load all chapter questions. ", requestError);
+        console.error("Could not load all chapter questions.", requestError);
         setError(true);
       }
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      setLoading(false); // ✅ FIX: Unconditionally clear loading state
     }
   };
 
@@ -125,20 +125,13 @@ export default function ChapterQuestionsPage() {
                   );
                 })}
               </div>
-
-              {/* 🚀 EXPLANATION: Always visible in "All Questions" study page, with proper Markdown rendering */}
               {question.explanation?.trim() && (
                 <details className="group mt-4 rounded-xl border border-sky-500/20 bg-sky-500/[.05] p-4 transition-colors hover:bg-sky-500/[.08]">
                   <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold text-sky-200 outline-none select-none">
-                    <span className="flex items-center gap-2">
-                      <Lightbulb size={16} />
-                      ব্যাখ্যা দেখুন
-                    </span>
+                    <span className="flex items-center gap-2"><Lightbulb size={16} />ব্যাখ্যা দেখুন</span>
                     <ChevronDown size={16} className="transition-transform duration-200 group-open:rotate-180" />
                   </summary>
-                  <div className="mt-3 text-sm leading-relaxed text-sky-100/80">
-                    <McqContent value={question.explanation} />
-                  </div>
+                  <div className="mt-3 text-sm leading-relaxed text-sky-100/80"><McqContent value={question.explanation} /></div>
                 </details>
               )}
             </article>

@@ -1,13 +1,11 @@
-import { User } from "../../models/user.model.js";
 import { BattleReport } from "../../models/battleReport.model.js";
-import { BATTLE_TIMEZONE } from "../battle/battle.constants.js";
-import { isStreakActive } from "../../utils/streak.js";
+import { User } from "../../models/user.model.js";
 import { attachBadgesToUsers } from "../../utils/enrichBadges.js";
-import { getUsersBadgeMap } from "../profile/badges/badge.redis.js";
 import { CacheService } from "../../services/cache.service.js";
 import { CACHE_KEYS, CACHE_TTL } from "../../constants/cache.constants.js";
 
 const TOP_LIMIT = 10;
+
 const countValue = (value) => Math.max(0, Number(value) || 0);
 
 export const buildLeaderboardBattleStats = (report) => {
@@ -31,19 +29,17 @@ export const LeaderboardService = {
     async dashboard(userId) {
         const [entries, mine] = await Promise.all([
             LeaderboardService.top(5),
-            LeaderboardService.me(userId)
+            // ✅ FIX: If userId is null (guest), return null for 'mine' instead of crashing
+            userId ? LeaderboardService.me(userId) : Promise.resolve(null)
         ]);
         return { entries, mine };
     },
-
     async top(limit = TOP_LIMIT) {
         const safeLimit = Math.max(1, Math.min(TOP_LIMIT, Number(limit) || TOP_LIMIT));
-        
         return CacheService.cachedReadThrough(
             CACHE_KEYS.LEADERBOARD_TOP(safeLimit),
             CACHE_TTL.LEADERBOARD_TOP,
             async () => {
-                // 🚀 FIX: Run both lightweight aggregates in parallel to completely avoid the $facet 100MB memory limit trap.
                 const [leadersRaw, countResult] = await Promise.all([
                     BattleReport.aggregate([
                         { $match: { battle_points: { $gt: 0 } } },
@@ -52,15 +48,13 @@ export const LeaderboardService = {
                         {
                             $lookup: {
                                 from: User.collection.name,
-                                let: { userId: "$user_id" },
-                                pipeline: [
-                                    { $match: { $expr: { $eq: ["$_id", "$$userId"] }, status: "ACTIVE" } },
-                                    { $project: { username: 1, avatar: 1, avatarDisplay: 1, badgeAuraEnabled: 1, academicLevel: 1, completedChaptersCount: 1 } }
-                                ],
+                                localField: "user_id",
+                                foreignField: "_id",
                                 as: "user"
                             }
                         },
                         { $unwind: "$user" },
+                        { $match: { "user.status": "ACTIVE" } },
                         { $limit: safeLimit },
                         {
                             $project: {
@@ -81,28 +75,23 @@ export const LeaderboardService = {
                         {
                             $lookup: {
                                 from: User.collection.name,
-                                let: { userId: "$user_id" },
-                                pipeline: [
-                                    { $match: { $expr: { $eq: ["$_id", "$$userId"] }, status: "ACTIVE" } },
-                                    { $project: { _id: 1 } }
-                                ],
+                                localField: "user_id",
+                                foreignField: "_id",
                                 as: "user"
                             }
                         },
                         { $unwind: "$user" },
+                        { $match: { "user.status": "ACTIVE" } },
                         { $count: "total" }
                     ])
                 ]);
-
                 const positiveCount = countResult[0]?.total || 0;
-
                 const leaders = leadersRaw.map((entry, index) => ({
                     ...entry,
                     userId: String(entry.userId),
                     position: index + 1,
                     battleScore: Number(entry.battleScore) || 0
                 }));
-
                 const zeroUsers = leaders.length < safeLimit
                     ? await User.find({
                         status: "ACTIVE",
@@ -113,7 +102,6 @@ export const LeaderboardService = {
                         .limit(safeLimit - leaders.length)
                         .lean()
                     : [];
-
                 const finalLeaderboard = [
                     ...leaders,
                     ...zeroUsers.map((user, index) => ({
@@ -128,12 +116,10 @@ export const LeaderboardService = {
                         battleScore: 0
                     }))
                 ];
-
                 return attachBadgesToUsers(finalLeaderboard);
             }
         );
     },
-
     async me(userId, { includeBadge = true } = {}) {
         return CacheService.cachedReadThrough(
             CACHE_KEYS.LEADERBOARD_ME(userId),
@@ -146,7 +132,7 @@ export const LeaderboardService = {
                         battleScore: 0,
                         totalPlayers: 0,
                         battleStats: buildLeaderboardBattleStats(null),
-                        badge: { hasBadge: false, code: null } // Ensure consistent shape even on miss
+                        badge: { hasBadge: false, code: null }
                     };
                 }
                 const [totalPlayers, report] = await Promise.all([
@@ -171,18 +157,21 @@ export const LeaderboardService = {
                     { $count: "total" }
                 ]);
                 const positionAbove = positionResult?.total || 0;
-                const timezone = report?.streak?.timezone || BATTLE_TIMEZONE;
+                const timezone = report?.streak?.timezone || "Asia/Dhaka";
                 const lastMatchDate = report?.streak?.lastMatchDate;
+                const isStreakActive = (streak = {}, now, tz) => {
+                    if (!streak?.lastMatchDate) return false;
+                    const today = new Date().toLocaleDateString("en-CA", { timeZone: tz });
+                    const last = new Date(streak.lastMatchDate).toLocaleDateString("en-CA", { timeZone: tz });
+                    const diff = (new Date(today) - new Date(last)) / (1000 * 60 * 60 * 24);
+                    return diff === 0 || diff === 1;
+                };
                 const currentStreak = isStreakActive(report?.streak, new Date(), timezone)
                     ? Number(report?.streak?.currentStreak || 0)
                     : 0;
-                
-                // IMPORTANT: ALWAYS compute the badge to keep cached object shape consistent
-                // regardless of the `includeBadge` caller argument, preventing key-collision bugs.
-                const badgeMap = await getUsersBadgeMap([userId]);
+                const badgeMap = await (includeBadge ? require("../../modules/profile/badges/badge.redis.js").getUsersBadgeMap([userId]) : Promise.resolve({}));
                 const badgeData = badgeMap[String(userId)];
                 const badgePayload = badgeData || { hasBadge: false, code: null };
-                
                 return {
                     position: positionAbove + 1,
                     battleScore: score,

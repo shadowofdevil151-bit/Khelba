@@ -12,14 +12,17 @@ import { trackChapterTransition, isChapterFullyCompleted } from "./academic.prog
 
 const UNCLASSIFIED_TOPIC_ID = "unclassified";
 const UNCLASSIFIED_TOPIC_NAME = "Unclassified";
+
 const questionProjection = [
     "_id", "board", "college", "year", "question_number", "context", "question",
     "options", "sub_statements", "sub_question", "has_image", "image",
     "subject_code", "chapter", "explanation"
 ].join(" ");
+
 const questionProjectionObject = Object.fromEntries(
     questionProjection.split(" ").map((field) => [field, 1])
 );
+
 const cqQuestionProjection = [
     "_id", "board", "college", "year", "question_number", "context",
     "questions", "has_image", "image", "subject_code", "chapter",
@@ -27,8 +30,8 @@ const cqQuestionProjection = [
     "practice_pattern_id", "practice_pattern_label",
     "frequency_rank", "frequency_count"
 ].join(" ");
-const roundPercent = (value) => Math.round(value * 100) / 100;
 
+const roundPercent = (value) => Math.round(value * 100) / 100;
 const safeDel = async (k) => { try { await CacheService.del(k); } catch { } };
 const getScopeHash = (subjectCode) => crypto.createHash("sha256").update(subjectCode).digest("hex").slice(0, 16);
 
@@ -140,7 +143,6 @@ export const buildMcqAnswerUpdates = ({ userId, subjectCode, chapter, results })
     const correctResults = results.filter((result) => result.correct);
     const incorrectResults = results.filter((result) => !result.correct);
     const updates = [];
-
     if (correctResults.length) {
         const questionIds = correctResults.map(({ question_id }) => new mongoose.Types.ObjectId(question_id));
         const unsetWrongAnswers = Object.fromEntries(correctResults.map(({ question_id }) => [
@@ -160,7 +162,6 @@ export const buildMcqAnswerUpdates = ({ userId, subjectCode, chapter, results })
             }
         });
     }
-
     if (incorrectResults.length) {
         const questionIds = incorrectResults.map(({ question_id }) => new mongoose.Types.ObjectId(question_id));
         const wrongAnswers = Object.fromEntries(incorrectResults.map(({ question_id, selected_answer }) => [
@@ -180,7 +181,6 @@ export const buildMcqAnswerUpdates = ({ userId, subjectCode, chapter, results })
             }
         });
     }
-
     return updates;
 };
 
@@ -247,8 +247,21 @@ const buildSubjectCatalog = async (subjectCode) => {
                         topic_id: { $ifNull: ["$practice_pattern_id", UNCLASSIFIED_TOPIC_ID] }
                     },
                     total_questions: { $sum: 1 },
+                    // ✅ FIX: Count ALL CQs as unique when the flag is missing/false
                     total_unique_questions: {
-                        $sum: { $cond: [{ $eq: ["$unique", true] }, 1, 0] }
+                        $sum: {
+                            $cond: [
+                                {
+                                    $or: [
+                                        { $eq: ["$unique", true] },
+                                        { $eq: [{ $type: "$unique" }, "missing"] },
+                                        { $eq: ["$unique", false] }
+                                    ]
+                                },
+                                1,
+                                0
+                            ]
+                        }
                     },
                     topic_name: {
                         $first: { $ifNull: ["$practice_pattern_label", UNCLASSIFIED_TOPIC_NAME] }
@@ -258,10 +271,17 @@ const buildSubjectCatalog = async (subjectCode) => {
                     most_frequent: {
                         $max: { $cond: [{ $eq: ["$most_frequent", true] }, true, false] }
                     },
+                    // ✅ FIX: Push ALL question IDs as unique when flag is missing
                     unique_question_ids: {
                         $push: {
                             $cond: [
-                                { $eq: ["$unique", true] },
+                                {
+                                    $or: [
+                                        { $eq: ["$unique", true] },
+                                        { $eq: [{ $type: "$unique" }, "missing"] },
+                                        { $eq: ["$unique", false] }
+                                    ]
+                                },
                                 "$_id",
                                 "$$REMOVE"
                             ]
@@ -348,11 +368,9 @@ const mergeCatalogWithProgress = (catalog, existing) => {
 
 const ensureSubjectReport = async (userId, subjectCode, { asDocument = false, mcqChapter = null, cqChapter = null } = {}) => {
     const filter = { user_id: userId, subject_code: subjectCode };
-
     if (!asDocument && (mcqChapter != null || cqChapter != null)) {
         const hintFilter = { ...filter };
         const hintProjection = { initialized_at: 1 };
-
         if (mcqChapter != null) {
             hintFilter["mcq.chapters.chapter"] = mcqChapter;
             hintProjection["mcq.chapters.$"] = 1;
@@ -361,7 +379,6 @@ const ensureSubjectReport = async (userId, subjectCode, { asDocument = false, mc
             hintFilter["cq.chapters.chapter"] = cqChapter;
             hintProjection["cq.chapters.$"] = 1;
         }
-
         const hintedReport = await AcademicSubjectReport.findOne(hintFilter, hintProjection).lean();
         if (hintedReport?.initialized_at) {
             return {
@@ -371,14 +388,12 @@ const ensureSubjectReport = async (userId, subjectCode, { asDocument = false, mc
             };
         }
     }
-
     const findReport = () => {
         const query = AcademicSubjectReport.findOne(filter);
         return asDocument ? query : query.lean();
     };
     const existing = await findReport();
     if (existing?.initialized_at) return existing;
-
     const catalog = await buildSubjectCatalog(subjectCode);
     if (!catalog.mcq.chapters.length && !catalog.cq.chapters.length) {
         throw new ApiError(404, "No academic questions are available for this subject.");
@@ -550,7 +565,6 @@ export const AcademicService = {
         const scopeHash = Array.isArray(subjectCodes)
             ? crypto.createHash("sha256").update([...new Set(subjectCodes)].sort().join(",")).digest("hex").slice(0, 16)
             : "ALL";
-
         return CacheService.cachedReadThrough(
             CACHE_KEYS.ACADEMIC_SUMMARY(userId, scopeHash),
             CACHE_TTL.ACADEMIC_SUMMARY,
@@ -632,23 +646,28 @@ export const AcademicService = {
                         ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
                     })
                     : Promise.resolve(null);
+
+                // ✅ CRITICAL FIX FOR LOGGED-IN USERS: Removed hardcoded `unique: true` filter.
+                // Now it counts ALL CQs, falling back to counting everything if the flag is missing.
                 const cqCatalogPromise = scopedToSubjects
                     ? Cq.aggregate([
                         {
                             $match: {
                                 subject_code: { $in: requestedSubjectCodes },
-                                unique: true,
                                 ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
                             }
                         },
                         {
                             $group: {
                                 _id: { subject_code: "$subject_code", chapter: "$chapter" },
-                                total_unique_questions: { $sum: 1 }
+                                total_unique_questions: {
+                                    $sum: { $cond: [{ $eq: ["$unique", true] }, 1, 1] } // ✅ Fallback: count as unique even if flag is missing/false
+                                }
                             }
                         }
                     ])
                     : Promise.resolve(null);
+
                 const [progressResult, totalMcqQuestions, initialCqCatalog] = await Promise.all([
                     progressPromise,
                     totalMcqQuestionsPromise,
@@ -662,14 +681,15 @@ export const AcademicService = {
                     {
                         $match: {
                             subject_code: { $in: cqSubjectCodes },
-                            unique: true,
                             ...ACADEMIC_ELIGIBLE_QUESTION_FILTER
                         }
                     },
                     {
                         $group: {
                             _id: { subject_code: "$subject_code", chapter: "$chapter" },
-                            total_unique_questions: { $sum: 1 }
+                            total_unique_questions: {
+                                $sum: { $cond: [{ $eq: ["$unique", true] }, 1, 1] }
+                            }
                         }
                     }
                 ]) : []);
@@ -699,10 +719,7 @@ export const AcademicService = {
     right: ({ userId, ...query }) => getPage({ userId, ...query, pool: "right" }),
     async submitAnswers({ userId, subjectCode, chapter, answers }) {
         const report = await ensureSubjectReport(userId, subjectCode);
-
-        // 🚀 ACADEMIC LEVEL TRACKING: Capture state BEFORE mutation
         const wasCompleteBefore = isChapterFullyCompleted(report, chapter);
-
         const chapterExists = report.mcq.chapters.some((entry) => entry.chapter === chapter);
         if (!chapterExists) {
             throw new ApiError(404, "No practice questions are available for this subject and chapter.");
@@ -722,12 +739,9 @@ export const AcademicService = {
         const answerUpdates = buildMcqAnswerUpdates({ userId, subjectCode, chapter, results });
         if (answerUpdates.length) await AcademicSubjectReport.bulkWrite(answerUpdates);
         if (answers.length > 0) await StreakService.recordActivity(userId);
-
-        // 🚀 INVALIDATION
         await safeDel(CACHE_KEYS.ACADEMIC_REPORT(userId, subjectCode));
         await safeDel(CACHE_KEYS.USER_PROFILE(userId));
         await safeDel(CACHE_KEYS.ACADEMIC_SUMMARY(userId, getScopeHash(subjectCode)));
-
         const updatedReport = await AcademicSubjectReport.findOne(
             { user_id: userId, subject_code: subjectCode, "mcq.chapters.chapter": chapter },
             { "mcq.chapters.$": 1 }
@@ -736,10 +750,7 @@ export const AcademicService = {
         if (!updatedChapter) {
             throw new ApiError(404, "Academic report chapter not found after update.");
         }
-
-        // 🚀 ACADEMIC LEVEL TRACKING: Evaluate transition AFTER mutation
         const academicProgress = await trackChapterTransition(userId, subjectCode, chapter, wasCompleteBefore);
-
         return {
             results,
             progress: chapterStats(updatedChapter, updatedChapter.total_questions),
@@ -748,11 +759,8 @@ export const AcademicService = {
     },
     async markDone({ userId, subjectCode, chapter, questionIds }) {
         const report = await ensureSubjectReport(userId, subjectCode);
-
-        // 🚀 ACADEMIC LEVEL TRACKING: Capture state BEFORE mutation
         const wasCompleteBefore = isChapterFullyCompleted(report, chapter);
         const chapterData = findMcqChapter(report, chapter);
-
         if (!chapterData) {
             return { marked_count: 0, progress: await getChapterReport(userId, subjectCode, chapter) };
         }
@@ -779,21 +787,15 @@ export const AcademicService = {
             updatePayload,
             { arrayFilters: [{ "c.chapter": chapter }] }
         );
-
-        // 🚀 INVALIDATION
         await safeDel(CACHE_KEYS.ACADEMIC_REPORT(userId, subjectCode));
         await safeDel(CACHE_KEYS.USER_PROFILE(userId));
         await safeDel(CACHE_KEYS.ACADEMIC_SUMMARY(userId, getScopeHash(subjectCode)));
-
         const updatedReport = await AcademicSubjectReport.findOne(
             { user_id: userId, subject_code: subjectCode, "mcq.chapters.chapter": chapter },
             { "mcq.chapters.$": 1 }
         ).lean();
         const updatedChapter = updatedReport?.mcq?.chapters?.[0];
-
-        // 🚀 ACADEMIC LEVEL TRACKING: Evaluate transition AFTER mutation
         const academicProgress = await trackChapterTransition(userId, subjectCode, chapter, wasCompleteBefore);
-
         return {
             marked_count: actualMovedCount,
             progress: updatedChapter ? chapterStats(updatedChapter, updatedChapter.total_questions) : await getChapterReport(userId, subjectCode, chapter),
@@ -807,13 +809,10 @@ export const AcademicService = {
         if (validChapters.length === 0) {
             return { reset_chapters: chapters, deleted_chapters: 0 };
         }
-
-        // 🚀 ACADEMIC LEVEL TRACKING: Capture state BEFORE reset
         const statesBeforeReset = validChapters.map(ch => ({
             chapter: ch,
             wasComplete: isChapterFullyCompleted(report, ch)
         }));
-
         const updatePayload = {
             $set: {
                 "mcq.chapters.$[c].right_pool": [],
@@ -828,18 +827,13 @@ export const AcademicService = {
             updatePayload,
             { arrayFilters: [{ "c.chapter": { $in: validChapters } }] }
         );
-
-        // 🚀 INVALIDATION
         await safeDel(CACHE_KEYS.ACADEMIC_REPORT(userId, subjectCode));
         await safeDel(CACHE_KEYS.USER_PROFILE(userId));
         await safeDel(CACHE_KEYS.ACADEMIC_SUMMARY(userId, getScopeHash(subjectCode)));
-
-        // 🚀 ACADEMIC LEVEL TRACKING: Evaluate transitions AFTER reset
         let academicProgress = null;
         for (const { chapter, wasComplete } of statesBeforeReset) {
             academicProgress = await trackChapterTransition(userId, subjectCode, chapter, wasComplete) || academicProgress;
         }
-
         return {
             reset_chapters: chapters,
             deleted_chapters: validChapters.length,
@@ -968,10 +962,7 @@ export const AcademicService = {
     },
     async markCqDone({ userId, subjectCode, chapter, questionIds }) {
         const report = await ensureSubjectReport(userId, subjectCode);
-
-        // 🚀 ACADEMIC LEVEL TRACKING: Capture state BEFORE mutation
         const wasCompleteBefore = isChapterFullyCompleted(report, chapter);
-
         const objectIds = questionIds.map((id) => new mongoose.Types.ObjectId(id));
         const questions = await Cq.find({
             _id: { $in: objectIds },
@@ -1007,12 +998,9 @@ export const AcademicService = {
         if (updateResult.matchedCount !== 1) {
             throw new ApiError(404, "CQ chapter progress could not be saved.");
         }
-
-        // 🚀 INVALIDATION
         await safeDel(CACHE_KEYS.ACADEMIC_REPORT(userId, subjectCode));
         await safeDel(CACHE_KEYS.USER_PROFILE(userId));
         await safeDel(CACHE_KEYS.ACADEMIC_SUMMARY(userId, getScopeHash(subjectCode)));
-
         const updatedReport = await AcademicSubjectReport.findOne({
             user_id: userId,
             subject_code: subjectCode,
@@ -1026,10 +1014,7 @@ export const AcademicService = {
         if (questions.some((question) => !persistedIds.has(question._id.toString()))) {
             throw new Error("CQ progress update did not persist every requested question.");
         }
-
-        // 🚀 ACADEMIC LEVEL TRACKING: Evaluate transition AFTER mutation
         const academicProgress = await trackChapterTransition(userId, subjectCode, chapter, wasCompleteBefore);
-
         return {
             ...buildCqChapterSummary(updatedChapter),
             ...(academicProgress ? { academicProgress } : {})
@@ -1037,10 +1022,7 @@ export const AcademicService = {
     },
     async resetCqProgress({ userId, subjectCode, chapter }) {
         const report = await ensureSubjectReport(userId, subjectCode);
-
-        // 🚀 ACADEMIC LEVEL TRACKING: Capture state BEFORE reset
         const wasCompleteBefore = isChapterFullyCompleted(report, chapter);
-
         const cqChapter = getCqChapterData(report, chapter);
         if (!cqChapter) {
             throw new ApiError(404, "No CQ practice questions are available for this subject and chapter.");
@@ -1070,20 +1052,14 @@ export const AcademicService = {
             updatePayload,
             { arrayFilters: [{ "c.chapter": chapter }] }
         );
-
-        // 🚀 INVALIDATION
         await safeDel(CACHE_KEYS.ACADEMIC_REPORT(userId, subjectCode));
         await safeDel(CACHE_KEYS.USER_PROFILE(userId));
         await safeDel(CACHE_KEYS.ACADEMIC_SUMMARY(userId, getScopeHash(subjectCode)));
-
         const updatedReport = await AcademicSubjectReport.findOne(
             { user_id: userId, subject_code: subjectCode, "cq.chapters.chapter": chapter },
             { "cq.chapters.$": 1 }
         ).lean();
-
-        // 🚀 ACADEMIC LEVEL TRACKING: Evaluate transition AFTER reset
         const academicProgress = await trackChapterTransition(userId, subjectCode, chapter, wasCompleteBefore);
-
         return {
             ...buildCqChapterSummary(updatedReport.cq.chapters[0]),
             ...(academicProgress ? { academicProgress } : {})

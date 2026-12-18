@@ -1,3 +1,4 @@
+// features/profile/pages/ProfilePage.jsx
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -16,6 +17,7 @@ import AuraSettingsToggle from "@/features/badges/aura/AuraSettingsToggle";
 import { useAnalytics } from "@/contexts/AnalyticsProvider";
 import AcademicLevelIcon from "@/features/academic/components/AcademicLevelIcon";
 import { cache } from "@/lib/cache";
+
 
 const MAX_AVATAR_SIZE = 5 * 1024 * 1024;
 const DEFAULT_FORM = {
@@ -149,6 +151,37 @@ const sheetLabel = "block text-sm text-zinc-400 mb-1.5";
 export default function ProfilePage() {
     const router = useRouter();
     const { user, setUser, logout } = useAuth();
+
+    // ✅ GUEST GUARD: Short-circuit immediately to prevent 401 spam
+    if (!user) {
+        return (
+            <div className="mx-auto flex min-h-[60vh] max-w-md flex-col items-center justify-center gap-6 px-4 text-center">
+                <div className="grid h-16 w-16 place-items-center rounded-2xl border border-sky-400/20 bg-sky-400/10 text-sky-300">
+                    <LockKeyhole size={28} />
+                </div>
+                <div>
+                    <h1 className="text-2xl font-bold text-white">প্রোফাইল লক করা আছে</h1>
+                    <p className="mt-2 text-sm leading-relaxed text-zinc-400">
+                        আপনার ব্যক্তিগত তথ্য এবং অগ্রগতি দেখতে লগ ইন করুন।
+                    </p>
+                </div>
+                <div className="flex flex-col gap-3 sm:flex-row">
+                    <Link
+                        href="/login?next=/profile"
+                        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#4468c3] px-6 text-sm font-semibold text-white transition hover:bg-[#5579d1]"
+                    >
+                        লগ ইন করুন
+                    </Link>
+                    <Link
+                        href="/register"
+                        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[.04] px-6 text-sm font-semibold text-zinc-200 transition hover:bg-white/[.08]"
+                    >
+                        সাইন আপ করুন
+                    </Link>
+                </div>
+            </div>
+        );
+    }
     const { getAcademicSummary } = useAnalytics();
     const [form, setForm] = useState(DEFAULT_FORM);
     const [stats, setStats] = useState(null);

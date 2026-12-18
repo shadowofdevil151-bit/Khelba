@@ -1,3 +1,4 @@
+// src/routes/index.js
 import express from "express";
 import { authRouter } from "../modules/auth/auth.routes.js";
 import { battleRouter } from "../modules/battle/battle.routes.js";
@@ -9,6 +10,7 @@ import { friendBattleRouter } from "../modules/battle-friend/battle-friend.route
 import { leaderboardRouter } from "../modules/leaderboard/leaderboard.routes.js";
 import adminRouter from "../modules/admin/admin.routes.js";
 import badgeRouter from "../modules/profile/badges/badge.routes.js";
+import { publicRouter } from "../modules/public/public.routes.js"; // 👈 ADD THIS
 
 export const mainRouter = express.Router();
 
@@ -21,4 +23,5 @@ mainRouter.use('/chat', chatRouter);
 mainRouter.use('/friend-battles', friendBattleRouter);
 mainRouter.use('/leaderboard', leaderboardRouter);
 mainRouter.use('/badges', badgeRouter);
-mainRouter.use('/admin', adminRouter); // Add this line
+mainRouter.use('/admin', adminRouter);
+mainRouter.use('/public', publicRouter); // 👈 ADD THIS

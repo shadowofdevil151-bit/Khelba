@@ -1,11 +1,12 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, LoaderCircle, X, RotateCcw, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { ArrowLeft, ArrowRight, LoaderCircle, X, RotateCcw, AlertTriangle, CheckCircle2, LockKeyhole } from "lucide-react";
 import { academyPapersForLevelSubject as mcqPapersForLevelSubject } from "@/lib/mcqData";
 import { academyPapersForLevelSubject as cqPapersForLevelSubject } from "@/lib/cqData";
 import { useAuth } from "@/hooks/useAuth";
+import { useRequireAuth } from "@/hooks/useRequireAuth";
 import { useAnalytics } from "@/contexts/AnalyticsProvider";
 import { cache, cacheKeys } from "@/lib/cache";
 import SubjectArtwork from "@/features/academy/components/SubjectArtwork";
@@ -27,12 +28,10 @@ function getChapterProgressRows(reportData, contentType) {
 function normalizeChapterProgress(row, contentType) {
   const chapterNumber = row?.chapter_number ?? row?.chapter ?? row?.chapter_no;
   if (chapterNumber == null) return null;
-
   const toCount = (...values) => {
     const value = values.find((item) => item !== undefined && item !== null);
     return Math.max(0, Number(value) || 0);
   };
-
   if (contentType === "cq") {
     const total = toCount(row.total_unique_cqs, row.total_unique_questions, row.total_questions, row.total);
     const completed = Math.min(total, toCount(
@@ -49,7 +48,6 @@ function normalizeChapterProgress(row, contentType) {
       totalQuestions: total
     };
   }
-
   const total = toCount(
     row.total_questions,
     row.total_pool,
@@ -59,7 +57,6 @@ function normalizeChapterProgress(row, contentType) {
   );
   const correct = Math.min(total, toCount(row.completed_questions, row.right_pool?.length, row.completed));
   const wrong = Math.min(total - correct, toCount(row.wrong_questions, row.wrong_pool?.length));
-
   return {
     chapterNumber: String(chapterNumber),
     completedQuestions: correct,
@@ -72,18 +69,40 @@ function normalizeChapterProgress(row, contentType) {
 export default function SubjectPage() {
   const { subject } = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams(); // ✅ ADD THIS LINE
   const { user } = useAuth();
-  const { getSubjectReport, invalidateAcademic, resumeVersion, cache } = useAnalytics();
-
+  const isGuest = !user;
+  const requireAuth = useRequireAuth();
+  const { getSubjectReport, getCatalogStats, invalidateAcademic, resumeVersion, cache } = useAnalytics();
   const level = user?.profile?.education_level || "HSC";
   const profileStream = user?.profile?.education_stream || "SCIENCE";
 
-  const [contentType, setContentType] = useState("mcq");
+  // ✅ ADD THESE TWO LINES
+  const urlStream = searchParams.get("stream")?.toUpperCase();
+  const activeStream = urlStream || profileStream;
 
+  const [contentType, setContentType] = useState("mcq");
   const papers = useMemo(() => {
     const getPapers = contentType === "cq" ? cqPapersForLevelSubject : mcqPapersForLevelSubject;
-    return getPapers(subject, level, profileStream);
-  }, [subject, level, profileStream, contentType]);
+    return getPapers(subject, level, activeStream); // ✅ CHANGE: was profileStream
+  }, [subject, level, activeStream, contentType]); // ✅ CHANGE: was profileStream
+
+  // ... (keep other state variables like selectedPaper, stream, etc.) ...
+
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const queryType = query.get("type");
+    const lockedType = queryType === "cq" ? "cq" : "mcq";
+    setContentType(lockedType);
+    const queryPaper = Number(query.get("paper"));
+    const initialPaper = papers.find((paper) => paper.paper === queryPaper)
+      || papers.find((paper) => paper.paper === routePaper)
+      || papers[0];
+    setSelectedPaper(initialPaper?.paper ?? null);
+    const queryStream = query.get("stream")?.toUpperCase();
+    setStream(educationStreams.find((item) => item.value === queryStream)?.value || activeStream); // ✅ CHANGE: was profileStream
+    setSelectedSection("poem");
+  }, [papers, activeStream, routePaper, subject]); // ✅ CHANGE: was profileStream
 
   const [selectedPaper, setSelectedPaper] = useState(null);
   const [stream, setStream] = useState(profileStream);
@@ -94,12 +113,9 @@ export default function SubjectPage() {
   const [chapterProgress, setChapterProgress] = useState({});
   const [progressLoading, setProgressLoading] = useState(false);
   const [progressError, setProgressError] = useState(false);
-
-  // 🆕 Reset states
   const [resettingChapter, setResettingChapter] = useState(null);
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState("");
-
   const routePaper = papers.find((paper) => paper.shortCode === subject)?.paper;
   const activePaper = papers.find((paper) => paper.paper === selectedPaper)
     || papers.find((paper) => paper.paper === routePaper)
@@ -110,13 +126,11 @@ export default function SubjectPage() {
     const queryType = query.get("type");
     const lockedType = queryType === "cq" ? "cq" : "mcq";
     setContentType(lockedType);
-
     const queryPaper = Number(query.get("paper"));
     const initialPaper = papers.find((paper) => paper.paper === queryPaper)
       || papers.find((paper) => paper.paper === routePaper)
       || papers[0];
     setSelectedPaper(initialPaper?.paper ?? null);
-
     const queryStream = query.get("stream")?.toUpperCase();
     setStream(educationStreams.find((item) => item.value === queryStream)?.value || profileStream);
     setSelectedSection("poem");
@@ -129,10 +143,43 @@ export default function SubjectPage() {
       setProgressError(false);
       return undefined;
     }
-
+    if (isGuest) {
+      setProgressLoading(true);
+      setProgressError(false);
+      getCatalogStats(activePaper.code)
+        .then((data) => {
+          const nextProgress = {};
+          const mcqChapters = data?.mcq?.[activePaper.code]?.chapters || [];
+          const cqChapters = data?.cq?.[activePaper.code]?.chapters || [];
+          if (contentType === "mcq") {
+            mcqChapters.forEach((ch) => {
+              nextProgress[String(ch.chapter)] = {
+                total_questions: ch.total_questions,
+                completed_questions: 0,
+                wrong_questions: 0,
+                remaining_questions: ch.total_questions
+              };
+            });
+          } else {
+            // ✅ FIX: the render reads `total_questions` — map unique totals into that key.
+            cqChapters.forEach(ch => {
+              const total = Number(ch.total_unique_cqs) || Number(ch.total_cqs) || 0;
+              nextProgress[String(ch.chapter)] = {
+                total_questions: total,
+                completed_questions: 0,
+                wrong_questions: 0,
+                remaining_questions: total
+              };
+            });
+          }
+          setChapterProgress(nextProgress);
+        })
+        .catch(() => setProgressError(true))
+        .finally(() => setProgressLoading(false));
+      return;
+    }
     const cacheKey = cacheKeys.subjectReport(activePaper.code);
     const cachedMeta = cache.getWithMeta(cacheKey);
-
     if (cachedMeta && cachedMeta.data) {
       const rows = getChapterProgressRows(cachedMeta.data, contentType);
       if (Array.isArray(rows)) {
@@ -149,7 +196,6 @@ export default function SubjectPage() {
         });
         setChapterProgress(nextProgress);
         setProgressError(false);
-
         if (cachedMeta.isStale) {
           getSubjectReport(activePaper.code, {
             staleWhileRevalidate: true,
@@ -176,11 +222,9 @@ export default function SubjectPage() {
         return;
       }
     }
-
     setChapterProgress({});
     setProgressLoading(true);
     setProgressError(false);
-
     getSubjectReport(activePaper.code)
       .then((reportData) => {
         const rows = getChapterProgressRows(reportData, contentType);
@@ -206,7 +250,7 @@ export default function SubjectPage() {
       .finally(() => {
         setProgressLoading(false);
       });
-  }, [activePaper?.code, contentType, getSubjectReport, resumeVersion, cache]);
+  }, [activePaper?.code, contentType, getSubjectReport, getCatalogStats, resumeVersion, cache, isGuest]);
 
   useEffect(() => {
     if (practiceChapter === null) return undefined;
@@ -220,33 +264,31 @@ export default function SubjectPage() {
   const selectPaper = (paper) => {
     setSelectedPaper(paper.paper);
     setSelectedSection("poem");
-    window.history.replaceState(null, "", `/academy/${subject}?type=${contentType}&stream=${stream.toLowerCase()}&paper=${paper.paper}`);
+    window.history.replaceState(null, " ", `/academy/${subject}?type=${contentType}&stream=${stream.toLowerCase()}&paper=${paper.paper}`);
   };
 
   if (!activePaper) return <div className="panel p-10 text-center">বিষয়টি পাওয়া যায়নি।</div>;
-
   const returnUrl = `/academy?type=${contentType}`;
   const chapterEntries = activePaper.chapters.map((chapter, index) => ({
     chapter,
     index: activePaper.chapterNumbers[index] ?? index + 1,
     section: activePaper.chapterSections?.[index] || null
   }));
-
   const isBanglaFirstPaper = activePaper.shortCode === "BNG" && activePaper.paper === 1;
   const visibleChapterEntries = isBanglaFirstPaper
     ? chapterEntries.filter((entry) => entry.section === selectedSection)
     : chapterEntries;
-
   const availableChapterEntries = visibleChapterEntries;
   const selectedChapter = chapterEntries.find((entry) => entry.index === practiceChapter);
-
   const startPractice = () => {
     if (practiceChapter === null || startingPractice) return;
     setStartingPractice(true);
+    if (isGuest) {
+      router.push(`/academy/${activePaper.shortCode}/${practiceChapter}?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`);
+      return;
+    }
     router.push(`/academy/${activePaper.shortCode}/${practiceChapter}?stream=${stream.toLowerCase()}&paper=${activePaper.paper}&size=${batchSize}`);
   };
-
-  // 🆕 Reset Handler
   const handleResetChapter = async () => {
     if (resettingChapter === null || resetting) return;
     setResetting(true);
@@ -259,7 +301,6 @@ export default function SubjectPage() {
           chapters: [resettingChapter]
         })
       });
-
       invalidateAcademic(activePaper.code);
       const reportData = await getSubjectReport(activePaper.code, { forceRefresh: true });
       const rows = getChapterProgressRows(reportData, contentType);
@@ -284,6 +325,16 @@ export default function SubjectPage() {
       setResetting(false);
     }
   };
+  const handleWrongReviewClick = (chapterIndex) => {
+    requireAuth(() => {
+      router.push(`/academy/${activePaper.shortCode}/${chapterIndex}/wrong?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`);
+    });
+  };
+  const handleResetClick = (chapterIndex) => {
+    requireAuth(() => {
+      setResettingChapter(chapterIndex);
+    });
+  };
 
   return (
     <>
@@ -299,7 +350,6 @@ export default function SubjectPage() {
           </div>
         </div>
       </header>
-
       {papers.length > 1 && (
         <section aria-label="পত্র বেছে নিন" className="mb-6 grid grid-cols-2 gap-2 sm:gap-4">
           {papers.map((paper) => {
@@ -315,21 +365,20 @@ export default function SubjectPage() {
           })}
         </section>
       )}
-
       {isBanglaFirstPaper && (
         <section aria-label="বাংলা প্রথম পত্রের বিভাগ" className="mb-6 flex flex-wrap gap-2">
           {banglaSections.map(({ id, name }) => {
             const active = selectedSection === id;
+            const sectionChapter = selectedPaper?.chapterSections?.findIndex((section) => section === id) ?? -1;
             return (
-              <button key={id} type="button" aria-pressed={active} onClick={() => setSelectedSection(id)}
-                className={`inline-flex min-h-11 items-center justify-center rounded-full border px-3.5 py-2 text-xs font-medium transition sm:min-h-0 sm:px-4 sm:text-sm ${active ? "border-rose-200/35 bg-rose-200/[.12] text-rose-50" : "border-white/10 text-white/65 hover:border-white/20 hover:text-white"}`}>
+              <button key={id} type="button" aria-pressed={active} disabled={sectionChapter < 0} onClick={() => { if (sectionChapter < 0) return; setSelectedSection(id); }}
+                className={`rounded-full border px-3 py-1.5 text-xs font-medium transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-30 sm:px-4 sm:py-2 sm:text-sm ${active ? "border-sky-200/35 bg-sky-200/[.12] text-sky-50" : "border-white/10 text-white/65 hover:border-white/20 hover:text-white"}`}>
                 {name}
               </button>
             );
           })}
         </section>
       )}
-
       <div id="chapters" className="mb-4 hidden sm:flex items-center justify-between gap-3">
         <div>
           <div className="eyebrow">পাঠ্যক্রম</div>
@@ -337,7 +386,6 @@ export default function SubjectPage() {
         </div>
         <span className="bangla-digits rounded-full bg-white/5 px-2.5 py-1 text-xs text-zinc-400">{formatBanglaNumber(availableChapterEntries.length)}টি অধ্যায়</span>
       </div>
-
       <div className="grid gap-3">
         {availableChapterEntries.map(({ chapter, index }, visibleIndex) => {
           const displayIndex = isBanglaFirstPaper ? visibleIndex + 1 : index;
@@ -347,24 +395,20 @@ export default function SubjectPage() {
           const wrongQuestions = Math.min(totalQuestions - completedQuestions, Math.max(0, Number(progress?.wrong_questions) || 0));
           const remainingQuestions = Math.max(0, totalQuestions - completedQuestions - wrongQuestions);
           const answeredQuestions = completedQuestions + wrongQuestions;
-
           const progressPercentage = totalQuestions > 0
             ? Math.min(100, Math.round(((contentType === "mcq" ? answeredQuestions : completedQuestions) / totalQuestions) * 100))
             : 0;
-
-          // 🏆 COMPLETION LOGIC
           const isChapterCompleted = totalQuestions > 0 && (
             contentType === "mcq"
               ? answeredQuestions === totalQuestions
               : completedQuestions === totalQuestions
           );
-
           return (
             <article
               key={`${activePaper.code}-${index}`}
               className={`relative flex flex-col gap-3 rounded-xl border p-3.5 transition-all sm:flex-row sm:items-center sm:gap-4 sm:px-5 sm:py-4 ${isChapterCompleted
-                  ? "border-emerald-400/25 bg-gradient-to-br from-emerald-500/[0.08] via-[#14161b] to-emerald-400/[0.03] shadow-[0_0_20px_rgba(16,185,129,0.12)] hover:border-emerald-400/35 hover:shadow-[0_0_24px_rgba(16,185,129,0.18)]"
-                  : "border-white/10 bg-[#14161b] hover:border-white/20 hover:bg-[#191c23]"
+                ? "border-emerald-400/25 bg-gradient-to-br from-emerald-500/[0.08] via-[#14161b] to-emerald-400/[0.03] shadow-[0_0_20px_rgba(16,185,129,0.12)] hover:border-emerald-400/35 hover:shadow-[0_0_24px_rgba(16,185,129,0.18)]"
+                : "border-white/10 bg-[#14161b] hover:border-white/20 hover:bg-[#191c23]"
                 }`}
             >
               {isChapterCompleted && (
@@ -373,7 +417,6 @@ export default function SubjectPage() {
                   <span>সম্পন্ন</span>
                 </div>
               )}
-
               <div className="flex min-w-0 flex-1 items-center gap-3 sm:gap-4">
                 <span className={`bangla-digits grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 text-xs font-bold sm:h-11 sm:w-11 sm:text-sm ${isChapterCompleted
                   ? "border-emerald-300/80 bg-gradient-to-br from-emerald-400/50 to-teal-500/40 text-emerald-50 shadow-[0_0_20px_rgba(52,211,153,0.5)]"
@@ -384,12 +427,10 @@ export default function SubjectPage() {
                 <div className="min-w-0 flex-1">
                   <div className="mt-3 w-full max-w-md">
                     <div className="mb-1.5 flex items-center gap-2">
-                      <h3 className={`text-[15px] font-medium leading-6 sm:text-[20px] ${isChapterCompleted ? "text-emerald-50" : "text-zinc-100"
-                        }`}>
+                      <h3 className={`text-[15px] font-medium leading-6 sm:text-[20px] ${isChapterCompleted ? "text-emerald-50" : "text-zinc-100"}`}>
                         {chapter}
                       </h3>
                     </div>
-
                     <div className="flex items-center justify-between gap-3">
                       <div
                         role="progressbar"
@@ -417,22 +458,14 @@ export default function SubjectPage() {
                           <div className="h-full rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-400 shadow-[0_0_12px_rgba(192,132,252,.3)] transition-[width] duration-700 ease-out" style={{ width: `${progressLoading || progressError || !progress ? 0 : progressPercentage}%` }} />
                         )}
                       </div>
-                      <span className={`shrink-0 text-xs font-semibold tabular-nums ${isChapterCompleted
-                        ? "text-emerald-200"
-                        : contentType === "cq"
-                          ? "text-violet-300"
-                          : "text-zinc-300"
-                        }`}>
+                      <span className={`shrink-0 text-xs font-semibold tabular-nums ${isChapterCompleted ? "text-emerald-200" : contentType === "cq" ? "text-violet-300" : "text-zinc-300"}`}>
                         {progressLoading
-                          ? "লোড হচ্ছে..."
-                          : progressError
-                            ? "পাওয়া যায়নি"
-                            : progress && totalQuestions > 0
-                              ? `${formatBanglaNumber(contentType === "mcq" ? answeredQuestions : completedQuestions)} / ${formatBanglaNumber(totalQuestions)}`
-                              : "—"}
+                          ? "0"
+                          : progressError || !progress
+                            ? "0 / 0"
+                            : `${formatBanglaNumber(contentType === "mcq" ? answeredQuestions : completedQuestions)} / ${formatBanglaNumber(totalQuestions)}`}
                       </span>
                     </div>
-
                     {contentType === "mcq" ? (
                       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-zinc-400">
                         {[
@@ -444,7 +477,7 @@ export default function SubjectPage() {
                             <span aria-hidden="true" className={`h-2 w-2 rounded-[2px] ${color}`} />
                             <span>{label}</span>
                             <span className="bangla-digits font-semibold tabular-nums text-zinc-200">
-                              {progressLoading ? "…" : progressError || !progress ? "—" : formatBanglaNumber(count)}
+                              {progressLoading ? "0" : progressError || !progress ? "0" : formatBanglaNumber(count)}
                             </span>
                           </span>
                         ))}
@@ -459,40 +492,48 @@ export default function SubjectPage() {
                               ? "অগ্রগতির তথ্য নেই"
                               : totalQuestions === 0
                                 ? "এই অধ্যায়ে কোনো ইউনিক CQ নেই"
-                                : `${formatBanglaNumber(completedQuestions)} / ${formatBanglaNumber(totalQuestions)}টি ইউনিক CQ সম্পন্ন`}
+                                : isGuest
+                                  ? `${formatBanglaNumber(totalQuestions)}টি ইউনিক CQ — অনুশীলন করতে লগ ইন করুন`
+                                  : `${formatBanglaNumber(completedQuestions)} / ${formatBanglaNumber(totalQuestions)}টি ইউনিক CQ সম্পন্ন`}
                       </p>
                     )}
                   </div>
                 </div>
               </div>
-
               {contentType === "mcq" ? (
                 <div className="flex shrink-0 gap-1.5 border-t border-white/[0.06] pt-3 sm:gap-2 sm:border-0 sm:pt-0">
-                  <button
-                    type="button"
-                    onClick={() => { setStartingPractice(false); setPracticeChapter(index); }}
-                    className="flex-1 min-w-0 inline-flex h-10 items-center justify-center gap-1 rounded-lg bg-[#0058a0] px-1 text-xs font-semibold text-[#d6d6d6] shadow-sm transition-colors hover:bg-[#00498a] sm:h-auto sm:gap-1.5 sm:px-4 sm:text-sm whitespace-nowrap"
-                  >
+                  <button type="button" onClick={() => { setStartingPractice(false); setPracticeChapter(index); }} className="flex-1 min-w-0 inline-flex h-10 items-center justify-center gap-1 rounded-lg bg-[#0058a0] px-1 text-xs font-semibold text-[#d6d6d6] shadow-sm transition-colors hover:bg-[#00498a] sm:h-auto sm:gap-1.5 sm:px-4 sm:text-sm whitespace-nowrap">
                     অনুশীলন <ArrowRight size={15} />
                   </button>
-                  <Link
-                    href={`/academy/${activePaper.shortCode}/${index}/all?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`}
-                    className="flex-1 min-w-0 inline-flex h-10 items-center justify-center rounded-lg border border-sky-500/30 bg-sky-600/10 px-1 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/20 sm:h-auto sm:px-3.5 sm:text-sm whitespace-nowrap"
-                  >
-                    সব প্রশ্ন
-                  </Link>
-                  <Link
-                    href={`/academy/${activePaper.shortCode}/${index}/wrong?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`}
-                    className="flex-1 min-w-0 inline-flex h-10 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 px-1 text-xs font-medium text-rose-400 transition-colors hover:bg-rose-500/20 sm:h-auto sm:px-3.5 sm:text-sm whitespace-nowrap"
-                  >
-                    ভুল উত্তর
-                  </Link>
+                  {isGuest ? (
+                    <Link
+                      href={`/academy/${activePaper.shortCode}/${index}?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`}
+                      className="flex-1 min-w-0 inline-flex h-10 items-center justify-center gap-1 rounded-lg border border-sky-500/30 bg-sky-600/10 px-1 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/20 sm:h-auto sm:px-3.5 sm:text-sm whitespace-nowrap"
+                    >
+                      সব প্রশ্ন <ArrowRight size={13} />
+                    </Link>
+                  ) : (
+                    <Link
+                      href={`/academy/${activePaper.shortCode}/${index}/all?stream=${stream.toLowerCase()}&paper=${activePaper.paper}`}
+                      className="flex-1 min-w-0 inline-flex h-10 items-center justify-center rounded-lg border border-sky-500/30 bg-sky-600/10 px-1 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/20 sm:h-auto sm:px-3.5 sm:text-sm whitespace-nowrap"
+                    >
+                      সব প্রশ্ন
+                    </Link>
+                  )}
                   <button
                     type="button"
-                    onClick={() => setResettingChapter(index)}
-                    disabled={answeredQuestions === 0 || resetting}
-                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-400 transition-colors hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-40 sm:h-auto sm:w-auto sm:gap-1 sm:px-3.5 sm:text-sm"
-                    title={answeredQuestions === 0 ? "এই অধ্যায়ে এখনো কোনো MCQ অনুশীলন করা হয়নি" : "অধ্যায় রিসেট করুন"}
+                    onClick={() => handleWrongReviewClick(index)}
+                    className={`flex-1 min-w-0 inline-flex h-10 items-center justify-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-1 text-xs font-medium transition-colors sm:h-auto sm:px-3.5 sm:text-sm whitespace-nowrap ${isGuest ? "text-rose-400/60 hover:bg-rose-500/15" : "text-rose-400 hover:bg-rose-500/20"}`}
+                    title={isGuest ? "লগ ইন করুন ভুল উত্তর দেখতে" : "ভুল উত্তর দেখুন"}
+                  >
+                    {isGuest && <LockKeyhole size={12} />}
+                    <span>ভুল উত্তর</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleResetClick(index)}
+                    className={`inline-flex h-10 items-center justify-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-1 text-xs font-medium transition-colors sm:h-auto sm:px-3.5 sm:text-sm ${isGuest ? "text-amber-400/60 hover:bg-amber-500/15" : "text-amber-400 hover:bg-amber-500/20"}`}
+                    title={isGuest ? "লগ ইন করুন অগ্রগতি রিসেট করতে" : answeredQuestions === 0 ? "এই অধ্যায়ে এখনো কোনো MCQ অনুশীলন করা হয়নি" : "অধ্যায় রিসেট করুন"}
                   >
                     <RotateCcw size={16} className="sm:size-[15px]" />
                     <span className="hidden sm:inline">রিসেট</span>
@@ -510,7 +551,6 @@ export default function SubjectPage() {
           );
         })}
       </div>
-
       {practiceChapter !== null && (
         <div role="presentation" onMouseDown={(event) => {
           if (event.target === event.currentTarget && !startingPractice) setPracticeChapter(null);
@@ -526,7 +566,6 @@ export default function SubjectPage() {
                 <X size={18} />
               </button>
             </div>
-
             <div className="mt-6 grid grid-cols-4 gap-2 sm:gap-3">
               {[5, 10, 20, 50].map((value) => (
                 <button key={value} type="button" disabled={startingPractice} aria-pressed={batchSize === value} onClick={() => setBatchSize(value)} className={`relative rounded-xl py-3 transition-all disabled:cursor-wait disabled:opacity-60 ${batchSize === value ? "border-2 border-sky-400 bg-sky-500/15 text-white shadow-[0_0_20px_rgba(56,189,248,0.18)]" : "border border-white/10 bg-[#191c23] text-zinc-300 hover:border-white/25"}`}>
@@ -536,7 +575,6 @@ export default function SubjectPage() {
                 </button>
               ))}
             </div>
-
             <button type="button" onClick={startPractice} disabled={startingPractice} aria-busy={startingPractice} className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 py-3.5 font-semibold text-white shadow-lg shadow-blue-900/30 transition-all hover:bg-blue-600 disabled:cursor-wait disabled:opacity-70">
               {startingPractice ? (
                 <span role="status" aria-live="polite" className="flex items-center gap-2">
@@ -549,8 +587,6 @@ export default function SubjectPage() {
           </section>
         </div>
       )}
-
-      {/* 🆕 Reset Confirmation Modal */}
       {resettingChapter !== null && (
         <div role="presentation" onMouseDown={(event) => {
           if (event.target === event.currentTarget && !resetting) setResettingChapter(null);
@@ -570,9 +606,7 @@ export default function SubjectPage() {
                 <X size={17} />
               </button>
             </div>
-
             {resetError && <p role="alert" className="mt-3 text-sm text-rose-300">{resetError}</p>}
-
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" onClick={() => setResettingChapter(null)} disabled={resetting} className="min-h-10 rounded-xl border border-white/10 px-4 text-sm font-medium text-zinc-300 transition hover:bg-white/[.05] disabled:opacity-50">বাতিল</button>
               <button type="button" onClick={handleResetChapter} disabled={resetting} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-rose-300/25 bg-rose-400/[.12] px-4 text-sm font-semibold text-rose-100 transition hover:bg-rose-400/[.2] disabled:opacity-60">

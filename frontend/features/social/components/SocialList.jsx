@@ -1,8 +1,10 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bell, ChevronRight, MessageCircle, Users } from "lucide-react";
+import Link from "next/link"; // ✅ NEW
+import { Bell, ChevronRight, MessageCircle, UserPlus, Users } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
+import { useRequireAuth } from "@/hooks/useRequireAuth"; // ✅ NEW
 import LoadingState from "@/components/LoadingState";
 import UserAvatar from "./UserAvatar";
 import NotificationIcon from "./NotificationIcon";
@@ -13,7 +15,6 @@ import { hoursUntilRetry } from "../utils/requestState";
 import { useNotifications } from "@/hooks/useNotifications";
 import AcademicLevelIcon from "@/features/academic/components/AcademicLevelIcon";
 
-// ✅ BULLETPROOF: Always returns a string, never undefined
 function nameFor(item) {
   if (!item) return "শিক্ষার্থী";
   return item?.profile?.username || item?.username || "শিক্ষার্থী";
@@ -31,8 +32,11 @@ function notificationType(item) {
   return typeof item?.type === "string" ? item.type : "";
 }
 
-function FriendActionButton({ user, status, onAction }) {
+// ✅ UPDATED: Wrapped with useRequireAuth for guests
+function FriendActionButton({ user, status, onAction, isGuest }) {
+  const requireAuth = useRequireAuth();
   const [pending, setPending] = useState(false);
+
   const config = {
     none: { label: "বন্ধু যোগ করুন", className: "social-btn-primary", disabled: false },
     pending_sent: { label: "অনুরোধ পাঠানো হয়েছে", className: "social-btn-ghost", disabled: true },
@@ -48,6 +52,13 @@ function FriendActionButton({ user, status, onAction }) {
       disabled={config.disabled || pending}
       onClick={async (event) => {
         event.stopPropagation();
+        
+        // ✅ GUEST INTERCEPT
+        if (isGuest) {
+          requireAuth(() => {});
+          return;
+        }
+
         setPending(true);
         try {
           await onAction(user, status);
@@ -89,17 +100,37 @@ function Row({ avatar, title, subtitle, right, onClick, active }) {
 }
 
 function UserRow({ user, onClick, right, active }) {
-  // ✅ GUARANTEE: user is always a valid object for UserAvatar
   const safeUser = user && typeof user === "object" ? user : { _id: "unknown", username: "শিক্ষার্থী" };
   return (
     <Row
       active={active}
       avatar={<UserAvatar user={safeUser} size="sm" />}
-      title={<span className="inline-flex min-w-0 items-center gap-1"><AcademicLevelIcon user={safeUser} />{nameFor(safeUser)}</span>}
-      subtitle={safeUser?.profile?.education_stream || safeUser?.profile?.institution || " "}
+      title={
+        <span className="inline-flex min-w-0 items-center gap-1">
+          <AcademicLevelIcon user={safeUser} />
+          {nameFor(safeUser)}
+        </span>
+      }
+      subtitle={safeUser?.profile?.education_stream || safeUser?.profile?.institution || ""}
       right={right}
       onClick={onClick}
     />
+  );
+}
+
+// ✅ NEW: Beautiful empty state for guests
+function GuestEmptyState({ icon: Icon, title, detail }) {
+  return (
+    <div className="flex flex-col items-center justify-center p-8 text-center">
+      <div className="grid h-14 w-14 place-items-center rounded-2xl border border-white/10 bg-white/[.04] text-zinc-400">
+        <Icon size={24} />
+      </div>
+      <h3 className="mt-4 text-base font-semibold text-white">{title}</h3>
+      <p className="mt-2 text-sm text-zinc-400">{detail}</p>
+      <Link href="/login" className="social-btn-primary mt-5 px-6">
+        লগ ইন করুন
+      </Link>
+    </div>
   );
 }
 
@@ -122,7 +153,8 @@ export default function SocialList({
   outgoingRequests,
   onFriendAction,
   onFriendStateChange,
-  unseenCount
+  unseenCount,
+  isGuest // ✅ NEW
 }) {
   const { user: currentUser } = useAuth();
   const { clearFriendRequestNotification } = useNotifications();
@@ -147,23 +179,27 @@ export default function SocialList({
     notifications: "social-tab-active-notifications"
   };
 
-  // ✅ BULLETPROOF: Always arrays, never undefined
   const safeFriends = Array.isArray(friends) ? friends : [];
   const safeIncomingRequests = Array.isArray(incomingRequests) ? incomingRequests : [];
   const safeOutgoingRequests = Array.isArray(outgoingRequests) ? outgoingRequests : [];
   const safeSearchResults = Array.isArray(searchResults) ? searchResults : [];
   const notificationItems = useMemo(() => (Array.isArray(notifications) ? notifications : []), [notifications]);
-  const unreadChatSenders = useMemo(() => new Set(
-    notificationItems
-      .filter((item) => item.type === "friend_chat" && !item.seen)
-      .map((item) => String(item.payload?.senderId || item.actor || ""))
-      .filter(Boolean)
-  ), [notificationItems]);
+
+  const unreadChatSenders = useMemo(
+    () =>
+      new Set(
+        notificationItems
+          .filter((item) => item.type === "friend_chat" && !item.seen)
+          .map((item) => String(item.payload?.senderId || item.actor || ""))
+          .filter(Boolean)
+      ),
+    [notificationItems]
+  );
+
   const hasUnreadChat = unreadChatSenders.size > 0;
   const hasUnreadRequests = notificationItems.some((item) => {
     const type = notificationType(item);
-    return !item.seen
-      && (type.startsWith("friend_request") || type.startsWith("friend_battle"));
+    return !item.seen && (type.startsWith("friend_request") || type.startsWith("friend_battle"));
   });
 
   const chatRows = safeFriends;
@@ -192,7 +228,6 @@ export default function SocialList({
     setRequestNotice("");
     respondingRequestIdsRef.current.add(requestId);
     setRespondingRequestIds((current) => new Set(current).add(requestId));
-
     try {
       await api(`/users/${encodeURIComponent(requestId)}/friend-response`, {
         method: "POST",
@@ -221,7 +256,6 @@ export default function SocialList({
     respondingRequestIdsRef.current.add(requestId);
     setCancellingRequestIds((current) => new Set(current).add(requestId));
     setRequestError("");
-
     try {
       await api(`/users/${encodeURIComponent(requestId)}/friend-request`, { method: "DELETE" });
       clearFriendRequestNotification(requestId);
@@ -262,9 +296,7 @@ export default function SocialList({
             className={`social-tab focus-visible:outline-zinc-400 ${tab === id ? tabAccent[id] : "text-zinc-400 hover:bg-white/[.04] hover:text-white"}`}
           >
             {label}
-            {id === "chat" && hasUnreadChat && (
-              <span aria-label="নতুন বার্তা" className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-rose-400" />
-            )}
+            {id === "chat" && hasUnreadChat && <span aria-label="নতুন বার্তা" className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-rose-400" />}
             {id === "requests" && (safeIncomingRequests.length > 0 || hasUnreadRequests) && (
               <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-rose-400" />
             )}
@@ -292,23 +324,40 @@ export default function SocialList({
                 user={item}
                 active={String(selectedUser?._id) === String(item._id)}
                 onClick={() => onSelectUser(item)}
-                right={<FriendActionButton user={item} status={friendStatusFor(item)} onAction={onFriendAction} />}
+                right={
+                  <FriendActionButton 
+                    user={item} 
+                    status={friendStatusFor(item)} 
+                    onAction={onFriendAction} 
+                    isGuest={isGuest} // ✅ Pass isGuest
+                  />
+                }
               />
             ))
           )
         ) : tab === "chat" ? (
-          chatRows.length ? (
+          isGuest ? (
+            <GuestEmptyState 
+              icon={MessageCircle} 
+              title="চ্যাট করতে লগ ইন করুন" 
+              detail="বন্ধুদের সাথে মেসেজ আদান-প্রদান করতে অ্যাকাউন্ট তৈরি করুন।" 
+            />
+          ) : chatRows.length ? (
             chatRows.map((item) => {
               const id = String(item._id || item.user || "");
               const hasUnreadMessage = unreadChatSenders.has(id);
-              // ✅ GUARANTEE: item is always valid for UserAvatar
               const safeItem = item && typeof item === "object" ? item : { _id: id, username: "শিক্ষার্থী" };
               return (
                 <Row
                   key={id}
                   active={selectedChatUserId === id}
                   avatar={<UserAvatar user={safeItem} size="sm" />}
-                  title={<span className="inline-flex min-w-0 items-center gap-1"><AcademicLevelIcon user={safeItem} />{nameFor(safeItem)}</span>}
+                  title={
+                    <span className="inline-flex min-w-0 items-center gap-1">
+                      <AcademicLevelIcon user={safeItem} />
+                      {nameFor(safeItem)}
+                    </span>
+                  }
                   subtitle={<span className="social-chip social-chip-emerald">বন্ধু</span>}
                   right={
                     <span className="flex items-center gap-2">
@@ -337,134 +386,152 @@ export default function SocialList({
             <EmptyList text="কোনো চ্যাট নেই" action="বন্ধু তালিকা" onAction={() => onTabChange("friends")} />
           )
         ) : tab === "requests" ? (
-          <div className="space-y-4">
-            {safeIncomingRequests.length === 0 && safeOutgoingRequests.length === 0 && (
-              <div className="p-8 text-center">
-                <p className="text-base font-bold text-paper/80 md:text-lg md:font-semibold md:text-white">
-                  No friend requests
-                </p>
-                <p className="mt-2 text-xs text-paper/50 md:text-sm md:text-zinc-400">
-                  আপনার কোনো আসন্ন বা পাঠানো অনুরোধ নেই।
-                </p>
-              </div>
-            )}
-
-            {safeIncomingRequests.length > 0 && (
-              <section>
-                <div className="px-3 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                  Incoming · <span className="bangla-digits">{formatBanglaNumber(safeIncomingRequests.length)}</span>
+          isGuest ? (
+            <GuestEmptyState 
+              icon={UserPlus} 
+              title="অনুরোধ দেখতে লগ ইন করুন" 
+              detail="বন্ধুত্বের অনুরোধ পাঠাতে ও গ্রহণ করতে লগ ইন করুন।" 
+            />
+          ) : (
+            <div className="space-y-4">
+              {safeIncomingRequests.length === 0 && safeOutgoingRequests.length === 0 && (
+                <div className="p-8 text-center">
+                  <p className="text-base font-bold text-paper/80 md:text-lg md:font-semibold md:text-white">
+                    No friend requests
+                  </p>
+                  <p className="mt-2 text-xs text-paper/50 md:text-sm md:text-zinc-400">
+                    আপনার কোনো আসন্ন বা পাঠানো অনুরোধ নেই।
+                  </p>
                 </div>
-                {safeIncomingRequests.map((item) => {
-                  const target = item;
-                  const selected = String(selectedUser?._id) === String(target?._id);
-                  const pending = respondingRequestIds.has(String(target._id));
-                  const safeTarget = target && typeof target === "object" ? target : { _id: "unknown", username: "শিক্ষার্থী" };
-                  return (
-                    <Row
-                      key={target._id}
-                      active={selected}
-                      avatar={<UserAvatar user={safeTarget} size="sm" />}
-                      title={<span className="inline-flex min-w-0 items-center gap-1"><AcademicLevelIcon user={safeTarget} />{safeTarget.username || nameFor(safeTarget)}</span>}
-                      subtitle={
-                        <span className="bangla-digits text-xs text-zinc-500">{formatTimeAgo(safeTarget.updatedAt)}</span>
-                      }
-                      right={
-                        <span className="flex shrink-0 items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={pending}
-                            className="social-btn-success px-3 py-1.5 text-xs disabled:cursor-wait disabled:opacity-50"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              respondRequest(target._id, true);
-                            }}
-                          >
-                            {pending ? "…" : "Accept"}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={pending}
-                            className="social-btn-danger px-3 py-1.5 text-xs disabled:cursor-wait disabled:opacity-50"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              respondRequest(target._id, false);
-                            }}
-                          >
-                            {pending ? "…" : "Decline"}
-                          </button>
-                        </span>
-                      }
-                      onClick={() =>
-                        onSelectUser({
-                          ...safeTarget,
-                          ...(safeTarget?.profile || {}),
-                          friendshipStatus: "pending_in",
-                          requestSentAt: safeTarget.updatedAt
-                        })
-                      }
-                    />
-                  );
-                })}
-              </section>
-            )}
-
-            {safeOutgoingRequests.length > 0 && (
-              <section>
-                <div className="px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                  Sent · <span className="bangla-digits">{formatBanglaNumber(safeOutgoingRequests.length)}</span>
-                </div>
-                {safeOutgoingRequests.map((item) => {
-                  const target = item;
-                  const selected = String(selectedUser?._id) === String(target?._id);
-                  const sentAt = target.updatedAt;
-                  const hours = hoursUntilRetry(sentAt);
-                  const canCancel = String(target.requestedBy || "") === String(currentUser?._id);
-                  const safeTarget = target && typeof target === "object" ? target : { _id: "unknown", username: "শিক্ষার্থী" };
-                  return (
-                    <Row
-                      key={target._id}
-                      active={selected}
-                      avatar={<UserAvatar user={safeTarget} size="sm" />}
-                      title={<span className="inline-flex min-w-0 items-center gap-1"><AcademicLevelIcon user={safeTarget} />{safeTarget.username || nameFor(safeTarget)}</span>}
-                      subtitle={
-                        <span className="bangla-digits text-xs text-zinc-500">{formatTimeAgo(sentAt)}</span>
-                      }
-                      right={
-                        <span className="flex shrink-0 items-center gap-2">
-                          <span className="social-chip social-chip-amber">
-                            {hours > 0 ? `Pending · ${hours}h` : "Pending"}
+              )}
+              {safeIncomingRequests.length > 0 && (
+                <section>
+                  <div className="px-3 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                    Incoming · <span className="bangla-digits">{formatBanglaNumber(safeIncomingRequests.length)}</span>
+                  </div>
+                  {safeIncomingRequests.map((item) => {
+                    const target = item;
+                    const selected = String(selectedUser?._id) === String(target?._id);
+                    const pending = respondingRequestIds.has(String(target._id));
+                    const safeTarget = target && typeof target === "object" ? target : { _id: "unknown", username: "শিক্ষার্থী" };
+                    return (
+                      <Row
+                        key={target._id}
+                        active={selected}
+                        avatar={<UserAvatar user={safeTarget} size="sm" />}
+                        title={
+                          <span className="inline-flex min-w-0 items-center gap-1">
+                            <AcademicLevelIcon user={safeTarget} />
+                            {safeTarget.username || nameFor(safeTarget)}
                           </span>
-                          {canCancel && (
+                        }
+                        subtitle={<span className="bangla-digits text-xs text-zinc-500">{formatTimeAgo(safeTarget.updatedAt)}</span>}
+                        right={
+                          <span className="flex shrink-0 items-center gap-2">
                             <button
                               type="button"
-                              disabled={cancellingRequestIds.has(String(target._id))}
-                              className="social-btn-ghost px-3 py-1.5 text-xs disabled:cursor-wait disabled:opacity-50"
+                              disabled={pending}
+                              className="social-btn-success px-3 py-1.5 text-xs disabled:cursor-wait disabled:opacity-50"
                               onClick={(event) => {
                                 event.stopPropagation();
-                                cancelRequest(target._id);
+                                respondRequest(target._id, true);
                               }}
                             >
-                              {cancellingRequestIds.has(String(target._id)) ? "…" : "Cancel"}
+                              {pending ? "…" : "Accept"}
                             </button>
-                          )}
-                        </span>
-                      }
-                      onClick={() =>
-                        onSelectUser({
-                          ...safeTarget,
-                          ...(safeTarget?.profile || {}),
-                          friendshipStatus: "pending_out",
-                          requestSentAt: sentAt
-                        })
-                      }
-                    />
-                  );
-                })}
-              </section>
-            )}
-          </div>
+                            <button
+                              type="button"
+                              disabled={pending}
+                              className="social-btn-danger px-3 py-1.5 text-xs disabled:cursor-wait disabled:opacity-50"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                respondRequest(target._id, false);
+                              }}
+                            >
+                              {pending ? "…" : "Decline"}
+                            </button>
+                          </span>
+                        }
+                        onClick={() =>
+                          onSelectUser({
+                            ...safeTarget,
+                            ...(safeTarget?.profile || {}),
+                            friendshipStatus: "pending_in",
+                            requestSentAt: safeTarget.updatedAt
+                          })
+                        }
+                      />
+                    );
+                  })}
+                </section>
+              )}
+              {safeOutgoingRequests.length > 0 && (
+                <section>
+                  <div className="px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                    Sent · <span className="bangla-digits">{formatBanglaNumber(safeOutgoingRequests.length)}</span>
+                  </div>
+                  {safeOutgoingRequests.map((item) => {
+                    const target = item;
+                    const selected = String(selectedUser?._id) === String(target?._id);
+                    const sentAt = target.updatedAt;
+                    const hours = hoursUntilRetry(sentAt);
+                    const canCancel = String(target.requestedBy || "") === String(currentUser?._id);
+                    const safeTarget = target && typeof target === "object" ? target : { _id: "unknown", username: "শিক্ষার্থী" };
+                    return (
+                      <Row
+                        key={target._id}
+                        active={selected}
+                        avatar={<UserAvatar user={safeTarget} size="sm" />}
+                        title={
+                          <span className="inline-flex min-w-0 items-center gap-1">
+                            <AcademicLevelIcon user={safeTarget} />
+                            {safeTarget.username || nameFor(safeTarget)}
+                          </span>
+                        }
+                        subtitle={<span className="bangla-digits text-xs text-zinc-500">{formatTimeAgo(sentAt)}</span>}
+                        right={
+                          <span className="flex shrink-0 items-center gap-2">
+                            <span className="social-chip social-chip-amber">
+                              {hours > 0 ? `Pending · ${hours}h` : "Pending"}
+                            </span>
+                            {canCancel && (
+                              <button
+                                type="button"
+                                disabled={cancellingRequestIds.has(String(target._id))}
+                                className="social-btn-ghost px-3 py-1.5 text-xs disabled:cursor-wait disabled:opacity-50"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  cancelRequest(target._id);
+                                }}
+                              >
+                                {cancellingRequestIds.has(String(target._id)) ? "…" : "Cancel"}
+                              </button>
+                            )}
+                          </span>
+                        }
+                        onClick={() =>
+                          onSelectUser({
+                            ...safeTarget,
+                            ...(safeTarget?.profile || {}),
+                            friendshipStatus: "pending_out",
+                            requestSentAt: sentAt
+                          })
+                        }
+                      />
+                    );
+                  })}
+                </section>
+              )}
+            </div>
+          )
         ) : tab === "friends" ? (
-          safeFriends.length ? (
+          isGuest ? (
+            <GuestEmptyState 
+              icon={Users} 
+              title="বন্ধু তালিকা দেখতে লগ ইন করুন" 
+              detail="বন্ধুদের সাথে ব্যাটল ও চ্যাট করতে লগ ইন করুন।" 
+            />
+          ) : safeFriends.length ? (
             safeFriends.map((item) => {
               const safeItem = item && typeof item === "object" ? item : { _id: "unknown", username: "শিক্ষার্থী" };
               return (

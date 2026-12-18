@@ -1,15 +1,21 @@
-// app/robots.js — make sure these are blocked
+// app/robots.js
 export default function robots() {
     return {
         rules: [
             {
                 userAgent: "*",
-                allow: ["/", "/features", "/login", "/register"],
+                allow: [
+                    "/",
+                    "/features",
+                    "/academy",
+                    "/notes",
+                    "/battle",
+                    "/rulebook",
+                    "/login",
+                    "/register"
+                ],
                 disallow: [
                     "/dashboard",
-                    "/academy",
-                    "/battle",
-                    "/notes",
                     "/social",
                     "/profile",
                     "/admin",

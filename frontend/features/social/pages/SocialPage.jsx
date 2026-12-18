@@ -23,6 +23,8 @@ export default function SocialPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user } = useAuth();
+  const isGuest = !user; // ✅ NEW: Detect guest mode
+
   const { resumeVersion } = useAnalytics();
   const {
     items: notifications,
@@ -32,7 +34,7 @@ export default function SocialPage() {
     clearChatNotification,
     clearFriendRequestNotification
   } = useNotifications();
-  
+
   const friendRequestNotificationIds = notifications
     .filter((item) => item.type === "friend_request")
     .map((item) => String(item._id))
@@ -56,7 +58,7 @@ export default function SocialPage() {
   const [friendActionPending, setFriendActionPending] = useState(false);
   const [friendActionError, setFriendActionError] = useState("");
   const [visualViewport, setVisualViewport] = useState(null);
-  
+
   const searchControllerRef = useRef(null);
   const friendsRequestRef = useRef(null);
   const friendsReloadRequestedRef = useRef(false);
@@ -89,9 +91,18 @@ export default function SocialPage() {
   }, []);
 
   const loadFriends = useCallback((refreshIfPending = false) => {
+    // ✅ GUEST GUARD: Don't fetch private data for guests
+    if (isGuest) {
+      setFriends([]);
+      setFriendsLoaded(true);
+      setFriendsLoading(false);
+      return Promise.resolve();
+    }
+
     const friendsCacheKey = cacheKeys.friendsList();
     const cachedMeta = cache.getWithMeta(friendsCacheKey);
     const cachedFriends = Array.isArray(cachedMeta?.data) ? cachedMeta.data : null;
+
     if (cachedFriends) {
       setFriends(cachedFriends);
       setFriendsLoaded(true);
@@ -129,6 +140,7 @@ export default function SocialPage() {
     })();
 
     friendsRequestRef.current = request;
+
     const finishRequest = () => {
       if (friendsRequestRef.current !== request) return;
       friendsRequestRef.current = null;
@@ -137,51 +149,51 @@ export default function SocialPage() {
         void loadFriendsRef.current?.();
       }
     };
+
     request.then(finishRequest, finishRequest);
     return request;
-  }, []);
+  }, [isGuest]); // ✅ Added isGuest to deps
 
   useEffect(() => {
     loadFriendsRef.current = loadFriends;
   }, [loadFriends]);
 
-  // Initial load
   useEffect(() => {
     loadFriends(resumeVersion > 0);
   }, [loadFriends, resumeVersion]);
 
-  // Reload the friend list when friend request notifications change.
   useEffect(() => {
+    if (isGuest) return; // ✅ Skip for guests
     if (!notificationsSnapshotLoaded) {
       previousFriendRequestNotificationIdsRef.current = null;
       return;
     }
-
     const previousIds = previousFriendRequestNotificationIdsRef.current;
     previousFriendRequestNotificationIdsRef.current = friendRequestNotificationIds;
-    
-    // The initial socket snapshot establishes the baseline; only live changes trigger a reload.
     if (previousIds === null || previousIds === friendRequestNotificationIds) return;
-
     invalidateSocialCache();
     loadFriends(true);
-  }, [friendRequestNotificationIds, loadFriends, notificationsSnapshotLoaded]);
+  }, [friendRequestNotificationIds, loadFriends, notificationsSnapshotLoaded, isGuest]);
 
-  // Search with debounce
+  // Find the search useEffect in SocialPage.jsx (around line 135)
   useEffect(() => {
     const query = searchQuery.trim();
     searchControllerRef.current?.abort();
     setSearchError("");
-
     if (query.length < 2) {
       setSearchResults([]);
       setSearchLoading(false);
       return;
     }
 
-    const searchCacheKey = cacheKeys.userSearch(query);
+    // ✅ FIX: Use the correct cache key depending on auth state
+    const searchCacheKey = isGuest
+      ? cacheKeys.publicUserSearch(query)
+      : cacheKeys.userSearch(query);
+
     const cachedMeta = cache.getWithMeta(searchCacheKey);
     const cachedResults = Array.isArray(cachedMeta?.data) ? cachedMeta.data : null;
+
     if (cachedResults) {
       setSearchResults(cachedResults);
       setSearchLoading(false);
@@ -196,24 +208,31 @@ export default function SocialPage() {
     const timer = setTimeout(async () => {
       setSearchLoading(!cachedResults);
       try {
-        const body = await api("/users/search", {
-          method: "POST",
-          body: JSON.stringify({ username: query }),
-          signal: controller.signal
-        });
-        const data = (body.data?.users || body.data || []).filter(
-          (item) => String(item._id) !== String(user?._id)
-        );
+        let data;
+        if (isGuest) {
+          const params = new URLSearchParams({ username: query });
+          const body = await api(`/public/users/search?${params}`, { signal: controller.signal });
+          data = body.data || [];
+        } else {
+          const body = await api("/users/search", {
+            method: "POST",
+            body: JSON.stringify({ username: query }),
+            signal: controller.signal
+          });
+          data = body.data?.users || body.data || [];
+        }
+
+        const filtered = data.filter((item) => String(item._id) !== String(user?._id));
 
         if (!controller.signal.aborted) {
           cache.set(
             searchCacheKey,
-            data,
+            filtered,
             CACHE_TTL.USER_SEARCH,
             undefined,
             CACHE_TTL.USER_SEARCH * 5
           );
-          setSearchResults(data);
+          setSearchResults(filtered);
         }
       } catch (requestError) {
         if (requestError.name !== "AbortError") {
@@ -229,9 +248,7 @@ export default function SocialPage() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [searchQuery, user?._id, resumeVersion]);
-
-  // Listen for social:refresh-requests event
+  }, [searchQuery, user?._id, resumeVersion, isGuest]); // ✅ isGuest is already in deps
   useEffect(() => {
     const handler = () => {
       invalidateSocialCache();
@@ -241,7 +258,6 @@ export default function SocialPage() {
     return () => window.removeEventListener("social:refresh-requests", handler);
   }, [loadFriends]);
 
-  // Handle URL params
   useEffect(() => {
     const requestedTab = searchParams.get("tab");
     if (["chat", "requests", "friends", "notifications"].includes(requestedTab)) {
@@ -261,14 +277,13 @@ export default function SocialPage() {
       .catch(() => setSelectedChatUser(null));
   }, [searchParams]);
 
-  // Refresh selected user profile
   useEffect(() => {
     const handler = async () => {
       if (!selectedUser?._id) return;
       try {
         const body = await api(`/users/${selectedUser._id}/profile`);
         setSelectedUser(body.data);
-      } catch {}
+      } catch { }
     };
     window.addEventListener("social:refresh-user", handler);
     return () => window.removeEventListener("social:refresh-user", handler);
@@ -299,10 +314,10 @@ export default function SocialPage() {
       friendStatus === "friends"
         ? "friends"
         : friendStatus === "pending_sent"
-        ? "pending_out"
-        : friendStatus === "pending_received"
-        ? "pending_in"
-        : "none";
+          ? "pending_out"
+          : friendStatus === "pending_received"
+            ? "pending_in"
+            : "none";
     const requestSentAt =
       friendStatus === "pending_sent" ? new Date().toISOString() : null;
 
@@ -343,7 +358,6 @@ export default function SocialPage() {
       } else {
         return true;
       }
-
       updateFriendState(targetId, requestedStatus === "pending_received" ? "friends" : "pending_sent");
       await loadFriends();
       return true;
@@ -357,7 +371,6 @@ export default function SocialPage() {
     if (!removeFriendTarget?._id || friendActionPending) return;
     setFriendActionPending(true);
     setFriendActionError("");
-
     try {
       await api(`/users/friends/${removeFriendTarget._id}`, { method: "DELETE" });
       updateFriendState(removeFriendTarget._id, "none");
@@ -371,7 +384,7 @@ export default function SocialPage() {
   };
 
   const handleNotificationClick = (item) => {
-    markSeen([String(item._id)]).catch(() => {});
+    markSeen([String(item._id)]).catch(() => { });
     const action = notificationAction(item);
     if (!action) return;
 
@@ -397,43 +410,36 @@ export default function SocialPage() {
 
     try {
       if (accept) {
-        markSeen([String(item._id)]).catch(() => {});
+        markSeen([String(item._id)]).catch(() => { });
         router.push(`/battle?battleRequestId=${encodeURIComponent(requestId)}`);
         return;
       }
       await api(`/friend-battles/${encodeURIComponent(requestId)}/reject`, { method: "POST" });
-      markSeen([String(item._id)]).catch(() => {});
+      markSeen([String(item._id)]).catch(() => { });
     } catch (requestError) {
       setFriendActionError(requestError.message || "ব্যাটল অনুরোধটি সম্পন্ন করা যায়নি।");
     }
   };
 
-  // ✅ ROBUST DATA TRANSFORMATION: Ensure all required fields are present
   const incomingRequests = Array.isArray(friends)
     ? friends.filter(
-        (item) => item?.status === "requested" && String(item.requestedBy) !== String(user?._id)
-      )
-    : [];
-  
-  const outgoingRequests = Array.isArray(friends)
-    ? friends.filter(
-        (item) => item?.status === "requested" && String(item.requestedBy) === String(user?._id)
-      )
+      (item) => item?.status === "requested" && String(item.requestedBy) !== String(user?._id)
+    )
     : [];
 
-  // ✅ BULLETPROOF: Ensure every person object has all required fields
+  const outgoingRequests = Array.isArray(friends)
+    ? friends.filter(
+      (item) => item?.status === "requested" && String(item.requestedBy) === String(user?._id)
+    )
+    : [];
+
   const toPerson = (item, friendshipStatus) => {
     if (!item) return null;
-    
     const profile = item.profile || {};
     const userId = String(item.user || item._id || "");
-    
     return {
-      // Core identity
       _id: userId,
       username: profile.username || item.username || "শিক্ষার্থী",
-      
-      // Profile data
       avatar: profile.avatar || profile.avatarUrl || null,
       profile: {
         username: profile.username || item.username || "শিক্ষার্থী",
@@ -442,44 +448,29 @@ export default function SocialPage() {
         avatar: profile.avatar || profile.avatarUrl || null,
         ...profile
       },
-      
-      // Badge info (for UserAvatar)
       badge: item.badge || { hasBadge: false, code: null },
       badgeInfo: item.badgeInfo || profile.badgeInfo || null,
       auraEnabled: item.auraEnabled ?? profile.auraEnabled ?? false,
-      
-      // Friendship metadata
       requestedBy: item.requestedBy,
       updatedAt: item.updatedAt || item.createdAt || new Date().toISOString(),
       friendshipStatus,
-      
-      // Keep original data for backward compatibility
       ...item
     };
   };
 
   const acceptedFriends = Array.isArray(friends)
-    ? friends
-        .filter((item) => item?.status === "accepted")
-        .map((item) => toPerson(item, "friends"))
-        .filter(Boolean) // Remove any null entries
+    ? friends.filter((item) => item?.status === "accepted").map((item) => toPerson(item, "friends")).filter(Boolean)
     : [];
-  
-  const incomingPeople = incomingRequests
-    .map((item) => toPerson(item, "pending_in"))
-    .filter(Boolean);
-  
-  const outgoingPeople = outgoingRequests
-    .map((item) => toPerson(item, "pending_out"))
-    .filter(Boolean);
+
+  const incomingPeople = incomingRequests.map((item) => toPerson(item, "pending_in")).filter(Boolean);
+  const outgoingPeople = outgoingRequests.map((item) => toPerson(item, "pending_out")).filter(Boolean);
 
   return (
     <div className="flex h-[calc(100dvh-9rem)] flex-col overflow-hidden p-2 md:h-[calc(100dvh-3rem)] md:p-0">
       <div className="grid min-h-0 flex-1 gap-4 md:grid-cols-[340px_minmax(0,1fr)]">
         <section
-          className={`flex min-h-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#14161b] ${
-            mobileView === "detail" ? "hidden md:flex" : "flex"
-          }`}
+          className={`flex min-h-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#14161b] ${mobileView === "detail" ? "hidden md:flex" : "flex"
+            }`}
         >
           <SocialSearch query={searchQuery} onChange={setSearchQuery} loading={searchLoading} />
           {friendsError && friends.length > 0 && (
@@ -526,21 +517,21 @@ export default function SocialPage() {
                 onFriendAction={handleFriendAction}
                 onFriendStateChange={updateFriendState}
                 unseenCount={unseenCount}
+                isGuest={isGuest} // ✅ NEW: Pass isGuest flag
               />
             )}
           </div>
         </section>
 
         <section
-          className={`${
-            mobileView === "detail" ? "social-mobile-detail z-50 flex" : "hidden"
-          } min-h-0 flex-col overflow-hidden bg-[#18191e] md:static md:z-auto md:h-auto md:flex md:rounded-2xl md:border md:border-white/10 md:bg-[#14161b]`}
+          className={`${mobileView === "detail" ? "social-mobile-detail z-50 flex" : "hidden"
+            } min-h-0 flex-col overflow-hidden bg-[#18191e] md:static md:z-auto md:h-auto md:flex md:rounded-2xl md:border md:border-white/10 md:bg-[#14161b]`}
           style={
             visualViewport
               ? {
-                  "--social-viewport-height": `${visualViewport.height}px`,
-                  "--social-viewport-top": `${visualViewport.top}px`
-                }
+                "--social-viewport-height": `${visualViewport.height}px`,
+                "--social-viewport-top": `${visualViewport.top}px`
+              }
               : undefined
           }
         >

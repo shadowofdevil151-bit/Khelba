@@ -39,42 +39,34 @@ export default function PublicProfilePage() {
   const [actionError, setActionError] = useState("");
   const controllerRef = useRef(null);
 
+  // Inside frontend/features/profile/pages/PublicProfilePage.jsx
+
   const load = async (signal, options = {}) => {
     const { forceRefresh = false } = options;
     setLoading(true);
-    setError(""); // ✅ FIX: Empty string, not space
-
+    setError("");
     const cacheKey = cacheKeys.publicProfile(userId);
 
     try {
-      const data = await cache.fetch(
-        cacheKey,
-        async () => {
-          const body = await api(`/users/${encodeURIComponent(userId)}/profile`, { signal });
-          // ✅ Validate the response
-          if (!body.data || !body.data._id) {
-            throw new Error("Invalid profile data received");
-          }
-          return body.data;
-        },
-        {
-          ttl: CACHE_TTL.PUBLIC_PROFILE,
-          forceRefresh: true, // ✅ FIX: Always force refresh to bypass stale cache
-          priority: "LOW"
-        }
-      );
+      // ✅ Calls the public endpoint correctly
+      const body = await api(`/public/users/${encodeURIComponent(userId)}/profile`, { signal });
 
-      if (signal?.aborted) return;
+      if (!body.data || !body.data._id) {
+        throw new Error("Invalid profile data received");
+      }
 
-      setProfile(data);
-      setFriendStatus(statusFromProfile(data));
+      // ✅ THE FIX: Actually save the fetched data to the component state!
+      setProfile(body.data);
+
+      return body.data;
     } catch (requestError) {
       if (requestError.name !== "AbortError" && !signal?.aborted) {
-        const errorMessage = requestError.status === 404
-          ? "এই প্রোফাইলটি খুঁজে পাওয়া যায়নি।"
-          : requestError.status === 403
-            ? "এই প্রোফাইল দেখার অনুমতি নেই।"
-            : requestError.message || "প্রোফাইল লোড করা যায়নি।";
+        const errorMessage =
+          requestError.status === 404
+            ? "এই প্রোফাইলটি খুঁজে পাওয়া যায়নি। "
+            : requestError.status === 403
+              ? "এই প্রোফাইল দেখার অনুমতি নেই। "
+              : requestError.message || "প্রোফাইল লোড করা যায়নি। ";
         setError(errorMessage);
       }
     } finally {
@@ -82,23 +74,26 @@ export default function PublicProfilePage() {
     }
   };
 
+  // features/profile/pages/PublicProfilePage.jsx (around line 75)
+
   useEffect(() => {
     if (user?._id && String(user._id) === String(userId)) {
       router.replace("/profile");
       return undefined;
     }
-
     const controller = new AbortController();
     controllerRef.current = controller;
 
-    // ✅ FIX: Always load fresh data
-    load(controller.signal, { forceRefresh: true });
+    // ✅ FIX: Chain .then() to actually save the loaded data to state!
+    load(controller.signal, { forceRefresh: true }).then((data) => {
+      if (data) setProfile(data);
+    });
 
     return () => {
       controllerRef.current?.abort();
       controllerRef.current = null;
     };
-  }, [user?._id, userId]);
+  }, [user?._id, userId, router]); // Added router to dependency array
 
   const refreshProfile = () => {
     invalidatePublicProfileCache(userId);

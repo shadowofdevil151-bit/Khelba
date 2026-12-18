@@ -155,6 +155,7 @@ function ChatThread({ userId, otherUser, onBack, onSelectUser }) {
     }, [messages]);
 
     useEffect(() => {
+        if (!user) return;
         mountedRef.current = true;
         const chatSocket = connectSocket("/chat", { autoConnect: false });
         socketRef.current = chatSocket;
@@ -655,10 +656,10 @@ function ChatThread({ userId, otherUser, onBack, onSelectUser }) {
                     <div className="mt-0.5 md:hidden">
                         <span
                             className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${friendshipActive === true
-                                    ? "bg-emerald-500/15 text-emerald-300"
-                                    : friendshipActive === false
-                                        ? "bg-zinc-500/15 text-zinc-400"
-                                        : "bg-white/[.06] text-zinc-400"
+                                ? "bg-emerald-500/15 text-emerald-300"
+                                : friendshipActive === false
+                                    ? "bg-zinc-500/15 text-zinc-400"
+                                    : "bg-white/[.06] text-zinc-400"
                                 }`}
                         >
                             {friendshipActive === true ? "বন্ধু" : friendshipActive === false ? "বন্ধু নন" : "যাচাই হচ্ছে…"}

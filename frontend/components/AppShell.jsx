@@ -2,10 +2,11 @@
 import { useEffect, useState } from "react";
 import Sidebar from "./Sidebar";
 import MobileNav from "./MobileNav";
-import Protected from "./Protected";
+// REMOVED: import Protected from "./Protected";
 import { NotificationProvider } from "@/contexts/NotificationProvider";
 import { AnalyticsProvider } from "@/contexts/AnalyticsProvider";
 import RouteProgressBar from "./RouteProgressBar";
+import AuthGateModal from "./AuthGateModal"; // NEW
 
 export default function AppShell({ children }) {
   const [sidebarExpanded, setSidebarExpanded] = useState(false);
@@ -26,26 +27,27 @@ export default function AppShell({ children }) {
   }, []);
 
   return (
-    <Protected>
-      <NotificationProvider>
-        <AnalyticsProvider>
-          <RouteProgressBar />
-          <MobileNav />
-          <Sidebar
-            expanded={sidebarExpanded}
-            onExpandedChange={setSidebarExpanded}
-          />
-          <main
-            className={`app-main min-h-screen transition-[padding] duration-300 ${
-              sidebarExpanded ? "md:pl-[320px]" : "md:pl-[135px]"
+    // REMOVED <Protected> WRAPPER
+    <NotificationProvider>
+      <AnalyticsProvider>
+        <RouteProgressBar />
+        <MobileNav />
+        <Sidebar
+          expanded={sidebarExpanded}
+          onExpandedChange={setSidebarExpanded}
+        />
+        <main
+          className={`app-main min-h-screen transition-[padding] duration-300 ${sidebarExpanded ? "md:pl-[320px]" : "md:pl-[135px]"
             }`}
-          >
-            <div className="mx-auto px-4 py-6 sm:px-6 lg:px-8">
-              {children}
-            </div>
-          </main>
-        </AnalyticsProvider>
-      </NotificationProvider>
-    </Protected>
+        >
+          <div className="mx-auto px-4 py-6 sm:px-6 lg:px-8">
+            {children}
+          </div>
+        </main>
+
+        {/* NEW: Global Auth Gate Modal */}
+        <AuthGateModal />
+      </AnalyticsProvider>
+    </NotificationProvider>
   );
 }

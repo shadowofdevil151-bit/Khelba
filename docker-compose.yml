@@ -43,7 +43,8 @@ services:
       OTEL_NODE_EXPERIMENTAL_SDK_METRICS: "true"
       RUN_WORKER_IN_PROCESS: "false"
     ports:
-      - "3000:3000"
+      - "3000:3000"         # Maps IPv4
+      - "[::]:3000:3000"    # Maps IPv6
     volumes:
       - .:/app
       - api-node-modules:/app/node_modules

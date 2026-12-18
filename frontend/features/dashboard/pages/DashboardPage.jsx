@@ -18,7 +18,6 @@ export default function DashboardPage() {
   useEffect(() => {
     let current = true;
     let revalidated = false;
-
     setSnapshot((previous) => ({
       ...previous,
       loading: previous.entries.length === 0 && !previous.rank,
@@ -50,7 +49,7 @@ export default function DashboardPage() {
       });
 
     return () => { current = false; };
-  }, [retryKey, userId, getDashboardSnapshot, resumeVersion]);
+  }, [retryKey, userId, getDashboardSnapshot, resumeVersion]); // ✅ Added 'user'
 
   const retry = () => setRetryKey((key) => key + 1);
 

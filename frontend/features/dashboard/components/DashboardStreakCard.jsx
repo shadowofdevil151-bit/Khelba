@@ -15,8 +15,8 @@ export default function DashboardStreakCard({ rank = null, error = false, loadin
         currentStreak > 0 && remaining === 0
             ? "🎉 তুমি নিজের রেকর্ডে আছো!"
             : currentStreak > 0
-              ? `আর ${formatBanglaNumber(remaining)} দিনে নতুন রেকর্ড`
-              : "আজ পড়ে স্ট্রিক শুরু করো";
+                ? `আর ${formatBanglaNumber(remaining)} দিনে নতুন রেকর্ড`
+                : "আজ পড়ে স্ট্রিক শুরু করো";
 
     return (
         <section className="panel relative isolate flex min-h-[156px] items-center overflow-hidden rounded-2xl border-orange-300/15 p-4 sm:min-h-[168px] sm:p-5">
@@ -32,7 +32,7 @@ export default function DashboardStreakCard({ rank = null, error = false, loadin
 
                     <div className="mt-1.5 flex items-baseline gap-2 sm:mt-2">
                         <span className="bangla-digits text-3xl font-black leading-none text-white sm:text-5xl">
-                            {loading ? "—" : formatBanglaNumber(currentStreak)}
+                            {loading ? "0" : formatBanglaNumber(currentStreak)}
                         </span>
                         <span className="text-sm text-white/65 sm:text-lg">দিনের স্ট্রিক</span>
                     </div>
@@ -40,8 +40,7 @@ export default function DashboardStreakCard({ rank = null, error = false, loadin
                     <div className="mt-3 space-y-1.5 sm:mt-4">
                         <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-white/55 sm:text-sm">
                             <span>সেরা রেকর্ড</span>
-                            <span className="bangla-digits font-semibold text-white/75">{loading ? "—" : `${formatBanglaNumber(longestStreak)} দিন`}</span>
-                        </div>
+                            <span className="bangla-digits font-semibold text-white/75">{loading ? "0" : `${formatBanglaNumber(longestStreak)} দিন`}</span>                        </div>
                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                             <div
                                 className="h-full rounded-full bg-gradient-to-r from-amber-400 via-orange-500 to-red-500 transition-[width] duration-700 ease-out"

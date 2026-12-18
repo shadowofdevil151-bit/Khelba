@@ -7,14 +7,16 @@ const withPWA = withPWAInit({
     disable: process.env.NODE_ENV === "development",
     runtimeCaching: [
         {
-            urlPattern: /^https?.*/,
+            urlPattern: ({ url }) => {
+                const isApiRoute = url.pathname.startsWith("/api/");
+                const isBackendCall = url.hostname === "localhost" && url.port === "3000";
+                const isSameOrigin = typeof self !== "undefined" && url.origin === self.location.origin;
+                return isSameOrigin && !isApiRoute && !isBackendCall;
+            },
             handler: "NetworkFirst",
             options: {
                 cacheName: "offlineCache",
-                expiration: {
-                    maxEntries: 200,
-                    maxAgeSeconds: 24 * 60 * 60,
-                },
+                expiration: { maxEntries: 200, maxAgeSeconds: 24 * 60 * 60 },
             },
         },
     ],
@@ -24,9 +26,19 @@ const nextConfig = {
     distDir: process.env.NODE_ENV === "development" ? ".next-dev" : ".next",
     reactStrictMode: true,
     images: { remotePatterns: [{ protocol: "https", hostname: "**" }] },
-    // ✅ Removed optimizeCss - requires critters package which isn't installed
-    // If you want CSS optimization, install critters: npm install critters
-    // experimental: { optimizeCss: true },
+
+    // ✅ THIS IS THE FIX: Proxy /api requests to backend in development
+    async rewrites() {
+        if (process.env.NODE_ENV === "development") {
+            return [
+                {
+                    source: "/api/:path*",
+                    destination: "http://localhost:3000/api/:path*",
+                },
+            ];
+        }
+        return [];
+    },
 };
 
 export default withPWA(nextConfig);

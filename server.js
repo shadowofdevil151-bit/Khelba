@@ -47,10 +47,13 @@ const startServer = async () => {
 
         await new Promise((resolve, reject) => {
             server.once("error", reject);
-            server.listen(serverConfig.port, () => {
+
+            // 👇 FIX: Use "::" to enable dual-stack (accepts BOTH IPv4 and IPv6)
+            server.listen(serverConfig.port, "::", () => {
                 server.removeListener("error", reject);
                 AppLogger.info("HTTP and Socket.IO servers are listening", {
                     port: serverConfig.port,
+                    host: ":: (Dual-Stack: IPv4 & IPv6)",
                     env: serverConfig.env,
                     component: "api-server-bootstrap"
                 });

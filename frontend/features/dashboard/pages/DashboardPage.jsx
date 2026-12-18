@@ -16,6 +16,8 @@ export default function DashboardPage() {
   
   const [snapshot, setSnapshot] = useState({ entries: [], rank: null, loading: true, error: false });
   const [battleScore, setBattleScore] = useState(0);
+  // ✅ FIX: Track the loading state of the battle score separately
+  const [battleScoreLoading, setBattleScoreLoading] = useState(true);
   const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
@@ -51,8 +53,9 @@ export default function DashboardPage() {
         setSnapshot((previous) => ({ ...previous, loading: false, error: true }));
       });
 
-    // ✅ FIX: Fetch battle analytics to get the correct battle score for the comparison bar
+    // ✅ FIX: Fetch battle analytics and track its loading state
     if (user) {
+      setBattleScoreLoading(true);
       getBattleAnalytics({
         staleWhileRevalidate: true,
         onRevalidate: (response) => {
@@ -64,9 +67,14 @@ export default function DashboardPage() {
           if (!current) return;
           setBattleScore(Number(response?.summary?.battleScore) || 0);
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (!current) return;
+          setBattleScoreLoading(false);
+        });
     } else {
       setBattleScore(0);
+      setBattleScoreLoading(false);
     }
 
     return () => { current = false; };
@@ -96,7 +104,8 @@ export default function DashboardPage() {
             leaderboard={snapshot.entries.slice(0, 3)}
             mine={snapshot.rank}
             battleScore={battleScore}
-            comparisonLoading={snapshot.loading}
+            // ✅ FIX: Keep the chart loading until BOTH the snapshot and battle score are ready
+            comparisonLoading={snapshot.loading || battleScoreLoading}
             comparisonError={snapshot.error}
             retryComparison={retry}
           />

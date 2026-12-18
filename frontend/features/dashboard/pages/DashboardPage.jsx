@@ -8,26 +8,14 @@ import DashboardStreakCard from "@/features/dashboard/components/DashboardStreak
 import RuleBookButton from "@/features/dashboard/components/RuleBookButton";
 import { useAuth } from "@/hooks/useAuth";
 import { useAnalytics } from "@/contexts/AnalyticsProvider";
-// ✅ ADDED: Import subject helpers to build the academic query
-import { academySubjectsForLevel as mcqSubjectsForLevel } from "@/lib/mcqData";
-import { academySubjectsForLevel as cqSubjectsForLevel } from "@/lib/cqData";
 
 export default function DashboardPage() {
   const { user } = useAuth();
-  // ✅ ADDED: getAcademicSummary to fetch MCQ/CQ progress
-  const { getDashboardSnapshot, getAcademicSummary, resumeVersion } = useAnalytics();
+  const { getDashboardSnapshot, getBattleAnalytics, resumeVersion } = useAnalytics();
   const userId = String(user?._id || "");
   
-  // ✅ ADDED: Compute subject codes for the current user's level/stream
-  const level = user?.profile?.education_level || "HSC";
-  const stream = user?.profile?.education_stream || "SCIENCE";
-  const subjects = [...mcqSubjectsForLevel(level, stream), ...cqSubjectsForLevel(level, stream)];
-  const codes = [...new Set(subjects.flatMap((subject) => (subject.papers || []).map((paper) => paper.code)))];
-  const subjectCodesQuery = codes.join(", ");
-
   const [snapshot, setSnapshot] = useState({ entries: [], rank: null, loading: true, error: false });
-  // ✅ ADDED: State for academic report
-  const [academicReport, setAcademicReport] = useState(null);
+  const [battleScore, setBattleScore] = useState(0);
   const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
@@ -63,24 +51,26 @@ export default function DashboardPage() {
         setSnapshot((previous) => ({ ...previous, loading: false, error: true }));
       });
 
-    // ✅ ADDED: Fetch academic summary for MCQ/CQ progress bars
-    if (subjectCodesQuery) {
-      getAcademicSummary(subjectCodesQuery, {
+    // ✅ FIX: Fetch battle analytics to get the correct battle score for the comparison bar
+    if (user) {
+      getBattleAnalytics({
         staleWhileRevalidate: true,
         onRevalidate: (response) => {
           if (!current) return;
-          setAcademicReport(response);
+          setBattleScore(Number(response?.summary?.battleScore) || 0);
         }
       })
         .then((response) => {
           if (!current) return;
-          setAcademicReport(response);
+          setBattleScore(Number(response?.summary?.battleScore) || 0);
         })
         .catch(() => {});
+    } else {
+      setBattleScore(0);
     }
 
     return () => { current = false; };
-  }, [retryKey, userId, getDashboardSnapshot, getAcademicSummary, resumeVersion, subjectCodesQuery]);
+  }, [retryKey, userId, getDashboardSnapshot, getBattleAnalytics, resumeVersion, user]);
 
   const retry = () => setRetryKey((key) => key + 1);
 
@@ -105,7 +95,7 @@ export default function DashboardPage() {
           <DashboardReport
             leaderboard={snapshot.entries.slice(0, 3)}
             mine={snapshot.rank}
-            profileStats={academicReport} // ✅ ADDED: Pass fetched academic stats
+            battleScore={battleScore}
             comparisonLoading={snapshot.loading}
             comparisonError={snapshot.error}
             retryComparison={retry}

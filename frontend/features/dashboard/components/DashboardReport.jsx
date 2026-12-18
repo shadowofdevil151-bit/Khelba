@@ -64,21 +64,11 @@ function BattleMetric({ icon: Icon, label, value, detail, accent, progress = nul
   );
 }
 
-export default function DashboardReport({ leaderboard = [], mine = null, profileStats = null, comparisonLoading = false, comparisonError = false, retryComparison }) {
+export default function DashboardReport({ leaderboard = [], mine = null, battleScore = 0, comparisonLoading = false, comparisonError = false, retryComparison }) {
   const { user } = useAuth();
   const isGuest = !user;
-  const usingProfileStats = !mine?.battleStats && Boolean(profileStats);
   
-  const battleStats = mine?.battleStats || (profileStats ? {
-    totalBattles: profileStats.total_battles,
-    wins: profileStats.wins,
-    losses: profileStats.losses,
-    draws: Math.max(0, Number(profileStats.total_battles || 0) - Number(profileStats.wins || 0) - Number(profileStats.losses || 0)),
-    answeredQuestions: 0,
-    correctAnswers: 0,
-    accuracy: profileStats.accuracy
-  } : null);
-
+  const battleStats = mine?.battleStats;
   const hasBattleStats = Boolean(battleStats);
   const totalBattles = Math.max(0, Number(battleStats?.totalBattles) || 0);
   const wins = Math.max(0, Number(battleStats?.wins) || 0);
@@ -87,15 +77,10 @@ export default function DashboardReport({ leaderboard = [], mine = null, profile
   const answeredQuestions = Math.max(0, Number(battleStats?.answeredQuestions) || 0);
   const correctAnswers = Math.max(0, Number(battleStats?.correctAnswers) || 0);
   
-  // ✅ FIX: Extract battle points directly from the leaderboard 'mine' object
-  const battlePoints = Number(mine?.battleScore) || 0;
-
   const winRate = totalBattles ? Math.min(100, Math.round((wins / totalBattles) * 100)) : null;
   const answerAccuracy = answeredQuestions
     ? Math.min(100, Math.round((correctAnswers / answeredQuestions) * 100))
-    : usingProfileStats && totalBattles
-      ? Math.min(100, Math.max(0, Math.round(Number(battleStats?.accuracy) || 0)))
-      : null;
+    : null;
 
   const mineId = String(user?._id || "");
   const topContainsMine = mineId && leaderboard.some((entry) => String(entry.userId) === mineId);
@@ -114,7 +99,8 @@ export default function DashboardReport({ leaderboard = [], mine = null, profile
         id: mineId || "mine",
         label: "আপনি",
         user,
-        score: Number(mine?.battleScore) || 0,
+        // ✅ FIX: Use the battleScore passed from DashboardPage instead of relying on mine?.battleScore
+        score: Number(battleScore) || 0, 
         isMine: true
       });
     } else {
@@ -130,16 +116,6 @@ export default function DashboardReport({ leaderboard = [], mine = null, profile
 
   const maxScore = Math.max(1, ...comparisons.map((entry) => entry.score));
   const analyticsLoading = comparisonLoading;
-
-  // ✅ FIX: Replaced broken 'stats?.battle' and 'stats?.academic' with correct variables
-  const academic = profileStats || {};
-  const mcq = academic.mcq || {};
-  const cq = academic.cq || {};
-  const battleTotal = totalBattles;
-  const battleWins = wins;
-  const battleProgress = battleTotal ? (battleWins / battleTotal) * 100 : 0;
-  const mcqProgress = Number(mcq.completion_percentage || 0);
-  const cqProgress = cq.total_unique_questions ? (cq.completed_unique_questions / cq.total_unique_questions) * 100 : 0;
 
   return (
     <section className="dashboard-report-card panel flex min-h-0 flex-1 flex-col overflow-hidden p-3 sm:p-5">
@@ -179,9 +155,7 @@ export default function DashboardReport({ leaderboard = [], mine = null, profile
           value={answerAccuracy === null ? "0%" : `${formatBanglaNumber(answerAccuracy)}%`}
           detail={answeredQuestions
             ? `${formatBanglaNumber(correctAnswers)} / ${formatBanglaNumber(answeredQuestions)} সঠিক`
-            : usingProfileStats && totalBattles
-              ? "ব্যাটলে সঠিক উত্তর"
-              : "সঠিক উত্তর"}
+            : "সঠিক উত্তর"}
           accent="violet"
           progress={answerAccuracy || 0}
           loading={analyticsLoading}
@@ -275,7 +249,6 @@ export default function DashboardReport({ leaderboard = [], mine = null, profile
                 </div>
               </div>
             </div>
-
             {comparisonError && (
               <p role="status" className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-amber-100/90 sm:mt-2 sm:text-sm">
                 <span>স্কোর তুলনা আসেনি।</span>
@@ -284,185 +257,6 @@ export default function DashboardReport({ leaderboard = [], mine = null, profile
                 </button>
               </p>
             )}
-
-            {/* ✅ FIXED: Updated AnalyticsPanel to use correct variables */}
-            <div className="mt-4 grid min-w-0 gap-4 lg:grid-cols-3">
-              <div className="relative isolate flex min-w-0 flex-col overflow-hidden rounded-3xl border border-white/[.09] bg-gradient-to-br from-amber-500/[.13] via-[#191c23] to-[#191c23] p-4 shadow-[0_18px_42px_rgba(0,0,0,.24)] sm:p-5">
-                <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full blur-3xl bg-amber-400/[.17]" />
-                <div className="relative flex min-w-0 items-center gap-3">
-                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-amber-300/25 bg-gradient-to-br from-amber-400/20 to-orange-400/10 text-amber-200 shadow-inner">
-                    <Trophy size={20} />
-                  </span>
-                  <div className="min-w-0">
-                    <h3 className="font-bold text-white">ব্যাটল যাত্রা</h3>
-                    <p className="mt-0.5 text-xs text-zinc-400">প্রতিটি ম্যাচ তোমাকে আরও কৌশলী করে তুলছে।</p>
-                  </div>
-                </div>
-                <div className="relative mt-5 flex-1">
-                  <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-amber-300/15 bg-gradient-to-br from-amber-300/[.10] to-orange-400/[.035] p-3.5">
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-medium text-amber-100/70">মোট ব্যাটল পয়েন্ট</p>
-                      {/* ✅ FIXED: Use battlePoints instead of battle.battle_points */}
-                      <p className="bangla-digits mt-1 text-3xl font-black tracking-tight text-white">
-                        {formatBanglaNumber(battlePoints, true)}
-                      </p>
-                      <p className="mt-1 text-[10px] text-amber-100/55">
-                        {formatBanglaNumber(battleTotal)}টি ম্যাচ খেলা হয়েছে
-                      </p>
-                    </div>
-                    <div role="progressbar" aria-label="জয়ের হার" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(battleProgress)} className="grid h-[5.25rem] w-[5.25rem] shrink-0 place-items-center rounded-full p-[5px] shadow-[0_0_26px_rgba(255,255,255,.06)]" style={{ background: `conic-gradient(#fbbf24 ${battleProgress}%, rgba(255,255,255,.09) 0)` }}>
-                      <div className="grid h-full w-full place-items-center rounded-full border border-white/[.06] bg-[#171920]">
-                        <span className="bangla-digits text-base font-extrabold text-white">{formatBanglaNumber(Math.round(battleProgress))} <span className="text-[10px] text-zinc-400">%</span></span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {/* ✅ FIXED: Use correct variables for wins/losses/draws */}
-                    <div className="relative min-w-0 overflow-hidden rounded-2xl border border-amber-300/10 bg-amber-200/[.045] p-3">
-                      <div className="truncate text-[11px] font-medium text-amber-100/65">জয় · হার · ড্র</div>
-                      <div className="bangla-digits mt-1 break-words text-lg font-extrabold leading-tight text-white">
-                        {formatBanglaNumber(battleWins)} · {formatBanglaNumber(losses)} · {formatBanglaNumber(draws)}
-                      </div>
-                    </div>
-                    {/* ✅ FIXED: Use battleStats.accuracy and correctAnswers */}
-                    <div className="relative min-w-0 overflow-hidden rounded-2xl border border-amber-300/10 bg-amber-200/[.045] p-3">
-                      <div className="truncate text-[11px] font-medium text-amber-100/65">উত্তরের নির্ভুলতা</div>
-                      <div className="bangla-digits mt-1 break-words text-lg font-extrabold leading-tight text-white">
-                        {formatBanglaNumber(Math.round(battleStats?.accuracy || 0))}%
-                      </div>
-                      <div className="mt-1 break-words text-[10px] leading-4 text-zinc-400">
-                        {formatBanglaNumber(correctAnswers)}টি সঠিক
-                      </div>
-                    </div>
-                    {/* ✅ FIXED: Use mine?.currentStreak and mine?.longestStreak */}
-                    <div className="relative min-w-0 overflow-hidden rounded-2xl border border-amber-300/10 bg-amber-200/[.045] p-3">
-                      <div className="truncate text-[11px] font-medium text-amber-100/65">বর্তমান স্ট্রিক</div>
-                      <div className="bangla-digits mt-1 break-words text-lg font-extrabold leading-tight text-white">
-                        {formatBanglaNumber(mine?.currentStreak || 0)} দিন
-                      </div>
-                    </div>
-                    <div className="relative min-w-0 overflow-hidden rounded-2xl border border-amber-300/10 bg-amber-200/[.045] p-3">
-                      <div className="truncate text-[11px] font-medium text-amber-100/65">সেরা স্ট্রিক</div>
-                      <div className="bangla-digits mt-1 break-words text-lg font-extrabold leading-tight text-white">
-                        {formatBanglaNumber(mine?.longestStreak || 0)} দিন
-                      </div>
-                    </div>
-                  </div>
-                </div>
-                <div className="relative mt-5 border-t border-white/[.07] pt-4">
-                  <div className="mb-2 flex justify-between gap-3 text-xs text-amber-100/65">
-                    <span>জয়ের হার</span>
-                    <span className="bangla-digits shrink-0 font-bold text-white">{formatBanglaNumber(Math.round(battleProgress || 0))}%</span>
-                  </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(battleProgress || 0)}>
-                    <div className="h-full rounded-full bg-gradient-to-r from-amber-300 via-orange-400 to-rose-500 transition-[width] duration-700 motion-reduce:transition-none" style={{ width: `${battleProgress || 0}%` }} />
-                  </div>
-                </div>
-              </div>
-
-              {/* MCQ Panel */}
-              <div className="relative isolate flex min-w-0 flex-col overflow-hidden rounded-3xl border border-white/[.09] bg-gradient-to-br from-sky-500/[.12] via-[#191c23] to-[#191c23] p-4 shadow-[0_18px_42px_rgba(0,0,0,.24)] sm:p-5">
-                <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full blur-3xl bg-sky-400/[.16]" />
-                <div className="relative flex min-w-0 items-center gap-3">
-                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-sky-300/25 bg-gradient-to-br from-sky-400/20 to-cyan-400/10 text-sky-200 shadow-inner">
-                    <Swords size={20} />
-                  </span>
-                  <div className="min-w-0">
-                    <h3 className="font-bold text-white">MCQ অনুশীলন</h3>
-                    <p className="mt-0.5 text-xs text-zinc-400">প্রশ্ন সমাধান ও উত্তরের নির্ভুলতা</p>
-                  </div>
-                </div>
-                <div className="relative mt-5 flex-1">
-                  <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-sky-300/15 bg-gradient-to-br from-sky-300/[.10] to-indigo-400/[.035] p-3.5">
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-medium text-sky-100/70">সম্পন্ন প্রশ্ন</p>
-                      <p className="bangla-digits mt-1 text-3xl font-black tracking-tight text-white">{formatBanglaNumber(mcq.completed_questions || 0)}</p>
-                      <p className="mt-1 text-[10px] text-sky-100/55">মোট {formatBanglaNumber(mcq.total_questions || 0)}টি প্রশ্ন</p>
-                    </div>
-                    <div role="progressbar" aria-label="MCQ সম্পন্নের হার" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(mcqProgress)} className="grid h-[5.25rem] w-[5.25rem] shrink-0 place-items-center rounded-full p-[5px] shadow-[0_0_26px_rgba(255,255,255,.06)]" style={{ background: `conic-gradient(#38bdf8 ${mcqProgress}%, rgba(255,255,255,.09) 0)` }}>
-                      <div className="grid h-full w-full place-items-center rounded-full border border-white/[.06] bg-[#171920]">
-                        <span className="bangla-digits text-base font-extrabold text-white">{formatBanglaNumber(Math.round(mcqProgress))} <span className="text-[10px] text-zinc-400">%</span></span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="relative min-w-0 overflow-hidden rounded-2xl border border-sky-300/10 bg-sky-200/[.045] p-3">
-                      <div className="truncate text-[11px] font-medium text-sky-100/65">বাকি প্রশ্ন</div>
-                      <div className="bangla-digits mt-1 break-words text-lg font-extrabold leading-tight text-white">{formatBanglaNumber(Math.max(0, Number(mcq.total_questions || 0) - Number(mcq.completed_questions || 0)))}</div>
-                    </div>
-                    <div className="relative min-w-0 overflow-hidden rounded-2xl border border-sky-300/10 bg-sky-200/[.045] p-3">
-                      <div className="truncate text-[11px] font-medium text-sky-100/65">সঠিক উত্তর</div>
-                      <div className="bangla-digits mt-1 break-words text-lg font-extrabold leading-tight text-white">{formatBanglaNumber(mcq.total_right_answer || 0)}</div>
-                    </div>
-                    <div className="relative min-w-0 overflow-hidden rounded-2xl border border-sky-300/10 bg-sky-200/[.045] p-3">
-                      <div className="truncate text-[11px] font-medium text-sky-100/65">নির্ভুলতা</div>
-                      <div className="bangla-digits mt-1 break-words text-lg font-extrabold leading-tight text-white">{formatBanglaNumber(Math.round(mcq.accuracy || 0))}%</div>
-                    </div>
-                    <div className="relative min-w-0 overflow-hidden rounded-2xl border border-sky-300/10 bg-sky-200/[.045] p-3">
-                      <div className="truncate text-[11px] font-medium text-sky-100/65">মোট চেষ্টা</div>
-                      <div className="bangla-digits mt-1 break-words text-lg font-extrabold leading-tight text-white">{formatBanglaNumber(mcq.total_attempts || 0)}</div>
-                    </div>
-                  </div>
-                </div>
-                <div className="relative mt-5 border-t border-white/[.07] pt-4">
-                  <div className="mb-2 flex justify-between gap-3 text-xs text-sky-100/65">
-                    <span>অগ্রগতি</span>
-                    <span className="bangla-digits shrink-0 font-bold text-white">{formatBanglaNumber(Math.round(mcqProgress || 0))}%</span>
-                  </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(mcqProgress || 0)}>
-                    <div className="h-full rounded-full bg-gradient-to-r from-sky-300 via-cyan-400 to-blue-500 transition-[width] duration-700 motion-reduce:transition-none" style={{ width: `${mcqProgress || 0}%` }} />
-                  </div>
-                </div>
-              </div>
-
-              {/* CQ Panel */}
-              <div className="relative isolate flex min-w-0 flex-col overflow-hidden rounded-3xl border border-white/[.09] bg-gradient-to-br from-violet-500/[.13] via-[#191c23] to-[#191c23] p-4 shadow-[0_18px_42px_rgba(0,0,0,.24)] sm:p-5">
-                <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full blur-3xl bg-violet-400/[.17]" />
-                <div className="relative flex min-w-0 items-center gap-3">
-                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-violet-300/25 bg-gradient-to-br from-violet-400/20 to-fuchsia-400/10 text-violet-200 shadow-inner">
-                    <Target size={20} />
-                  </span>
-                  <div className="min-w-0">
-                    <h3 className="font-bold text-white">CQ অনুশীলন</h3>
-                    <p className="mt-0.5 text-xs text-zinc-400">ইউনিক CQ ও অধ্যায় সম্পন্নের হিসাব</p>
-                  </div>
-                </div>
-                <div className="relative mt-5 flex-1">
-                  <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-violet-300/15 bg-gradient-to-br from-violet-300/[.11] to-fuchsia-400/[.035] p-3.5">
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-medium text-violet-100/70">সম্পন্ন ইউনিক CQ</p>
-                      <p className="bangla-digits mt-1 text-3xl font-black tracking-tight text-white">{formatBanglaNumber(cq.completed_unique_questions || 0)}</p>
-                      <p className="mt-1 text-[10px] text-violet-100/55">মোট {formatBanglaNumber(cq.total_unique_questions || 0)}টি CQ</p>
-                    </div>
-                    <div role="progressbar" aria-label="CQ সম্পন্নের হার" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(cqProgress)} className="grid h-[5.25rem] w-[5.25rem] shrink-0 place-items-center rounded-full p-[5px] shadow-[0_0_26px_rgba(255,255,255,.06)]" style={{ background: `conic-gradient(#a78bfa ${cqProgress}%, rgba(255,255,255,.09) 0)` }}>
-                      <div className="grid h-full w-full place-items-center rounded-full border border-white/[.06] bg-[#171920]">
-                        <span className="bangla-digits text-base font-extrabold text-white">{formatBanglaNumber(Math.round(cqProgress))} <span className="text-[10px] text-zinc-400">%</span></span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="relative min-w-0 overflow-hidden rounded-2xl border border-violet-300/10 bg-violet-200/[.045] p-3">
-                      <div className="truncate text-[11px] font-medium text-violet-100/65">বাকি CQ</div>
-                      <div className="bangla-digits mt-1 break-words text-lg font-extrabold leading-tight text-white">{formatBanglaNumber(Math.max(0, Number(cq.total_unique_questions || 0) - Number(cq.completed_unique_questions || 0)))}</div>
-                    </div>
-                    <div className="relative min-w-0 overflow-hidden rounded-2xl border border-violet-300/10 bg-violet-200/[.045] p-3">
-                      <div className="truncate text-[11px] font-medium text-violet-100/65">সম্পন্ন অধ্যায়</div>
-                      <div className="bangla-digits mt-1 break-words text-lg font-extrabold leading-tight text-white">{formatBanglaNumber(cq.completed_chapters_count || 0)} / {formatBanglaNumber(cq.total_chapters_count || 0)}</div>
-                      <div className="mt-1 break-words text-[10px] leading-4 text-zinc-400">মোট অধ্যায়</div>
-                    </div>
-                  </div>
-                </div>
-                <div className="relative mt-5 border-t border-white/[.07] pt-4">
-                  <div className="mb-2 flex justify-between gap-3 text-xs text-violet-100/65">
-                    <span>অগ্রগতি</span>
-                    <span className="bangla-digits shrink-0 font-bold text-white">{formatBanglaNumber(Math.round(cqProgress || 0))}%</span>
-                  </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(cqProgress || 0)}>
-                    <div className="h-full rounded-full bg-gradient-to-r from-violet-300 via-fuchsia-400 to-purple-500 transition-[width] duration-700 motion-reduce:transition-none" style={{ width: `${cqProgress || 0}%` }} />
-                  </div>
-                </div>
-              </div>
-            </div>
           </>
         ) : (
           <div className="grid min-h-32 flex-1 place-items-center text-sm text-white/75 sm:min-h-40 sm:text-base">

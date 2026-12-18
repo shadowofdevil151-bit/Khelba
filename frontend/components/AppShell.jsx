@@ -28,25 +28,26 @@ export default function AppShell({ children }) {
   return (
     <NotificationProvider>
       <AnalyticsProvider>
-        {/* ✅ FIX: Wrap RouteProgressBar in Suspense to handle useSearchParams() safely */}
+        {/* ✅ FIX: Suspense boundary for useSearchParams() */}
         <Suspense fallback={null}>
           <RouteProgressBar />
         </Suspense>
-        
+
         <MobileNav />
         <Sidebar
           expanded={sidebarExpanded}
           onExpandedChange={setSidebarExpanded}
         />
         <main
-          className={`app-main min-h-screen transition-[padding] duration-300 ${sidebarExpanded ? "md:pl-[320px]" : "md:pl-[135px]"}`}
+          className={`app-main min-h-screen transition-[padding] duration-300 ${
+            sidebarExpanded ? "md:pl-[320px]" : "md:pl-[135px]"
+          }`}
         >
           <div className="mx-auto px-4 py-6 sm:px-6 lg:px-8">
             {children}
           </div>
         </main>
-        
-        {/* NEW: Global Auth Gate Modal */}
+
         <AuthGateModal />
       </AnalyticsProvider>
     </NotificationProvider>

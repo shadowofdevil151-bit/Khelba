@@ -92,7 +92,7 @@ export default function SubjectPage() {
     return getPapers(subject, level, activeStream);
   }, [subject, level, activeStream, contentType]);
 
-  // ✅ FIX: Move ALL useState hooks and routePaper declaration HERE, before the useEffect
+  // ✅ ALL useState hooks MUST be declared BEFORE any useEffect that uses them
   const [selectedPaper, setSelectedPaper] = useState(null);
   const [stream, setStream] = useState(profileStream);
   const [selectedSection, setSelectedSection] = useState("poem");
@@ -106,9 +106,10 @@ export default function SubjectPage() {
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState("");
 
+  // ✅ routePaper MUST be declared before the useEffect that references it
   const routePaper = papers.find((paper) => paper.shortCode === subject)?.paper;
 
-  // ✅ Now it is safe to use routePaper and the state setters in this useEffect
+  // ✅ Now it's safe to use routePaper and state setters in this useEffect
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
     const queryType = query.get("type");
@@ -116,9 +117,10 @@ export default function SubjectPage() {
     setContentType(lockedType);
 
     const queryPaper = Number(query.get("paper"));
-    const initialPaper = papers.find((paper) => paper.paper === queryPaper)
-      || papers.find((paper) => paper.paper === routePaper)
-      || papers[0];
+    const initialPaper =
+      papers.find((paper) => paper.paper === queryPaper) ||
+      papers.find((paper) => paper.paper === routePaper) ||
+      papers[0];
 
     setSelectedPaper(initialPaper?.paper ?? null);
 
@@ -127,11 +129,12 @@ export default function SubjectPage() {
     setSelectedSection("poem");
   }, [papers, activeStream, routePaper, subject]);
 
-  const activePaper = papers.find((paper) => paper.paper === selectedPaper)
-    || papers.find((paper) => paper.paper === routePaper)
-    || papers[0];
+  const activePaper =
+    papers.find((paper) => paper.paper === selectedPaper) ||
+    papers.find((paper) => paper.paper === routePaper) ||
+    papers[0];
 
-  // ... (keep the rest of the component exactly as it was)
+  // ... rest of the component stays EXACTLY the same ...
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
     const queryType = query.get("type");

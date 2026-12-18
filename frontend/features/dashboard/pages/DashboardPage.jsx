@@ -13,11 +13,13 @@ export default function DashboardPage() {
   const { user } = useAuth();
   const { getDashboardSnapshot, getBattleAnalytics, resumeVersion } = useAnalytics();
   const userId = String(user?._id || "");
-  
   const [snapshot, setSnapshot] = useState({ entries: [], rank: null, loading: true, error: false });
   const [battleScore, setBattleScore] = useState(0);
   // ✅ FIX: Track the loading state of the battle score separately
   const [battleScoreLoading, setBattleScoreLoading] = useState(true);
+  // ✅ FIX: The global rank lives in /battle/analytics (summary.position).
+  // /leaderboard/dashboard returns mine.position = null for players outside the top ranks.
+  const [battleRank, setBattleRank] = useState(null);
   const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
@@ -28,14 +30,12 @@ export default function DashboardPage() {
       loading: previous.entries.length === 0 && !previous.rank,
       error: false
     }));
-
     const applyResponse = (response) => ({
       entries: Array.isArray(response?.entries) ? response.entries : [],
       rank: response?.mine || null,
       loading: false,
       error: false
     });
-
     getDashboardSnapshot({
       staleWhileRevalidate: true,
       onRevalidate: (response) => {
@@ -52,31 +52,30 @@ export default function DashboardPage() {
         if (!current) return;
         setSnapshot((previous) => ({ ...previous, loading: false, error: true }));
       });
-
     // ✅ FIX: Fetch battle analytics and track its loading state
     if (user) {
       setBattleScoreLoading(true);
+      const applyAnalytics = (response) => {
+        if (!current) return;
+        setBattleScore(Number(response?.summary?.battleScore) || 0);
+        const rawPos = Number(response?.summary?.position);
+        setBattleRank(Number.isFinite(rawPos) && rawPos > 0 ? rawPos : null);
+      };
       getBattleAnalytics({
         staleWhileRevalidate: true,
-        onRevalidate: (response) => {
-          if (!current) return;
-          setBattleScore(Number(response?.summary?.battleScore) || 0);
-        }
+        onRevalidate: applyAnalytics
       })
-        .then((response) => {
-          if (!current) return;
-          setBattleScore(Number(response?.summary?.battleScore) || 0);
-        })
-        .catch(() => {})
+        .then(applyAnalytics)
+        .catch(() => { })
         .finally(() => {
           if (!current) return;
           setBattleScoreLoading(false);
         });
     } else {
       setBattleScore(0);
+      setBattleRank(null);
       setBattleScoreLoading(false);
     }
-
     return () => { current = false; };
   }, [retryKey, userId, getDashboardSnapshot, getBattleAnalytics, resumeVersion, user]);
 
@@ -114,6 +113,8 @@ export default function DashboardPage() {
           <DashboardLeaderboard
             entries={snapshot.entries.slice(0, 5)}
             mine={snapshot.rank}
+            battleScore={battleScore}
+            battleRank={battleRank}
             currentUser={user}
             loading={snapshot.loading}
             error={snapshot.error}

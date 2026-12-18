@@ -67,7 +67,6 @@ function BattleMetric({ icon: Icon, label, value, detail, accent, progress = nul
 export default function DashboardReport({ leaderboard = [], mine = null, battleScore = 0, comparisonLoading = false, comparisonError = false, retryComparison }) {
   const { user } = useAuth();
   const isGuest = !user;
-  
   const battleStats = mine?.battleStats;
   const hasBattleStats = Boolean(battleStats);
   const totalBattles = Math.max(0, Number(battleStats?.totalBattles) || 0);
@@ -76,15 +75,12 @@ export default function DashboardReport({ leaderboard = [], mine = null, battleS
   const draws = Math.max(0, Number(battleStats?.draws) || 0);
   const answeredQuestions = Math.max(0, Number(battleStats?.answeredQuestions) || 0);
   const correctAnswers = Math.max(0, Number(battleStats?.correctAnswers) || 0);
-  
   const winRate = totalBattles ? Math.min(100, Math.round((wins / totalBattles) * 100)) : null;
   const answerAccuracy = answeredQuestions
     ? Math.min(100, Math.round((correctAnswers / answeredQuestions) * 100))
     : null;
-
   const mineId = String(user?._id || "");
   const topContainsMine = mineId && leaderboard.some((entry) => String(entry.userId) === mineId);
-  
   const comparisons = leaderboard.map((entry) => ({
     id: String(entry.userId),
     label: entry.username,
@@ -92,31 +88,21 @@ export default function DashboardReport({ leaderboard = [], mine = null, battleS
     score: Number(entry.battleScore) || 0,
     isMine: String(entry.userId) === mineId
   }));
-
   if (!topContainsMine) {
+    // ✅ GUEST FIX: only authenticated users get the personal "আপনি" bar.
+    // Guests previously got a fake 0-score bar — removed.
     if (user) {
       comparisons.push({
         id: mineId || "mine",
         label: "আপনি",
         user,
-        // ✅ FIX: Use the battleScore passed from DashboardPage instead of relying on mine?.battleScore
-        score: Number(battleScore) || 0, 
-        isMine: true
-      });
-    } else {
-      comparisons.push({
-        id: "guest-you",
-        label: "আপনি",
-        user: null,
-        score: 0,
+        score: Number(battleScore) || 0,
         isMine: true
       });
     }
   }
-
   const maxScore = Math.max(1, ...comparisons.map((entry) => entry.score));
   const analyticsLoading = comparisonLoading;
-
   return (
     <section className="dashboard-report-card panel flex min-h-0 flex-1 flex-col overflow-hidden p-3 sm:p-5">
       <header className="flex flex-wrap items-start justify-between gap-2 sm:gap-3">
@@ -128,7 +114,6 @@ export default function DashboardReport({ leaderboard = [], mine = null, battleS
           <p className="mt-0.5 text-[10px] text-white/60 sm:text-xs">প্রতিটি ম্যাচ তোমাকে আরও কৌশলী করে তুলছে।</p>
         </div>
       </header>
-
       <div className="mt-3 grid grid-cols-3 gap-1.5 sm:mt-4 sm:gap-2.5">
         <BattleMetric
           icon={Swords}
@@ -161,7 +146,6 @@ export default function DashboardReport({ leaderboard = [], mine = null, battleS
           loading={analyticsLoading}
         />
       </div>
-
       {!analyticsLoading && comparisonError && !hasBattleStats && (
         <div role="status" className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200/15 bg-amber-200/[.04] px-2.5 py-1.5 text-xs text-amber-100/90 sm:mt-3 sm:px-3 sm:py-2 sm:text-sm">
           <span>ব্যাটল পরিসংখ্যান লোড করা যায়নি।</span>
@@ -170,7 +154,6 @@ export default function DashboardReport({ leaderboard = [], mine = null, battleS
           </button>
         </div>
       )}
-
       <div className="mt-3 flex min-h-0 flex-1 flex-col sm:mt-4">
         {comparisonLoading ? (
           <div className="grid min-h-32 flex-1 place-items-center text-sm text-white/65 sm:min-h-40 sm:text-base">

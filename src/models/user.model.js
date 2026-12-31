@@ -139,8 +139,8 @@ const userSchema = new mongoose.Schema(
 userSchema.index({ role: 1, createdAt: -1 });
 userSchema.index({ status: 1, createdAt: -1 });
 // Optional but recommended for ultimate prefix search performance
-userSchema.index({ username: 1 }, { unique: true, collation: { locale: 'en', strength: 2 } });
-userSchema.index({ email: 1 }, { unique: true, collation: { locale: 'en', strength: 2 } });
+// userSchema.index({ username: 1 }, { unique: true, collation: { locale: 'en', strength: 2 } });
+// userSchema.index({ email: 1 }, { unique: true, collation: { locale: 'en', strength: 2 } });
 
 userSchema.pre("save", async function () {
     if (!this.isModified("password")) return;

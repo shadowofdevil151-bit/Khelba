@@ -92,11 +92,17 @@ export function AnalyticsProvider({ children }) {
     const { forceRefresh = false, staleWhileRevalidate = false, staleTtl = CACHE_TTL.ANALYTICS_STALE, onRevalidate = null } = options;
     return cache.fetch(cacheKeys.battleAnalytics(), () => api("/battle/analytics").then((res) => res.data), { forceRefresh, ttl: CACHE_TTL.BATTLE_ANALYTICS, staleTtl, staleWhileRevalidate, onRevalidate });
   }, [user]);
-  
+
 const getDashboardSnapshot = useCallback(async (options = {}) => {
   const { forceRefresh = false, staleWhileRevalidate = false, staleTtl = CACHE_TTL.ANALYTICS_STALE, onRevalidate = null } = options;
-  return cache.fetch(cacheKeys.dashboardSnapshot(), () => api("/leaderboard/dashboard").then((res) => res.data), { forceRefresh, ttl: CACHE_TTL.DASHBOARD, staleTtl, staleWhileRevalidate, onRevalidate });
-}, []);
+  // ✅ FIX: The snapshot is user-specific (mine.currentStreak / mine.battleStats).
+  // The key must include the user id, otherwise a guest-cached snapshot (mine = null)
+  // was served to logged-in users within the stale grace window — streak and the
+  // "তোমার ব্যাটল যাত্রা" metrics were always 0.
+  const uid = String(user?._id || "guest");
+  const key = `${cacheKeys.dashboardSnapshot()}?u=${uid}`;
+  return cache.fetch(key, () => api("/leaderboard/dashboard").then((res) => res.data), { forceRefresh, ttl: CACHE_TTL.DASHBOARD, staleTtl, staleWhileRevalidate, onRevalidate });
+}, [user]);
 
   const invalidateAcademic = useCallback((subjectCode = null) => {
     invalidateAcademicCache(subjectCode);

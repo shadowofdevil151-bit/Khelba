@@ -460,10 +460,13 @@ export const cacheKeys = {
 /* ------------------------------------------------------------------ */
 /* Invalidation helpers — precise, param-aware, no fragile regex       */
 /* ------------------------------------------------------------------ */
+/** Match a path whether or not it carries a query string (e.g. per-user dashboard keys). */
+const matchesBasePath = (path) => ({ path: keyPath }) => keyPath === path;
+
 export function invalidateAcademicCache(subjectCode = null) {
   // Aggregate summary + dashboard streak always change after study activity.
   cache.invalidatePath(PATHS.academicSummary);
-  cache.invalidatePath(PATHS.dashboard);
+  cache.invalidateWhere(matchesBasePath(PATHS.dashboard));
   if (!subjectCode) {
     cache.invalidatePath(PATHS.subjectReport);
     cache.invalidatePath(PATHS.cqChapterSummary);
@@ -481,7 +484,8 @@ export function invalidateAcademicCache(subjectCode = null) {
 
 export function invalidateBattleCache() {
   cache.invalidatePath(PATHS.battleAnalytics);
-  cache.invalidatePath(PATHS.dashboard);
+  // Dashboard keys are now per-user (`/leaderboard/dashboard?u=<id>`), so match by base path.
+  cache.invalidateWhere(matchesBasePath(PATHS.dashboard));
   cache.invalidate(cacheKeys.userProfile('me'));
 }
 

@@ -19,18 +19,14 @@ export function AuthProvider({ children }) {
 
   const restoreSession = useCallback(async () => {
     if (refreshRef.current) return refreshRef.current;
-    
-    // Session restoration is an auth boundary.
-    // Clear cached user-specific data before restoring any account.
+
     cache.clear();
     setReady(false);
     setAuthUnavailable(false);
 
-    // ✅ OPTIMIZATION: Skip /refresh if we already know this tab has no session
     const knownGuest = typeof window !== 'undefined' && sessionStorage.getItem('auth:known-guest') === '1';
 
     const run = (async () => {
-      // ✅ FIX: Wrap everything in try/finally to guarantee setReady(true) is called
       try {
         if (knownGuest) {
           tokenStore.clear();
@@ -48,8 +44,7 @@ export function AuthProvider({ children }) {
         } catch (error) {
           tokenStore.clear();
           setUser(null);
-          
-          // ✅ Mark as known guest on definitive 401
+
           if (error.status === 401 && typeof window !== 'undefined') {
             sessionStorage.setItem('auth:known-guest', '1');
           }
@@ -76,6 +71,7 @@ export function AuthProvider({ children }) {
               return;
             }
           }
+
           setAuthUnavailable(
             error.status === 429 ||
             error.status === 409 ||
@@ -91,6 +87,7 @@ export function AuthProvider({ children }) {
     refreshRef.current = run.finally(() => {
       refreshRef.current = null;
     });
+
     return refreshRef.current;
   }, []);
 
@@ -106,23 +103,24 @@ export function AuthProvider({ children }) {
       setAuthUnavailable(false);
       setReady(true);
     };
+
     window.addEventListener("auth:session-invalid", handleInvalidSession);
     return () => window.removeEventListener("auth:session-invalid", handleInvalidSession);
   }, []);
 
   const login = async (credentials) => {
     const body = await authApi.login(credentials);
-    // Do not allow previous-user cached data after login.
+
     cache.clear();
     tokenStore.set(body.data.accessToken);
     setUser(normalizeUser(body.data.userProfile));
     setAuthUnavailable(false);
-    
-    // ✅ Clear the known-guest flag since they just logged in
+
     if (typeof window !== 'undefined') sessionStorage.removeItem('auth:known-guest');
-    
+
     const next = new URLSearchParams(window.location.search).get("next");
     if (next) sessionStorage.setItem("auth:next", next);
+
     return body.data;
   };
 
@@ -130,21 +128,29 @@ export function AuthProvider({ children }) {
     if (server) {
       await api("/auth/logout", { method: "POST" });
     }
+
     cache.clear();
     tokenStore.clear();
     setUser(null);
-    
-    // ✅ Set the known-guest flag since they just logged out
+
     if (typeof window !== 'undefined') sessionStorage.setItem('auth:known-guest', '1');
   };
 
   const googleLogin = () => {
+    // ✅ FIX: Clear the known-guest flag before redirecting to OAuth.
+    // If this flag remains set, AuthProvider will skip session restoration
+    // when the user returns, leaving them logged out despite a valid cookie/token.
+    if (typeof window !== 'undefined') {
+      sessionStorage.removeItem('auth:known-guest');
+    }
     window.location.href = `${API_ORIGIN}/api/v1/auth/google`;
   };
 
   const updateAuraPreference = async (enabled) => {
     if (!user) return;
+
     setUser((prev) => ({ ...prev, auraEnabled: enabled }));
+
     try {
       await auraSettingsService.setAuraEnabled(enabled);
     } catch (error) {
